@@ -13,7 +13,7 @@
   "devDependencies": {
     "@playwright/test": "^1.65.2",
     "@types/node": "^24.19.4",
-    "mongodb": "~7.9.1",
+    "mongodb": "~7.10.0",
     "otpauth": "^9.6.0",
     "typescript": "^6.0.3"
   }
