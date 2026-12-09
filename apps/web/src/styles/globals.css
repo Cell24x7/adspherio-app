@@ -1,0 +1,130 @@
+/*
+ * Adspherio theme (UI-01). Values come from the brand page of the product spec (pages 7–8).
+ * Tailwind v4: tokens live in @theme, so `bg-brand-blue`, `text-muted`, `rounded-control`,
+ * `font-heading` and so on exist as utilities.
+ */
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/plus-jakarta-sans';
+
+@theme {
+  /* Brand colours */
+  --color-brand-blue: #2563eb;
+  --color-brand-navy: #0b1f3a;
+  --color-brand-orange: #ff7a1a;
+  --color-brand-light-blue: #eff6ff;
+
+  /* Surfaces and text */
+  --color-page: #f8fafc;
+  --color-line: #e2e8f0;
+  /* "Muted Text" in the brand page. `bg-muted` (shadcn) is a light grey surface instead. */
+  --color-muted-text: #64748b;
+
+  /* Status (orange is never used for errors or warnings) */
+  --color-success: #16a34a;
+  --color-warning: #d97706;
+  --color-error: #dc2626;
+  --color-info: #2563eb;
+
+  /* Charts: blue first, then orange, then navy */
+  --color-chart-1: #2563eb;
+  --color-chart-2: #ff7a1a;
+  --color-chart-3: #0b1f3a;
+
+  /* Corners: 8px for controls, 12px for cards */
+  --radius-control: 8px;
+  --radius-card: 12px;
+
+  /* Fonts */
+  --font-heading:
+    'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
+
+  /* Soft card shadow */
+  --shadow-card: 0 1px 2px 0 rgb(11 31 58 / 0.04), 0 1px 3px 0 rgb(11 31 58 / 0.06);
+}
+
+/*
+ * shadcn/ui variables, mapped to the brand tokens above. shadcn components use
+ * `bg-primary`, `border-input`, `ring-ring` and so on.
+ */
+:root {
+  --background: var(--color-page);
+  --foreground: var(--color-brand-navy);
+  --card: #ffffff;
+  --card-foreground: var(--color-brand-navy);
+  --popover: var(--color-card);
+  --popover-foreground: var(--color-brand-navy);
+  --primary: var(--color-brand-blue);
+  --primary-foreground: #ffffff;
+  --secondary: var(--color-brand-light-blue);
+  --secondary-foreground: var(--color-brand-navy);
+  --muted-bg: #f1f5f9;
+  --muted-foreground: var(--color-muted-text);
+  --accent: var(--color-brand-light-blue);
+  --accent-foreground: var(--color-brand-navy);
+  --destructive: var(--color-error);
+  --border: var(--color-line);
+  --input: var(--color-line);
+  --ring: var(--color-brand-blue);
+  --radius: var(--radius-control);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted-bg);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+    /* Figures line up in tables, wallets and reports. */
+    font-variant-numeric: tabular-nums;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-heading font-bold tracking-tight text-brand-navy;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+}
+
+/* Calendar (react-day-picker) in brand colours. */
+.adsp-calendar {
+  --rdp-accent-color: var(--color-brand-blue);
+  --rdp-accent-background-color: var(--color-brand-light-blue);
+  --rdp-today-color: var(--color-brand-orange);
+  --rdp-day-height: 36px;
+  --rdp-day-width: 36px;
+  --rdp-day_button-height: 34px;
+  --rdp-day_button-width: 34px;
+  --rdp-day_button-border-radius: 8px;
+  --rdp-selected-border: 2px solid var(--color-brand-blue);
+  --rdp-range_middle-background-color: var(--color-brand-light-blue);
+}

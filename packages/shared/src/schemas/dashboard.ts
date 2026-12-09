@@ -1,0 +1,92 @@
+/** Home dashboard answers (plan 09 R9): one request per home page. Money in paise. */
+
+export interface DashboardPoint {
+  date: string;
+  impressions: number;
+  clicks: number;
+  spendPaise: number;
+  publisherRevenuePaise: number;
+  platformRevenuePaise: number;
+}
+
+export interface DashboardAlert {
+  kind: string;
+  level: 'info' | 'warning' | 'error';
+  text: string;
+  link?: string;
+}
+
+/** RPT-07 */
+export interface AdvertiserDashboard {
+  walletPaise: number;
+  lowBalanceAlertPaise: number | null;
+  today: { spendPaise: number; impressions: number; viewableImpressions: number; clicks: number };
+  last30: DashboardPoint[];
+  activeCampaigns: {
+    id: string;
+    name: string;
+    spentPaise: number;
+    totalBudgetPaise: number;
+    todaySpentPaise: number;
+  }[];
+  adsInReview: number;
+  alerts: DashboardAlert[];
+  lastUpdated: string | null;
+}
+
+/** PUB-06 */
+export interface PublisherDashboard {
+  earnings: { todayPaise: number; yesterdayPaise: number; last7Paise: number; monthPaise: number };
+  last7: {
+    impressions: number;
+    clicks: number;
+    ctr: number | null;
+    ecpmPaise: number | null;
+    fillRate: number | null;
+  };
+  last30: DashboardPoint[];
+  topSites: { id: string; label: string; earningsPaise: number; impressions: number }[];
+  topUnits: {
+    id: string;
+    label: string;
+    site: string;
+    earningsPaise: number;
+    impressions: number;
+  }[];
+  /** PAY-01 stages; "available" and "paid" fill in with payouts (M8). */
+  balance: { pendingPaise: number; availablePaise: number; onHoldPaise: number; paidPaise: number };
+  alerts: DashboardAlert[];
+  lastUpdated: string | null;
+}
+
+/** ADM-01 */
+export interface AdminDashboard {
+  today: {
+    spendPaise: number;
+    platformRevenuePaise: number;
+    publisherRevenuePaise: number;
+    topupsPaise: number;
+  };
+  month: {
+    spendPaise: number;
+    platformRevenuePaise: number;
+    publisherRevenuePaise: number;
+    topupsPaise: number;
+  };
+  activeCampaigns: number;
+  activeSites: number;
+  waiting: {
+    advertisers: number;
+    publishers: number;
+    sites: number;
+    ads: number;
+    kyc: number;
+    refunds: number;
+    payouts: number;
+    fraudAlerts: number;
+  };
+  /** Invalid share of impressions in the last 7 days (0–1). */
+  invalidRate7: number | null;
+  last30: DashboardPoint[];
+  lastUpdated: string | null;
+}

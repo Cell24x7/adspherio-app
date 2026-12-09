@@ -1,0 +1,110 @@
+/**
+ * Redis-backed rate limits (decision L6, SEC-01). Each limiter counts points per key in a time
+ * window. If Redis is down, requests are allowed (logged), so an outage does not lock users out.
+ */
+import type { RequestHandler } from 'express';
+import {
+  RateLimiterMemory,
+  RateLimiterRedis,
+  RateLimiterRes,
+  type RateLimiterAbstract,
+} from 'rate-limiter-flexible';
+
+import { env } from '@/config/env';
+import { rateLimited } from '@/lib/errors';
+import { logger } from '@/lib/logger';
+import { getRedis } from '@/lib/redis';
+
+export interface LimitRule {
+  /** Name in Redis keys, for example `login_ip`. */
+  name: string;
+  points: number;
+  durationSeconds: number;
+}
+
+/** Every limit in one place, so they are easy to review and tune. */
+export const LIMITS = {
+  loginPerIp: { name: 'login_ip', points: 20, durationSeconds: 15 * 60 },
+  loginPerEmail: { name: 'login_email', points: 10, durationSeconds: 15 * 60 },
+  signupPerIp: { name: 'signup_ip', points: 10, durationSeconds: 60 * 60 },
+  emailLinkPerEmailMinute: { name: 'email_link_min', points: 1, durationSeconds: 60 },
+  emailLinkPerEmailHour: { name: 'email_link_hour', points: 5, durationSeconds: 60 * 60 },
+  emailLinkPerIp: { name: 'email_link_ip', points: 20, durationSeconds: 60 * 60 },
+  twoFactorPerUser: { name: 'twofa_user', points: 10, durationSeconds: 15 * 60 },
+  tokenRedeemPerIp: { name: 'token_redeem_ip', points: 30, durationSeconds: 15 * 60 },
+  refreshPerIp: { name: 'refresh_ip', points: 120, durationSeconds: 15 * 60 },
+  apiPerUser: { name: 'api_user', points: 600, durationSeconds: 60 },
+  /** Location typeahead (GEO-01): one search per keystroke. */
+  geoSearchPerUser: { name: 'geo_search_user', points: 240, durationSeconds: 60 },
+  /** Ad tag event batches (TRK-01): over the limit, events are dropped, never billed. */
+  adEventsPerIp: { name: 'ad_events_ip', points: 600, durationSeconds: 60 },
+  /** Contact form on adspherio.com (plan 08). */
+  contactPerIp: { name: 'contact_ip', points: 5, durationSeconds: 60 * 60 },
+} as const satisfies Record<string, LimitRule>;
+
+const limiters = new Map<string, RateLimiterAbstract>();
+/** Tests use in-memory counters unless a test asks for Redis. */
+let storeKind: 'memory' | 'redis' = env.APP_ENV === 'test' ? 'memory' : 'redis';
+
+function limiterFor(rule: LimitRule): RateLimiterAbstract {
+  let limiter = limiters.get(rule.name);
+  if (!limiter) {
+    limiter =
+      storeKind === 'memory'
+        ? new RateLimiterMemory({
+            keyPrefix: rule.name,
+            points: rule.points,
+            duration: rule.durationSeconds,
+          })
+        : new RateLimiterRedis({
+            storeClient: getRedis(),
+            keyPrefix: `rl:${rule.name}`,
+            points: rule.points,
+            duration: rule.durationSeconds,
+            // Fail open: if Redis does not answer, allow the request.
+            insuranceLimiter: new RateLimiterMemory({
+              points: rule.points,
+              duration: rule.durationSeconds,
+            }),
+          });
+    limiters.set(rule.name, limiter);
+  }
+  return limiter;
+}
+
+/** Uses one point; throws a 429 AppError (with Retry-After) when the limit is reached. */
+export async function consume(rule: LimitRule, key: string, message?: string): Promise<void> {
+  try {
+    await limiterFor(rule).consume(key);
+  } catch (error) {
+    if (error instanceof RateLimiterRes) {
+      throw rateLimited(message, error.msBeforeNext / 1_000);
+    }
+    logger.warn({ err: error, limit: rule.name }, 'rate limiter failed, allowing request');
+  }
+}
+
+/** Clears a key (for example the per-email login counter after a successful login). */
+export async function resetLimit(rule: LimitRule, key: string): Promise<void> {
+  try {
+    await limiterFor(rule).delete(key);
+  } catch (error) {
+    logger.warn({ err: error, limit: rule.name }, 'rate limiter reset failed');
+  }
+}
+
+/** Middleware: one point per request, keyed by `key(req)` (default: client IP). */
+export function rateLimit(
+  rule: LimitRule,
+  key: (req: Parameters<RequestHandler>[0]) => string = (req) => req.ip ?? 'unknown',
+): RequestHandler {
+  return (req, _res, next) => {
+    consume(rule, key(req)).then(() => next(), next);
+  };
+}
+
+/** Test helper: forget every limiter, and choose memory or Redis counters for the next ones. */
+export function resetAllLimitersForTests(kind: 'memory' | 'redis' = 'memory'): void {
+  limiters.clear();
+  storeKind = kind;
+}

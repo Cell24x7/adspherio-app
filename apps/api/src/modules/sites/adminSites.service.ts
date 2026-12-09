@@ -1,0 +1,290 @@
+/** Admin website review and management (PUB-03, ADM-03). Every action is audit logged. */
+import {
+  SITE_REJECTION_REASON_LABELS,
+  SiteStatus,
+  buildPageMeta,
+  type PageMeta,
+  type SiteInfo,
+  type SiteRejectionReason,
+} from '@adspherio/shared';
+import { Types, trusted, type QueryFilter } from 'mongoose';
+
+import { badRequest, notFound } from '@/lib/errors';
+import type { RequestContext } from '@/lib/requestContext';
+import { PublisherProfileModel } from '@/modules/accounts/publisherProfile.model';
+import { audit } from '@/modules/audit/audit.service';
+import { CategoryModel } from '@/modules/categories/category.model';
+import { notify } from '@/modules/notifications/notification.service';
+import { UserModel } from '@/modules/users/user.model';
+
+import { listUnitsForAdmin } from './adUnit.admin';
+import { SiteModel, type Site } from './site.model';
+import { toSiteInfo } from './site.service';
+
+export interface AdminSiteItem extends SiteInfo {
+  publisher: { id: string; name: string; email: string; displayName: string | null };
+}
+
+const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+async function withPublisher(sites: (Site & { createdAt: Date })[]): Promise<AdminSiteItem[]> {
+  const ids = [...new Set(sites.map((site) => site.publisherId.toString()))].map(
+    (id) => new Types.ObjectId(id),
+  );
+  const [users, profiles] = await Promise.all([
+    UserModel.find({ _id: trusted({ $in: ids }) })
+      .select('name email')
+      .lean(),
+    PublisherProfileModel.find({ userId: trusted({ $in: ids }) })
+      .select('userId displayName sellerId')
+      .lean(),
+  ]);
+  const userById = new Map(users.map((user) => [user._id.toString(), user]));
+  const profileById = new Map(profiles.map((profile) => [profile.userId.toString(), profile]));
+  return Promise.all(
+    sites.map(async (site) => {
+      const key = site.publisherId.toString();
+      const user = userById.get(key);
+      const profile = profileById.get(key);
+      return {
+        ...(await toSiteInfo(site, profile?.sellerId ?? '')),
+        publisher: {
+          id: key,
+          name: user?.name ?? 'Unknown',
+          email: user?.email ?? '',
+          displayName: profile?.displayName ?? null,
+        },
+      };
+    }),
+  );
+}
+
+export async function listSites(filter: {
+  page: number;
+  limit: number;
+  status?: string | undefined;
+  publisherId?: string | undefined;
+  q?: string | undefined;
+  sort?: string | undefined;
+}): Promise<{ items: AdminSiteItem[]; meta: PageMeta }> {
+  const query: QueryFilter<Site> = {};
+  if (filter.status) query.status = filter.status as SiteStatus;
+  if (filter.publisherId) query.publisherId = new Types.ObjectId(filter.publisherId);
+  if (filter.q) {
+    const pattern = new RegExp(escapeRegex(filter.q.toLowerCase()), 'i');
+    query.$or = [{ domain: trusted({ $regex: pattern }) }, { name: trusted({ $regex: pattern }) }];
+  }
+  // The review queue is oldest first; other lists newest first.
+  const sort: Record<string, 1 | -1> =
+    filter.status === SiteStatus.PendingApproval ? { updatedAt: 1 } : { createdAt: -1 };
+  const [rows, total] = await Promise.all([
+    SiteModel.find(query)
+      .sort(sort)
+      .skip((filter.page - 1) * filter.limit)
+      .limit(filter.limit)
+      .lean<(Site & { createdAt: Date })[]>(),
+    SiteModel.countDocuments(query),
+  ]);
+  return {
+    items: await withPublisher(rows),
+    meta: buildPageMeta(filter.page, filter.limit, total),
+  };
+}
+
+async function loadSite(siteId: string): Promise<Site & { createdAt: Date }> {
+  if (!Types.ObjectId.isValid(siteId)) throw notFound('Site not found');
+  const site = await SiteModel.findById(siteId).lean<Site & { createdAt: Date }>();
+  if (!site) throw notFound('Site not found');
+  return site;
+}
+
+export async function siteDetail(siteId: string) {
+  const site = await loadSite(siteId);
+  const [item] = await withPublisher([site]);
+  const [sameDomain, units] = await Promise.all([
+    SiteModel.countDocuments({ domain: site.domain, _id: trusted({ $ne: site._id }) }),
+    listUnitsForAdmin(site),
+  ]);
+  return {
+    site: item!,
+    otherPublishersWithDomain: sameDomain,
+    statusHistory: site.statusHistory.map((entry) => ({
+      status: entry.status,
+      at: entry.at.toISOString(),
+      reason: entry.reason ?? null,
+      note: entry.note ?? null,
+    })),
+    block: site.block ? { reason: site.block.reason, at: site.block.at.toISOString() } : null,
+    units,
+  };
+}
+
+const ids = (site: Site) => ({ domain: site.domain, siteId: site._id.toString() });
+
+export async function approveSite(
+  siteId: string,
+  ctx: RequestContext,
+  now = new Date(),
+): Promise<void> {
+  const site = await loadSite(siteId);
+  if (site.status !== SiteStatus.PendingApproval)
+    throw badRequest('Only websites waiting for approval can be approved');
+  if (!site.verification.verifiedAt) throw badRequest('The website is not verified');
+  await SiteModel.updateOne(
+    { _id: site._id, status: SiteStatus.PendingApproval },
+    {
+      $set: { status: SiteStatus.Approved, approvedAt: now },
+      $unset: { rejection: 1 },
+      $push: { statusHistory: { status: SiteStatus.Approved, at: now, by: ctx.actorId } },
+    },
+  );
+  await audit(ctx, {
+    action: 'site.approve',
+    targetType: 'site',
+    targetId: site._id,
+    before: { status: site.status },
+    after: { status: SiteStatus.Approved },
+  });
+  await notify(site.publisherId, 'publishing.site_approved', ids(site));
+}
+
+export async function rejectSite(
+  siteId: string,
+  input: { reason: SiteRejectionReason; note?: string | undefined },
+  ctx: RequestContext,
+  now = new Date(),
+): Promise<void> {
+  const site = await loadSite(siteId);
+  if (site.status !== SiteStatus.PendingApproval)
+    throw badRequest('Only websites waiting for approval can be rejected');
+  await SiteModel.updateOne(
+    { _id: site._id },
+    {
+      $set: {
+        status: SiteStatus.Rejected,
+        rejection: { reason: input.reason, ...(input.note ? { note: input.note } : {}) },
+      },
+      $push: {
+        statusHistory: {
+          status: SiteStatus.Rejected,
+          at: now,
+          by: ctx.actorId,
+          reason: input.reason,
+          ...(input.note ? { note: input.note } : {}),
+        },
+      },
+    },
+  );
+  await audit(ctx, {
+    action: 'site.reject',
+    targetType: 'site',
+    targetId: site._id,
+    before: { status: site.status },
+    after: { status: SiteStatus.Rejected, reason: input.reason, note: input.note ?? null },
+  });
+  await notify(site.publisherId, 'publishing.site_rejected', {
+    ...ids(site),
+    reason: SITE_REJECTION_REASON_LABELS[input.reason],
+    ...(input.note ? { note: input.note } : {}),
+  });
+}
+
+export async function blockSite(
+  siteId: string,
+  reason: string,
+  ctx: RequestContext,
+  now = new Date(),
+): Promise<void> {
+  const site = await loadSite(siteId);
+  if (site.status === SiteStatus.Blocked) throw badRequest('This website is already blocked');
+  await SiteModel.updateOne(
+    { _id: site._id },
+    {
+      $set: {
+        status: SiteStatus.Blocked,
+        block: { reason, at: now, ...(ctx.actorId ? { by: ctx.actorId } : {}) },
+      },
+      $push: {
+        statusHistory: { status: SiteStatus.Blocked, at: now, by: ctx.actorId, note: reason },
+      },
+    },
+  );
+  await audit(ctx, {
+    action: 'site.block',
+    targetType: 'site',
+    targetId: site._id,
+    before: { status: site.status },
+    after: { status: SiteStatus.Blocked, reason },
+  });
+  await notify(site.publisherId, 'publishing.site_blocked', { ...ids(site), reason });
+}
+
+/** Back to approved if it was approved before, otherwise to the review queue (or verification). */
+export async function unblockSite(
+  siteId: string,
+  ctx: RequestContext,
+  now = new Date(),
+): Promise<void> {
+  const site = await loadSite(siteId);
+  if (site.status !== SiteStatus.Blocked) throw badRequest('This website is not blocked');
+  const next = site.approvedAt
+    ? SiteStatus.Approved
+    : site.verification.verifiedAt
+      ? SiteStatus.PendingApproval
+      : SiteStatus.PendingVerification;
+  await SiteModel.updateOne(
+    { _id: site._id },
+    {
+      $set: { status: next },
+      $unset: { block: 1 },
+      $push: { statusHistory: { status: next, at: now, by: ctx.actorId, reason: 'unblocked' } },
+    },
+  );
+  await audit(ctx, {
+    action: 'site.unblock',
+    targetType: 'site',
+    targetId: site._id,
+    before: { status: SiteStatus.Blocked },
+    after: { status: next },
+  });
+  await notify(site.publisherId, 'publishing.site_unblocked', ids(site));
+}
+
+export async function changeSiteCategory(
+  siteId: string,
+  input: { primaryCategory: string; secondaryCategory: string | null },
+  ctx: RequestContext,
+): Promise<void> {
+  const site = await loadSite(siteId);
+  if (input.secondaryCategory && input.secondaryCategory === input.primaryCategory)
+    throw badRequest('Choose a different second category');
+  const slugs = [input.primaryCategory, input.secondaryCategory].filter((slug): slug is string =>
+    Boolean(slug),
+  );
+  if ((await CategoryModel.countDocuments({ slug: trusted({ $in: slugs }) })) !== slugs.length)
+    throw badRequest('Unknown category');
+  await SiteModel.updateOne(
+    { _id: site._id },
+    {
+      $set: { primaryCategory: input.primaryCategory },
+      ...(input.secondaryCategory
+        ? {
+            $set: {
+              primaryCategory: input.primaryCategory,
+              secondaryCategory: input.secondaryCategory,
+            },
+          }
+        : { $unset: { secondaryCategory: 1 } }),
+    },
+  );
+  await audit(ctx, {
+    action: 'site.change_category',
+    targetType: 'site',
+    targetId: site._id,
+    before: {
+      primaryCategory: site.primaryCategory,
+      secondaryCategory: site.secondaryCategory ?? null,
+    },
+    after: { primaryCategory: input.primaryCategory, secondaryCategory: input.secondaryCategory },
+  });
+}

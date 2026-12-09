@@ -1,0 +1,1052 @@
+import {
+  AD_REJECTION_REASON_LABELS,
+  CAMPAIGN_WIZARD_STEPS,
+  describeDayParts,
+  suggestedBidPaise,
+  type AdFormat,
+  type AdInfo,
+  type CampaignDetail,
+  type CampaignWizardStep,
+  type PricingModel,
+  type WalletSummary,
+} from '@adspherio/shared';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ImagePlus, Pencil, Trash2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
+import { toast } from 'sonner';
+
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { MultiSelect } from '@/components/ui/combobox';
+import { Alert, PageSpinner } from '@/components/ui/feedback';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { RupeeInput } from '@/components/ui/rupee-input';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { Stepper } from '@/components/ui/stepper';
+import { PageHeader } from '@/layouts/PanelLayout';
+import { ApiError, apiRequest } from '@/lib/api/client';
+import { errorMessage } from '@/lib/api/errors';
+import {
+  FORMAT_LABELS,
+  PLACEMENT_TYPE_LABELS,
+  PRICING_BY_FORMAT,
+  PRICING_LABELS,
+  bidText,
+  campaignKeys,
+  describeGeo,
+  floorFor,
+  fromIstInput,
+  rupees,
+  toIstInput,
+  useCampaign,
+  useCampaignAds,
+  useCampaignLimits,
+} from '@/lib/campaigns';
+import { categoryName, useCategories } from '@/lib/sites';
+
+import { AdEditor } from './AdEditor';
+import { CreativePreview } from './AdPreview';
+import { SitePicker } from './SitePicker';
+import { ReachEstimatePanel } from './ReachEstimatePanel';
+import { EMPTY_TARGETING, TargetingEditor, type TargetingValue } from './TargetingEditor';
+
+const STEP_LABELS: Record<CampaignWizardStep, string> = {
+  basics: 'Basics',
+  ads: 'Ads',
+  budget: 'Budget',
+  placement: 'Placement',
+  targeting: 'Targeting',
+  review: 'Review',
+};
+const STEPS = CAMPAIGN_WIZARD_STEPS.map((key) => ({ key, label: STEP_LABELS[key] }));
+
+/** Server field errors as a readable list. */
+function ServerErrors({ error }: { error: unknown }) {
+  if (!error) return null;
+  const details = error instanceof ApiError ? error.details : [];
+  return (
+    <Alert tone="error" title={errorMessage(error)}>
+      {details.length ? (
+        <ul className="list-disc pl-5">
+          {details.map((detail) => (
+            <li key={`${detail.path}-${detail.message}`}>{detail.message}</li>
+          ))}
+        </ul>
+      ) : null}
+    </Alert>
+  );
+}
+
+function StepCard({
+  title,
+  description,
+  children,
+  footer,
+}: {
+  title: string;
+  description?: ReactNode;
+  children: ReactNode;
+  footer: ReactNode;
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+        {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
+      </CardHeader>
+      <CardContent className="space-y-6">
+        {children}
+        <div className="flex flex-wrap justify-between gap-2 border-t pt-4">{footer}</div>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** CMP-02: new campaign (step 1) and the setup of a draft (steps 2–6). */
+export function CampaignWizardPage() {
+  const { campaignId } = useParams();
+  const [params, setParams] = useSearchParams();
+  const campaign = useCampaign(campaignId);
+  if (!campaignId)
+    return (
+      <>
+        <PageHeader title="New campaign" description="Saved as a draft at every step." />
+        <Stepper steps={STEPS} current={0} />
+        <div className="mt-6">
+          <BasicsStep />
+        </div>
+      </>
+    );
+  if (!campaign.data) return <PageSpinner />;
+  if (campaign.data.status !== 'draft')
+    return <Navigate to={`/advertiser/campaigns/${campaignId}`} replace />;
+  const fromQuery = params.get('step') as CampaignWizardStep | null;
+  const step =
+    fromQuery && CAMPAIGN_WIZARD_STEPS.includes(fromQuery) ? fromQuery : campaign.data.wizardStep;
+  const index = CAMPAIGN_WIZARD_STEPS.indexOf(step);
+  const furthest = CAMPAIGN_WIZARD_STEPS.indexOf(campaign.data.wizardStep);
+  const go = (next: CampaignWizardStep) => setParams({ step: next });
+  return (
+    <>
+      <PageHeader
+        title={campaign.data.name}
+        description="Draft: saved at every step. You can leave and continue later."
+        actions={
+          <Button variant="outline" asChild>
+            <Link to="/advertiser/campaigns">Save and exit</Link>
+          </Button>
+        }
+      />
+      <Stepper
+        steps={STEPS}
+        current={index}
+        onStepClick={(target) => {
+          if (target <= Math.max(furthest, index)) go(CAMPAIGN_WIZARD_STEPS[target]!);
+        }}
+      />
+      <div className="mt-6">
+        {step === 'basics' ? (
+          <BasicsStep campaign={campaign.data} onDone={() => go('ads')} />
+        ) : null}
+        {step === 'ads' ? (
+          <AdsStep
+            campaign={campaign.data}
+            onBack={() => go('basics')}
+            onDone={() => go('budget')}
+          />
+        ) : null}
+        {step === 'budget' ? (
+          <BudgetStep
+            campaign={campaign.data}
+            onBack={() => go('ads')}
+            onDone={() => go('placement')}
+          />
+        ) : null}
+        {step === 'placement' ? (
+          <PlacementStep
+            campaign={campaign.data}
+            onBack={() => go('budget')}
+            onDone={() => go('targeting')}
+          />
+        ) : null}
+        {step === 'targeting' ? (
+          <TargetingStep
+            campaign={campaign.data}
+            onBack={() => go('placement')}
+            onDone={() => go('review')}
+          />
+        ) : null}
+        {step === 'review' ? <ReviewStep campaign={campaign.data} onEdit={go} /> : null}
+      </div>
+    </>
+  );
+}
+
+/** Saves wizard steps; returns the updated campaign. */
+function useSaveSteps(campaignId: string) {
+  const client = useQueryClient();
+  const [error, setError] = useState<unknown>(null);
+  const [saving, setSaving] = useState(false);
+  async function save(body: object): Promise<CampaignDetail | null> {
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = await apiRequest<CampaignDetail>(`/advertiser/campaigns/${campaignId}`, {
+        method: 'PATCH',
+        body,
+      });
+      client.setQueryData(campaignKeys.one(campaignId), updated);
+      await client.invalidateQueries({
+        queryKey: campaignKeys.all,
+        exact: false,
+        refetchType: 'none',
+      });
+      return updated;
+    } catch (caught) {
+      setError(caught);
+      return null;
+    } finally {
+      setSaving(false);
+    }
+  }
+  return { save, error, saving };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step 1: basics
+// ---------------------------------------------------------------------------------------------
+
+export function BasicsFields({
+  value,
+  onChange,
+  locked,
+}: {
+  value: { name: string; format: AdFormat; pricingModel: PricingModel; bidPaise: number | null };
+  onChange: (value: {
+    name: string;
+    format: AdFormat;
+    pricingModel: PricingModel;
+    bidPaise: number | null;
+  }) => void;
+  /** Format and pricing cannot change (submitted, or ads exist). */
+  locked?: boolean;
+}) {
+  const limits = useCampaignLimits().data;
+  const floor = floorFor(limits, value.format, value.pricingModel);
+  const suggested = suggestedBidPaise(floor);
+  return (
+    <div className="space-y-6">
+      <div className="space-y-1.5">
+        <Label htmlFor="campaign-name">Campaign name</Label>
+        <Input
+          id="campaign-name"
+          value={value.name}
+          maxLength={120}
+          onChange={(event) => onChange({ ...value, name: event.target.value })}
+          placeholder="Diwali sale 2026"
+        />
+      </div>
+      <div className="grid gap-6 md:grid-cols-2">
+        <div className="space-y-2">
+          <Label>Ad format</Label>
+          <RadioGroup
+            value={value.format}
+            disabled={locked}
+            onValueChange={(format: AdFormat) =>
+              onChange({ ...value, format, pricingModel: PRICING_BY_FORMAT[format][0]! })
+            }
+          >
+            {(['banner', 'video'] as const).map((format) => (
+              <label
+                key={format}
+                className="flex items-start gap-2 rounded-control border p-3 text-sm"
+              >
+                <RadioGroupItem value={format} className="mt-0.5" />
+                <span>
+                  <span className="font-medium">{FORMAT_LABELS[format]}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {format === 'banner'
+                      ? 'Images in standard sizes on publisher pages'
+                      : 'A short video that plays inside the ad space'}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </RadioGroup>
+        </div>
+        <div className="space-y-2">
+          <Label>You pay</Label>
+          <RadioGroup
+            value={value.pricingModel}
+            disabled={locked}
+            onValueChange={(pricingModel: PricingModel) => onChange({ ...value, pricingModel })}
+          >
+            {PRICING_BY_FORMAT[value.format].map((model) => (
+              <label
+                key={model}
+                className="flex items-start gap-2 rounded-control border p-3 text-sm"
+              >
+                <RadioGroupItem value={model} className="mt-0.5" />
+                <span>
+                  <span className="font-medium">{PRICING_LABELS[model].short}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {model === 'cpv' && limits
+                      ? `Per video watched for ${limits.cpvViewSeconds.toString()} seconds (or to the end)`
+                      : PRICING_LABELS[model].long}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </RadioGroup>
+          {locked ? (
+            <p className="text-xs text-muted-foreground">
+              Format and pricing are fixed once ads are added. Duplicate the campaign to change
+              them.
+            </p>
+          ) : null}
+        </div>
+      </div>
+      <div className="max-w-sm space-y-1.5">
+        <Label htmlFor="campaign-bid">Your bid ({PRICING_LABELS[value.pricingModel].unit})</Label>
+        <RupeeInput
+          id="campaign-bid"
+          value={value.bidPaise}
+          onChange={(bidPaise) => onChange({ ...value, bidPaise })}
+        />
+        <p className="text-xs text-muted-foreground">
+          Minimum {rupees(floor)}. Suggested {rupees(suggested)}: higher bids win more ad spaces.{' '}
+          <button
+            type="button"
+            className="text-primary underline"
+            onClick={() => onChange({ ...value, bidPaise: suggested })}
+          >
+            Use suggested
+          </button>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function BasicsStep({ campaign, onDone }: { campaign?: CampaignDetail; onDone?: () => void }) {
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const ads = useCampaignAds(campaign?.id);
+  const [value, setValue] = useState({
+    name: campaign?.name ?? '',
+    format: campaign?.format ?? 'banner',
+    pricingModel: campaign?.pricingModel ?? 'cpm',
+    bidPaise: campaign?.bidPaise ?? null,
+  });
+  const steps = useSaveSteps(campaign?.id ?? '');
+  const [error, setError] = useState<unknown>(null);
+  const [saving, setSaving] = useState(false);
+  async function next() {
+    if (value.name.trim().length < 3 || !value.bidPaise) {
+      setError(new Error('Enter a campaign name and a bid'));
+      return;
+    }
+    const basics = { ...value, name: value.name.trim(), bidPaise: value.bidPaise };
+    if (campaign) {
+      if (
+        await steps.save({
+          basics,
+          wizardStep: campaign.wizardStep === 'basics' ? 'ads' : campaign.wizardStep,
+        })
+      )
+        onDone?.();
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const created = await apiRequest<CampaignDetail>('/advertiser/campaigns', {
+        method: 'POST',
+        body: basics,
+      });
+      await client.invalidateQueries({ queryKey: campaignKeys.all });
+      void navigate(`/advertiser/campaigns/${created.id}/setup?step=ads`);
+    } catch (caught) {
+      setError(caught);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <StepCard
+      title="Basics"
+      description="Choose the format and how you pay. The bid is the most you pay; you often pay less."
+      footer={
+        <>
+          <Button variant="outline" asChild>
+            <Link to="/advertiser/campaigns">Cancel</Link>
+          </Button>
+          <Button onClick={() => void next()} disabled={saving || steps.saving}>
+            Save and continue
+          </Button>
+        </>
+      }
+    >
+      <BasicsFields value={value} onChange={setValue} locked={Boolean(ads.data?.length)} />
+      <ServerErrors error={error ?? steps.error} />
+    </StepCard>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step 2: ads
+// ---------------------------------------------------------------------------------------------
+
+export function AdCard({
+  ad,
+  onEdit,
+  actions,
+}: {
+  ad: AdInfo;
+  onEdit?: () => void;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="min-w-0 space-y-3 rounded-card border p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-medium text-brand-navy">{ad.name}</p>
+          <p className="text-xs text-muted-foreground">
+            {ad.format === 'banner'
+              ? ad.banners
+                  .map((banner) => `${banner.width.toString()}×${banner.height.toString()}`)
+                  .join(', ')
+              : 'Video'}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge status={ad.status} />
+          {ad.adminHold ? <StatusBadge status="paused_by_admin" /> : null}
+          {onEdit ? (
+            <Button size="sm" variant="outline" onClick={onEdit}>
+              <Pencil /> Edit
+            </Button>
+          ) : null}
+          {actions}
+        </div>
+      </div>
+      {ad.status === 'rejected' && ad.review ? (
+        <Alert tone="error" title="Not approved">
+          {ad.review.reason ? AD_REJECTION_REASON_LABELS[ad.review.reason] : ''}
+          {ad.review.note ? `: ${ad.review.note}` : ''}
+        </Alert>
+      ) : null}
+      {ad.pendingChange ? (
+        <Alert tone="info" title="Change waiting for review">
+          The approved version below keeps running until the change is approved.
+        </Alert>
+      ) : null}
+      {ad.adminHold ? (
+        <Alert
+          tone="warning"
+          title={ad.adminHold.action === 'pause' ? 'Paused by Adspherio' : 'Removed by Adspherio'}
+        >
+          {ad.adminHold.reason}
+        </Alert>
+      ) : null}
+      <CreativePreview creative={ad} />
+    </div>
+  );
+}
+
+function AdsStep({
+  campaign,
+  onBack,
+  onDone,
+}: {
+  campaign: CampaignDetail;
+  onBack: () => void;
+  onDone: () => void;
+}) {
+  const client = useQueryClient();
+  const ads = useCampaignAds(campaign.id);
+  const [editing, setEditing] = useState<AdInfo | 'new' | null>(null);
+  const steps = useSaveSteps(campaign.id);
+  const list = ads.data ?? [];
+  async function remove(ad: AdInfo) {
+    try {
+      await apiRequest(`/advertiser/ads/${ad.id}/archive`, { method: 'POST' });
+      await client.invalidateQueries({ queryKey: campaignKeys.ads(campaign.id) });
+      toast.success(`${ad.name} removed`);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
+  return (
+    <StepCard
+      title="Ads"
+      description={`Add one or more ${campaign.format} ads. They take turns, so you can see which works best.`}
+      footer={
+        <>
+          <Button variant="outline" onClick={onBack}>
+            Back
+          </Button>
+          <Button
+            disabled={list.length === 0 || steps.saving}
+            onClick={() =>
+              void (async () => {
+                if (
+                  await steps.save({
+                    wizardStep: campaign.wizardStep === 'ads' ? 'budget' : campaign.wizardStep,
+                  })
+                )
+                  onDone();
+              })()
+            }
+          >
+            Save and continue
+          </Button>
+        </>
+      }
+    >
+      {list.length === 0 && !ads.isPending ? (
+        <div className="flex flex-col items-center gap-3 rounded-card border border-dashed p-8 text-center">
+          <ImagePlus className="size-8 text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">No ads yet.</p>
+        </div>
+      ) : null}
+      <div className="space-y-4">
+        {list.map((ad) => (
+          <AdCard
+            key={ad.id}
+            ad={ad}
+            onEdit={() => setEditing(ad)}
+            actions={
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={`Remove ${ad.name}`}
+                onClick={() => void remove(ad)}
+              >
+                <Trash2 />
+              </Button>
+            }
+          />
+        ))}
+      </div>
+      <Button variant="outline" onClick={() => setEditing('new')}>
+        <ImagePlus /> Add {campaign.format} ad
+      </Button>
+      <ServerErrors error={steps.error} />
+      <AdEditor
+        open={editing !== null}
+        onOpenChange={(open) => !open && setEditing(null)}
+        campaignId={campaign.id}
+        format={campaign.format}
+        ad={editing === 'new' || editing === null ? undefined : editing}
+      />
+    </StepCard>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step 3: budget and schedule
+// ---------------------------------------------------------------------------------------------
+
+export interface BudgetValue {
+  totalBudgetPaise: number | null;
+  dailyBudgetPaise: number | null;
+  pacing: 'even' | 'asap';
+  startAt: string;
+  endAt: string;
+}
+
+export function budgetFrom(campaign: CampaignDetail): BudgetValue {
+  const soon = new Date(Date.now() + 60 * 60_000);
+  soon.setMinutes(0, 0, 0);
+  return {
+    totalBudgetPaise: campaign.totalBudgetPaise,
+    dailyBudgetPaise: campaign.dailyBudgetPaise,
+    pacing: campaign.pacing,
+    startAt: toIstInput(campaign.startAt ?? soon.toISOString()),
+    endAt: toIstInput(campaign.endAt),
+  };
+}
+
+export function budgetBody(value: BudgetValue) {
+  return {
+    totalBudgetPaise: value.totalBudgetPaise ?? 0,
+    dailyBudgetPaise: value.dailyBudgetPaise ?? 0,
+    pacing: value.pacing,
+    startAt: fromIstInput(value.startAt) ?? new Date().toISOString(),
+    endAt: fromIstInput(value.endAt),
+  };
+}
+
+export function BudgetFields({
+  value,
+  onChange,
+  startLocked,
+  spentPaise = 0,
+}: {
+  value: BudgetValue;
+  onChange: (value: BudgetValue) => void;
+  startLocked?: boolean;
+  spentPaise?: number;
+}) {
+  const limits = useCampaignLimits().data;
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="total-budget">Total budget</Label>
+          <RupeeInput
+            id="total-budget"
+            value={value.totalBudgetPaise}
+            onChange={(totalBudgetPaise) => onChange({ ...value, totalBudgetPaise })}
+          />
+          <p className="text-xs text-muted-foreground">
+            {limits ? `At least ${rupees(limits.minCampaignBudgetPaise)}.` : null}
+            {spentPaise ? ` Already spent: ${rupees(spentPaise)}.` : null}
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="daily-budget">Daily budget</Label>
+          <RupeeInput
+            id="daily-budget"
+            value={value.dailyBudgetPaise}
+            onChange={(dailyBudgetPaise) => onChange({ ...value, dailyBudgetPaise })}
+          />
+          <p className="text-xs text-muted-foreground">
+            {limits ? `At least ${rupees(limits.minDailyBudgetPaise)}. ` : null}Resets at midnight
+            (India time).
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="start-at">Start (India time)</Label>
+          <Input
+            id="start-at"
+            type="datetime-local"
+            value={value.startAt}
+            disabled={startLocked}
+            onChange={(event) => onChange({ ...value, startAt: event.target.value })}
+          />
+          {startLocked ? (
+            <p className="text-xs text-muted-foreground">The campaign has started.</p>
+          ) : null}
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="end-at">
+            End (India time) <span className="font-normal text-muted-foreground">(optional)</span>
+          </Label>
+          <Input
+            id="end-at"
+            type="datetime-local"
+            value={value.endAt}
+            onChange={(event) => onChange({ ...value, endAt: event.target.value })}
+          />
+          <p className="text-xs text-muted-foreground">Empty = runs until the budget is used.</p>
+        </div>
+      </div>
+      <div className="space-y-2">
+        <Label>Delivery</Label>
+        <RadioGroup
+          value={value.pacing}
+          onValueChange={(pacing: 'even' | 'asap') => onChange({ ...value, pacing })}
+          className="grid gap-2 sm:grid-cols-2"
+        >
+          <label className="flex items-start gap-2 rounded-control border p-3 text-sm">
+            <RadioGroupItem value="even" className="mt-0.5" />
+            <span>
+              <span className="font-medium">Even through the day</span>
+              <span className="block text-xs text-muted-foreground">Recommended</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 rounded-control border p-3 text-sm">
+            <RadioGroupItem value="asap" className="mt-0.5" />
+            <span>
+              <span className="font-medium">As fast as possible</span>
+              <span className="block text-xs text-muted-foreground">
+                The daily budget may run out early in the day
+              </span>
+            </span>
+          </label>
+        </RadioGroup>
+      </div>
+    </div>
+  );
+}
+
+function BudgetStep({
+  campaign,
+  onBack,
+  onDone,
+}: {
+  campaign: CampaignDetail;
+  onBack: () => void;
+  onDone: () => void;
+}) {
+  const [value, setValue] = useState(() => budgetFrom(campaign));
+  const steps = useSaveSteps(campaign.id);
+  return (
+    <StepCard
+      title="Budget and schedule"
+      footer={
+        <>
+          <Button variant="outline" onClick={onBack}>
+            Back
+          </Button>
+          <Button
+            disabled={steps.saving}
+            onClick={() =>
+              void (async () => {
+                if (
+                  await steps.save({
+                    budget: budgetBody(value),
+                    wizardStep:
+                      campaign.wizardStep === 'budget' ? 'placement' : campaign.wizardStep,
+                  })
+                )
+                  onDone();
+              })()
+            }
+          >
+            Save and continue
+          </Button>
+        </>
+      }
+    >
+      <BudgetFields value={value} onChange={setValue} />
+      <ServerErrors error={steps.error} />
+    </StepCard>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step 4: placement
+// ---------------------------------------------------------------------------------------------
+
+export type PlacementValue = CampaignDetail['placement'];
+
+export function PlacementFields({
+  value,
+  onChange,
+}: {
+  value: PlacementValue;
+  onChange: (value: PlacementValue) => void;
+}) {
+  const categories = useCategories();
+  const options = (categories.data ?? []).map((category) => ({
+    value: category.slug,
+    label: category.name,
+  }));
+  return (
+    <div className="space-y-6">
+      <RadioGroup
+        value={value.type}
+        onValueChange={(type: PlacementValue['type']) => onChange({ ...value, type })}
+        className="grid gap-2 md:grid-cols-3"
+      >
+        {(['all', 'categories', 'sites'] as const).map((type) => (
+          <label key={type} className="flex items-start gap-2 rounded-control border p-3 text-sm">
+            <RadioGroupItem value={type} className="mt-0.5" />
+            <span className="font-medium">{PLACEMENT_TYPE_LABELS[type]}</span>
+          </label>
+        ))}
+      </RadioGroup>
+      {value.type === 'categories' ? (
+        <div className="space-y-1.5">
+          <Label htmlFor="campaignwizard-website-categories">Website categories</Label>
+          <MultiSelect
+            id="campaignwizard-website-categories"
+            options={options}
+            value={value.categorySlugs}
+            onChange={(categorySlugs) => onChange({ ...value, categorySlugs })}
+            placeholder="Choose categories"
+          />
+        </div>
+      ) : null}
+      {value.type === 'sites' ? (
+        <SitePicker value={value.siteIds} onChange={(siteIds) => onChange({ ...value, siteIds })} />
+      ) : null}
+      <div className="space-y-1.5">
+        <Label htmlFor="campaignwizard-never-show-on-websites-about">
+          Never show on websites about
+        </Label>
+        <MultiSelect
+          id="campaignwizard-never-show-on-websites-about"
+          options={options}
+          value={value.excludedCategorySlugs}
+          onChange={(excludedCategorySlugs) => onChange({ ...value, excludedCategorySlugs })}
+          placeholder="No exclusions"
+        />
+        <p className="text-xs text-muted-foreground">
+          Brand safety: your ads skip websites in these categories.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function PlacementStep({
+  campaign,
+  onBack,
+  onDone,
+}: {
+  campaign: CampaignDetail;
+  onBack: () => void;
+  onDone: () => void;
+}) {
+  const [value, setValue] = useState(campaign.placement);
+  const steps = useSaveSteps(campaign.id);
+  return (
+    <StepCard
+      title="Where ads show"
+      footer={
+        <>
+          <Button variant="outline" onClick={onBack}>
+            Back
+          </Button>
+          <Button
+            disabled={steps.saving}
+            onClick={() =>
+              void (async () => {
+                if (
+                  await steps.save({
+                    placement: value,
+                    wizardStep:
+                      campaign.wizardStep === 'placement' ? 'targeting' : campaign.wizardStep,
+                  })
+                )
+                  onDone();
+              })()
+            }
+          >
+            Save and continue
+          </Button>
+        </>
+      }
+    >
+      <PlacementFields value={value} onChange={setValue} />
+      <ServerErrors error={steps.error} />
+    </StepCard>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step 5: targeting
+// ---------------------------------------------------------------------------------------------
+
+export const targetingFrom = (campaign: CampaignDetail): TargetingValue => ({
+  ...EMPTY_TARGETING,
+  ...campaign.targeting,
+});
+
+function TargetingStep({
+  campaign,
+  onBack,
+  onDone,
+}: {
+  campaign: CampaignDetail;
+  onBack: () => void;
+  onDone: () => void;
+}) {
+  const [value, setValue] = useState(() => targetingFrom(campaign));
+  const steps = useSaveSteps(campaign.id);
+  return (
+    <StepCard
+      title="Who sees the ads"
+      description="Leave anything empty to reach everyone."
+      footer={
+        <>
+          <Button variant="outline" onClick={onBack}>
+            Back
+          </Button>
+          <Button
+            disabled={steps.saving}
+            onClick={() =>
+              void (async () => {
+                if (
+                  await steps.save({
+                    targeting: value,
+                    wizardStep:
+                      campaign.wizardStep === 'targeting' ? 'review' : campaign.wizardStep,
+                  })
+                )
+                  onDone();
+              })()
+            }
+          >
+            Save and continue
+          </Button>
+        </>
+      }
+    >
+      <TargetingEditor value={value} onChange={setValue} />
+      <ReachEstimatePanel campaign={campaign} targeting={value} />
+      <ServerErrors error={steps.error} />
+    </StepCard>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step 6: review and submit
+// ---------------------------------------------------------------------------------------------
+
+function SummaryRow({
+  label,
+  children,
+  onEdit,
+}: {
+  label: string;
+  children: ReactNode;
+  onEdit?: () => void;
+}) {
+  return (
+    <div className="grid gap-1 border-b py-3 last:border-b-0 sm:grid-cols-[180px_1fr_auto] sm:items-start">
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-sm">{children}</dd>
+      {onEdit ? (
+        <Button size="sm" variant="ghost" onClick={onEdit}>
+          Edit
+        </Button>
+      ) : (
+        <span />
+      )}
+    </div>
+  );
+}
+
+export function CampaignSummary({
+  campaign,
+  onEdit,
+}: {
+  campaign: CampaignDetail;
+  onEdit?: (step: CampaignWizardStep) => void;
+}) {
+  const categories = useCategories();
+  const names = (slugs: string[]) =>
+    slugs.map((slug) => categoryName(categories.data, slug)).join(', ');
+  const t = campaign.targeting;
+  return (
+    <dl>
+      <SummaryRow label="Format and pricing" onEdit={onEdit ? () => onEdit('basics') : undefined}>
+        {FORMAT_LABELS[campaign.format]} · {PRICING_LABELS[campaign.pricingModel].short} · bid{' '}
+        {bidText(campaign)}
+      </SummaryRow>
+      <SummaryRow label="Ads" onEdit={onEdit ? () => onEdit('ads') : undefined}>
+        {campaign.ads.total} ad{campaign.ads.total === 1 ? '' : 's'}
+      </SummaryRow>
+      <SummaryRow label="Budget" onEdit={onEdit ? () => onEdit('budget') : undefined}>
+        {rupees(campaign.totalBudgetPaise)} total · {rupees(campaign.dailyBudgetPaise)} a day ·{' '}
+        {campaign.pacing === 'even' ? 'even delivery' : 'as fast as possible'}
+      </SummaryRow>
+      <SummaryRow label="Dates (India time)" onEdit={onEdit ? () => onEdit('budget') : undefined}>
+        {campaign.startAt
+          ? new Date(campaign.startAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
+          : '—'}
+        {' → '}
+        {campaign.endAt
+          ? new Date(campaign.endAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
+          : 'until the budget is used'}
+      </SummaryRow>
+      <SummaryRow label="Placement" onEdit={onEdit ? () => onEdit('placement') : undefined}>
+        {PLACEMENT_TYPE_LABELS[campaign.placement.type]}
+        {campaign.placement.type === 'categories'
+          ? `: ${names(campaign.placement.categorySlugs)}`
+          : ''}
+        {campaign.placement.type === 'sites'
+          ? `: ${campaign.placement.siteIds.length.toString()} websites`
+          : ''}
+        {campaign.placement.excludedCategorySlugs.length
+          ? ` · never on ${names(campaign.placement.excludedCategorySlugs)}`
+          : ''}
+      </SummaryRow>
+      <SummaryRow label="Location" onEdit={onEdit ? () => onEdit('targeting') : undefined}>
+        {describeGeo(t.geoInclude, t.geoExclude)}
+      </SummaryRow>
+      <SummaryRow
+        label="Devices and systems"
+        onEdit={onEdit ? () => onEdit('targeting') : undefined}
+      >
+        {t.devices.length ? t.devices.join(', ') : 'All devices'} ·{' '}
+        {t.os.length ? t.os.join(', ') : 'all systems'}
+      </SummaryRow>
+      <SummaryRow label="Languages" onEdit={onEdit ? () => onEdit('targeting') : undefined}>
+        {t.languages.length ? t.languages.join(', ') : 'All languages'}
+      </SummaryRow>
+      <SummaryRow label="Days and hours" onEdit={onEdit ? () => onEdit('targeting') : undefined}>
+        {describeDayParts(t.dayParts)}
+      </SummaryRow>
+      <SummaryRow label="Frequency cap" onEdit={onEdit ? () => onEdit('targeting') : undefined}>
+        {t.frequencyCap
+          ? `${t.frequencyCap.count.toString()} per person per ${t.frequencyCap.periodHours === 24 ? 'day' : 'week'}`
+          : 'No limit'}
+      </SummaryRow>
+    </dl>
+  );
+}
+
+function ReviewStep({
+  campaign,
+  onEdit,
+}: {
+  campaign: CampaignDetail;
+  onEdit: (step: CampaignWizardStep) => void;
+}) {
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const wallet = useQuery({
+    queryKey: ['wallet'],
+    queryFn: () => apiRequest<WalletSummary>('/advertiser/wallet'),
+  });
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const low =
+    wallet.data &&
+    campaign.dailyBudgetPaise !== null &&
+    wallet.data.availablePaise < campaign.dailyBudgetPaise;
+  async function submit() {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiRequest(`/advertiser/campaigns/${campaign.id}/submit`, { method: 'POST' });
+      await client.invalidateQueries({ queryKey: campaignKeys.all });
+      toast.success('Sent for review. We usually review ads within one working day.');
+      void navigate(`/advertiser/campaigns/${campaign.id}`);
+    } catch (caught) {
+      setError(caught);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <StepCard
+      title="Review and submit"
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onEdit('targeting')}>
+            Back
+          </Button>
+          <Button onClick={() => void submit()} disabled={busy}>
+            {busy ? 'Submitting…' : 'Submit for review'}
+          </Button>
+        </>
+      }
+    >
+      <CampaignSummary campaign={campaign} onEdit={onEdit} />
+      <Alert tone="info" title="Estimated reach">
+        Estimates appear here once there is enough traffic data on the platform. They are only an
+        estimate.
+      </Alert>
+      {low ? (
+        <Alert tone="warning" title="Your wallet is low">
+          Your balance ({rupees(wallet.data.availablePaise)}) is less than the daily budget. Ads
+          stop when the wallet is empty.{' '}
+          <Link to="/advertiser/wallet" className="font-medium underline">
+            Add funds
+          </Link>
+        </Alert>
+      ) : null}
+      <ServerErrors error={error} />
+    </StepCard>
+  );
+}

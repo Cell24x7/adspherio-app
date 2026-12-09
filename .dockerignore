@@ -1,0 +1,17 @@
+# Keep the Docker build context small and free of secrets.
+**/node_modules
+**/dist
+**/coverage
+**/.turbo
+.git
+.github
+.husky
+.vscode
+docs
+assets
+**/*.log
+**/.DS_Store
+
+# Never send env files with real values into an image
+**/.env
+**/.env.*

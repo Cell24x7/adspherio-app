@@ -1,0 +1,5 @@
+# The app panel (app.adspherio.com) is not for search engines; the public site is adspherio.com.
+User-agent: *
+Allow: /login
+Allow: /signup
+Disallow: /

@@ -1,0 +1,33 @@
+# dependencies
+node_modules/
+
+# builds
+dist/
+build/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# env (keep examples and committed test env)
+.env
+.env.*
+!.env.example
+!.env.test
+
+# logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# OS / editor
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Downloaded location data (GeoNames, MaxMind GeoLite2)
+apps/api/data/
+
+# Playwright output (e2e)
+e2e/report/
+e2e/results/

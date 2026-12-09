@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Adspherio tag demo</title>
+    <style>
+      body {
+        font:
+          16px/1.6 system-ui,
+          sans-serif;
+        max-width: 760px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        color: #0b1f3a;
+      }
+      .adspherio-unit {
+        margin: 1.5rem 0;
+        outline: 1px dashed #cbd5e1;
+        min-height: 20px;
+      }
+      .spacer {
+        height: 120vh;
+        background: linear-gradient(#f8fafc, #eff6ff);
+        border-radius: 8px;
+        display: grid;
+        place-items: center;
+        color: #64748b;
+      }
+      code {
+        background: #f1f5f9;
+        padding: 0 4px;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Adspherio tag demo</h1>
+    <p>
+      A publisher page for local testing (plan 07 G16). Open it as
+      <code
+        >http://demo.localhost:4600/?site=SITE_ID&amp;banner=UNIT_ID&amp;video=UNIT_ID&amp;server=http://localhost:4000</code
+      >. Add <code>&amp;adspherio_test=1</code> for a test ad and
+      <code>&amp;adspherio_debug=1</code> to see what the tag does in the console.
+    </p>
+    <div id="banner-slot"></div>
+    <p>Some article text sits here, as on a real news page.</p>
+    <div class="spacer">Scroll down: the video unit loads when it comes near the screen.</div>
+    <div id="video-slot"></div>
+    <p>More article text below the video, so the page can scroll it fully into view.</p>
+    <div class="spacer" style="height: 60vh">End of the article.</div>
+    <script>
+      (function () {
+        var params = new URLSearchParams(location.search);
+        var server = params.get('server') || 'http://localhost:4000';
+        function unit(slotId, unitId) {
+          if (!unitId) return;
+          var el = document.createElement('div');
+          el.className = 'adspherio-unit';
+          el.setAttribute('data-unit', unitId);
+          document.getElementById(slotId).appendChild(el);
+        }
+        unit('banner-slot', params.get('banner'));
+        unit('video-slot', params.get('video'));
+        var script = document.createElement('script');
+        script.async = true;
+        script.src = server + '/tag.js';
+        script.setAttribute('data-site', params.get('site') || '');
+        document.head.appendChild(script);
+      })();
+    </script>
+  </body>
+</html>

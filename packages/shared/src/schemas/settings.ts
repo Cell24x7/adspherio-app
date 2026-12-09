@@ -1,0 +1,190 @@
+/**
+ * Admin-editable settings (ADM-05). One schema per group; the API validates saves with them and
+ * fills in defaults for fields added after the group was first saved.
+ */
+import { z } from 'zod';
+
+import { BANNER_RULES, VIDEO_RULES } from '../constants/creativeRules';
+import { DEFAULT_SETTINGS } from '../constants/defaults';
+import { stateByCode } from '../constants/indianStates';
+import { gstinSchema, panSchema, pincodeSchema } from './common';
+
+const money = (min = 0) => z.number().int().min(min).max(Number.MAX_SAFE_INTEGER);
+const bps = z.number().int().min(0).max(10_000);
+const count = (min: number, max: number) => z.number().int().min(min).max(max);
+
+export const businessSettingsSchema = z
+  .object({
+    commissionBps: bps.default(DEFAULT_SETTINGS.commissionBps),
+    gstRateBps: bps.default(DEFAULT_SETTINGS.gstRateBps),
+    minTopupPaise: money(100).default(DEFAULT_SETTINGS.minTopupPaise),
+    /** Largest single top-up (Razorpay and risk limit). */
+    maxTopupPaise: money(100).default(10_00_000_00),
+    minCampaignBudgetPaise: money(1).default(DEFAULT_SETTINGS.minCampaignBudgetPaise),
+    minDailyBudgetPaise: money(1).default(DEFAULT_SETTINGS.minDailyBudgetPaise),
+    floorBannerCpmPaise: money(1).default(DEFAULT_SETTINGS.floorBannerCpmPaise),
+    floorBannerCpcPaise: money(1).default(DEFAULT_SETTINGS.floorBannerCpcPaise),
+    floorVideoCpmPaise: money(1).default(DEFAULT_SETTINGS.floorVideoCpmPaise),
+    floorCpvPaise: money(1).default(DEFAULT_SETTINGS.floorCpvPaise),
+    cpvViewSeconds: count(1, 60).default(DEFAULT_SETTINGS.cpvViewSeconds),
+    viewabilityMinVisiblePercent: count(1, 100).default(
+      DEFAULT_SETTINGS.viewabilityMinVisiblePercent,
+    ),
+    viewabilityBannerMs: count(100, 10_000).default(DEFAULT_SETTINGS.viewabilityBannerMs),
+    viewabilityVideoMs: count(100, 10_000).default(DEFAULT_SETTINGS.viewabilityVideoMs),
+    skipAfterSeconds: count(0, 60).default(VIDEO_RULES.defaultSkipAfterSeconds),
+    bannerMaxBytes: count(1_024, BANNER_RULES.hardMaxBytes).default(BANNER_RULES.defaultMaxBytes),
+    videoMaxBytes: count(1_024 * 1_024, VIDEO_RULES.hardMaxBytes).default(
+      VIDEO_RULES.defaultMaxBytes,
+    ),
+    videoMaxDurationSeconds: count(VIDEO_RULES.minDurationSeconds, 300).default(
+      VIDEO_RULES.defaultMaxDurationSeconds,
+    ),
+    payoutThresholdPaise: money(0).default(DEFAULT_SETTINGS.payoutThresholdPaise),
+    payoutDayOfMonth: count(1, 28).default(DEFAULT_SETTINGS.payoutDayOfMonth),
+    earningsHoldDays: count(0, 90).default(DEFAULT_SETTINGS.earningsHoldDays),
+    /** TDS on publisher payouts. Confirm with your CA. Empty = not set yet. */
+    tdsBps: bps.nullable().default(null),
+    rawEventRetentionDays: count(7, 730).default(DEFAULT_SETTINGS.rawEventRetentionDays),
+    /** "Advertise with Adspherio" in empty `blank` units (SRV-07). */
+    houseAdsEnabled: z.boolean().default(true),
+    /** Starting click rate for CPC ranking (SRV-02), 50 = 0.5%. */
+    defaultCtrBps: bps.default(50),
+    /** Starting view rate for CPV ranking (SRV-02), 3000 = 30%. */
+    defaultViewRateBps: bps.default(3_000),
+  })
+  .refine((value) => value.maxTopupPaise >= value.minTopupPaise, {
+    path: ['maxTopupPaise'],
+    message: 'Must be at least the minimum top-up',
+  })
+  .refine((value) => value.minCampaignBudgetPaise >= value.minDailyBudgetPaise, {
+    path: ['minCampaignBudgetPaise'],
+    message: 'Must be at least the minimum daily budget',
+  });
+export type BusinessSettings = z.output<typeof businessSettingsSchema>;
+
+export const companyAddressSchema = z.object({
+  line1: z.string().trim().min(3).max(200),
+  line2: z.string().trim().max(200).optional(),
+  city: z.string().trim().min(2).max(100),
+  stateCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine((code) => stateByCode(code) !== undefined, 'Choose a state'),
+  pincode: pincodeSchema,
+});
+
+export const companySettingsSchema = z
+  .object({
+    legalName: z.string().trim().min(2).max(200).default('Adspherio'),
+    tradeName: z.string().trim().min(2).max(200).default('Adspherio'),
+    address: companyAddressSchema.nullable().default(null),
+    gstin: gstinSchema.nullable().default(null),
+    pan: panSchema.nullable().default(null),
+    /** INDIAN_STATES code of the registered office: decides CGST+SGST or IGST. */
+    stateCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .refine((code) => stateByCode(code) !== undefined, 'Choose a state')
+      .nullable()
+      .default(null),
+    /** Services Accounting Code on invoices. Confirm with your CA. */
+    sacCode: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'SAC codes have 6 digits')
+      .nullable()
+      .default(null),
+    invoicePrefix: z
+      .string()
+      .trim()
+      .regex(/^[A-Z0-9-]{1,10}$/, 'Capital letters, digits and dashes (max 10)')
+      .default('ADS'),
+    creditNotePrefix: z
+      .string()
+      .trim()
+      .regex(/^[A-Z0-9-]{1,10}$/, 'Capital letters, digits and dashes (max 10)')
+      .default('ADS-CN'),
+    /** Billing contact printed on invoices. */
+    email: z.email().nullable().default(null),
+    phone: z.string().trim().min(5).max(20).nullable().default(null),
+    /** Support contact in the panels and emails. Empty = the server's default. */
+    supportEmail: z.email().nullable().default(null),
+    supportPhone: z.string().trim().min(5).max(20).nullable().default(null),
+  })
+  .refine(
+    (value) =>
+      !value.gstin ||
+      !value.stateCode ||
+      stateByCode(value.stateCode)?.gstCode === value.gstin.slice(0, 2),
+    {
+      path: ['gstin'],
+      message: 'The GSTIN state does not match the company state',
+    },
+  )
+  .refine(
+    (value) => !value.address || !value.stateCode || value.address.stateCode === value.stateCode,
+    {
+      path: ['stateCode'],
+      message: 'Must be the state of the address',
+    },
+  );
+export type CompanySettings = z.output<typeof companySettingsSchema>;
+
+/** Invoices can be issued only when these are filled in (plan 04, M8). */
+export function missingInvoiceDetails(company: CompanySettings): string[] {
+  const missing: string[] = [];
+  if (!company.address) missing.push('address');
+  if (!company.gstin) missing.push('gstin');
+  if (!company.stateCode) missing.push('stateCode');
+  if (!company.sacCode) missing.push('sacCode');
+  return missing;
+}
+
+export const fraudSettingsSchema = z.object({
+  tokenTtlSeconds: count(60, 3_600).default(15 * 60),
+  minClickDelayMs: count(0, 10_000).default(1_000),
+  repeatClickWindowMinutes: count(1, 1_440).default(60),
+  maxAdRequestsPerIpPerMinute: count(1, 10_000).default(60),
+  maxClicksPerIpPerHour: count(1, 1_000).default(10),
+  blockDatacenterIps: z.boolean().default(true),
+  ctrAlertPercent: z.number().min(0.1).max(100).default(10),
+  ivtAlertPercent: z.number().min(1).max(100).default(20),
+});
+export type FraudSettings = z.output<typeof fraudSettingsSchema>;
+
+export const SETTINGS_SCHEMAS = {
+  business: businessSettingsSchema,
+  company: companySettingsSchema,
+  fraud: fraudSettingsSchema,
+} as const;
+export type SettingKey = keyof typeof SETTINGS_SCHEMAS;
+export const SETTING_KEY_LIST = Object.keys(SETTINGS_SCHEMAS) as SettingKey[];
+
+export interface SettingsGroup<K extends SettingKey = SettingKey> {
+  key: K;
+  values: z.output<(typeof SETTINGS_SCHEMAS)[K]>;
+  version: number;
+  updatedAt: string | null;
+  updatedBy: { id: string; name: string } | null;
+}
+
+export const updateSettingsRequestSchema = z.strictObject({
+  /** The version the edit started from; a newer saved version means someone else changed it (409). */
+  version: z.number().int().min(1),
+  values: z.record(z.string(), z.unknown()),
+  note: z.string().trim().max(500).optional(),
+});
+
+/** Public values the web app needs before login (footer, signup). */
+export const publicConfigSchema = z.object({
+  supportEmail: z.string(),
+  supportPhone: z.string(),
+  termsVersion: z.string(),
+  privacyVersion: z.string(),
+  minTopupPaise: z.number(),
+  gstRateBps: z.number(),
+});
+export type PublicConfig = z.infer<typeof publicConfigSchema>;

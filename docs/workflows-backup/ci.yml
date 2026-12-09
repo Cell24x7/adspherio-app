@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# One run per branch or PR: a new push cancels the run still going for the same ref.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # The same local services as infra/docker-compose.yml, so every integration test runs in CI
+    # (BullMQ on Redis, uploads on S3, SMTP on Mailpit). MongoDB tests use mongodb-memory-server.
+    services:
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      s3:
+        image: rustfs/rustfs:1.0.7
+        env:
+          RUSTFS_ACCESS_KEY: adspherio
+          RUSTFS_SECRET_KEY: adspherio-dev-secret
+        ports: ['9000:9000']
+        options: >-
+          --health-cmd "curl -fsS http://localhost:9000/health"
+          --health-interval 5s --health-timeout 3s --health-retries 30
+      mailpit:
+        image: axllent/mailpit
+        ports: ['1026:1025']
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+
+    env:
+      APP_ENV: test
+      REDIS_URL: redis://localhost:6379
+      TURBO_TELEMETRY_DISABLED: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up pnpm (version from packageManager)
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Cache Turborepo
+        uses: actions/cache@v6
+        with:
+          path: .turbo/cache
+          key: ${{ runner.os }}-turbo-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-${{ hashFiles('pnpm-lock.yaml') }}-
+            ${{ runner.os }}-turbo-
+
+      - name: Cache MongoDB test binary
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: ${{ runner.os }}-mongodb-binaries-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: ${{ runner.os }}-mongodb-binaries-
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # Video ads are checked with ffprobe and get a poster from ffmpeg (CRE-02)
+      - name: Install ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+
+      - name: Create test buckets in S3 storage
+        env:
+          AWS_ACCESS_KEY_ID: adspherio
+          AWS_SECRET_ACCESS_KEY: adspherio-dev-secret
+          AWS_DEFAULT_REGION: us-east-1
+          S3_ENDPOINT_URL: http://localhost:9000
+          CONFIG_DIR: infra/s3
+          BRAND_DIR: assets/brand
+        run: bash infra/s3/init.sh
+
+      # SEC-08: fail on a known high or critical hole in anything that ships.
+      - name: Dependency audit (production, high and above)
+        run: pnpm audit --prod --audit-level high
+
+      - name: Format
+        run: pnpm format:check
+
+      - name: Lint, typecheck, test, build
+        run: pnpm turbo run lint typecheck test build
+
+      - name: Ad tag size (max 15 KB gzip)
+        run: node scripts/check-size.mjs packages/ad-tag/dist/tag.js 15360
+
+  secrets-scan:
+    name: secrets-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (full history)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # gitleaks CLI in Docker (no licence needed). Pull requests scan only their own commits;
+      # pushes to main scan the whole history.
+      - name: gitleaks
+        env:
+          LOG_OPTS: ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || '' }}
+        run: |
+          args=(git /repo --redact --no-banner --verbose --exit-code 1)
+          if [ -n "$LOG_OPTS" ]; then args+=(--log-opts="$LOG_OPTS"); fi
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 "${args[@]}"

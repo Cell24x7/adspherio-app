@@ -1,0 +1,4 @@
+# Fake test values (Razorpay test-key shapes in M3 tests), not real secrets.
+f322de8d3d90abdf413f17f13e2d3d0d5ae2a18a:apps/api/test/env.test.ts:generic-api-key:119
+f322de8d3d90abdf413f17f13e2d3d0d5ae2a18a:apps/api/test/env.test.ts:generic-api-key:159
+f322de8d3d90abdf413f17f13e2d3d0d5ae2a18a:apps/api/test/payments.test.ts:generic-api-key:40

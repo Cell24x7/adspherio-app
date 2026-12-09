@@ -1,0 +1,76 @@
+/**
+ * Signed ad tokens (SRV-05, plan 07 G7). base64url(JSON) + "." + HMAC-SHA256, keyed with
+ * AD_TOKEN_SECRET. Events and clicks are accepted only with a valid, unexpired token.
+ */
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+
+import { env } from '@/config/env';
+
+export interface AdTokenPayload {
+  /** Impression id. */
+  i: string;
+  /** Campaign, ad, ad unit, site, publisher, advertiser ids (empty for house and test ads). */
+  c: string;
+  a: string;
+  u: string;
+  s: string;
+  p: string;
+  v: string;
+  /** Pricing model and bid in paise. */
+  m: 'cpm' | 'cpc' | 'cpv';
+  b: number;
+  /** Issued at (ms). */
+  t: number;
+  /** First 12 characters of the visitor's IP hash. */
+  h: string;
+  /** Format. */
+  f: 'banner' | 'video';
+  /** Kind: paid, house or test (house and test are never billed). */
+  k: 'paid' | 'house' | 'test';
+  /** Person key for the frequency cap (TGT-04). */
+  q: string;
+  /** 1 when the visitor's IP is one the publisher logged in from (FRD-04, never billed). */
+  o?: 1;
+  /** Shown size, for example `300x250`. */
+  z?: string;
+}
+
+export const newImpressionId = () => randomBytes(12).toString('base64url');
+
+const sign = (body: string, secret: string) =>
+  createHmac('sha256', secret).update(body).digest('base64url');
+
+export function signAdToken(payload: AdTokenPayload, secret = env.AD_TOKEN_SECRET): string {
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  return `${body}.${sign(body, secret)}`;
+}
+
+export type TokenCheck =
+  | { ok: true; payload: AdTokenPayload }
+  | { ok: false; reason: 'invalid_token' | 'expired_token'; payload?: AdTokenPayload };
+
+/** Checks the signature and the age (`maxAgeMs`). */
+export function verifyAdToken(
+  token: string,
+  maxAgeMs: number,
+  now = Date.now(),
+  secret = env.AD_TOKEN_SECRET,
+): TokenCheck {
+  if (typeof token !== 'string' || token.length > 2_000)
+    return { ok: false, reason: 'invalid_token' };
+  const [body, mac] = token.split('.');
+  if (!body || !mac) return { ok: false, reason: 'invalid_token' };
+  const expected = Buffer.from(sign(body, secret));
+  const given = Buffer.from(mac);
+  if (expected.length !== given.length || !timingSafeEqual(expected, given))
+    return { ok: false, reason: 'invalid_token' };
+  let payload: AdTokenPayload;
+  try {
+    payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as AdTokenPayload;
+  } catch {
+    return { ok: false, reason: 'invalid_token' };
+  }
+  if (typeof payload.t !== 'number' || now - payload.t > maxAgeMs || payload.t - now > 60_000)
+    return { ok: false, reason: 'expired_token', payload };
+  return { ok: true, payload };
+}

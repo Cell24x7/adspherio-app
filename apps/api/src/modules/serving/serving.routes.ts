@@ -1,0 +1,160 @@
+/**
+ * The ad server's public, cookie-free area (plan 07 G1), meant for the `ads.` domain:
+ * - POST /ad/v1/request: choose an ad (SRV-01)
+ * - POST /ad/v1/events: tag events (TRK-01), answered 204 at once
+ * - GET  /ad/v1/click: signed click redirect (SRV-06)
+ * - GET  /ad/v1/house/:size.svg: house and test creatives (SRV-07)
+ * CORS is `*` without credentials (app.ts). Requests use text/plain, so browsers send no preflight.
+ */
+import express, { Router, type Request, type RequestHandler, type Response } from 'express';
+import { z } from 'zod';
+
+import { env } from '@/config/env';
+import { enqueueEvents, TRACKED_EVENT_TYPES } from '@/jobs/queues';
+import { logger } from '@/lib/logger';
+import { LIMITS, consume } from '@/lib/rateLimit';
+
+import { adRequestSchema, decide, type AdResponse } from './decide';
+import { pageDomainOf } from './eligibility';
+import { houseSvg } from './house';
+import { getSnapshot } from './snapshot';
+import { verifyAdToken } from './token';
+
+const CLICK_TOKEN_MAX_AGE_MS = 60 * 60_000;
+
+/** Body as JSON: sendBeacon and our fetch send text/plain; tests may send JSON. */
+function jsonBody(req: Request): unknown {
+  if (typeof req.body === 'string') {
+    try {
+      return JSON.parse(req.body) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+  return req.body as unknown;
+}
+
+const NO_AD: AdResponse = {
+  fill: false,
+  noFill: { behavior: 'collapse', html: null },
+  reason: 'error',
+};
+
+/** Pages on other sites load these: let them (helmet's default is same-origin). */
+const crossOrigin: RequestHandler = (_req, res, next) => {
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  next();
+};
+
+const eventsBodySchema = z.object({
+  url: z.string().max(2_000).optional(),
+  wd: z.boolean().optional(),
+  hl: z.boolean().optional(),
+  e: z
+    .array(
+      z.object({
+        t: z.string().min(10).max(2_000),
+        y: z.enum(TRACKED_EVENT_TYPES),
+        w: z.number().min(0).max(3_600).optional(),
+      }),
+    )
+    .min(1)
+    .max(20),
+});
+
+const ip = (req: Request) => req.ip ?? 'unknown';
+const userAgent = (req: Request) => (req.get('user-agent') ?? '').slice(0, 500);
+
+export const adServerRouter: Router = Router();
+adServerRouter.use(crossOrigin);
+adServerRouter.use(express.text({ type: 'text/plain', limit: '16kb' }));
+
+adServerRouter.post('/request', (async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const parsed = adRequestSchema.safeParse(jsonBody(req));
+  if (!parsed.success) {
+    res.status(400).json({ ...NO_AD, reason: 'bad_request' });
+    return;
+  }
+  try {
+    const answer = await decide(parsed.data, {
+      ip: ip(req),
+      userAgent: userAgent(req),
+      acceptLanguage: req.get('accept-language'),
+      hints: { mobile: req.get('sec-ch-ua-mobile'), platform: req.get('sec-ch-ua-platform') },
+    });
+    res.json(answer);
+  } catch (error) {
+    // The tag must never break the page: answer "no ad".
+    logger.error({ err: error }, 'ad request failed');
+    res.json(NO_AD);
+  }
+}) as RequestHandler);
+
+adServerRouter.post('/events', (async (req: Request, res: Response) => {
+  // Always 204 at once: the tag does not retry, and bots learn nothing.
+  res.status(204).end();
+  const parsed = eventsBodySchema.safeParse(jsonBody(req));
+  if (!parsed.success) return;
+  try {
+    await consume(LIMITS.adEventsPerIp, ip(req));
+    await enqueueEvents({
+      events: parsed.data.e.map((event) => ({
+        token: event.t,
+        type: event.y,
+        ...(event.w !== undefined ? { watched: event.w } : {}),
+      })),
+      ip: ip(req),
+      userAgent: userAgent(req),
+      pageDomain: pageDomainOf(parsed.data.url),
+      webdriver: parsed.data.wd === true,
+      headless: parsed.data.hl === true,
+      receivedAt: Date.now(),
+    });
+  } catch (error) {
+    // Rate limited or Redis down: the events are dropped (never billed).
+    logger.warn({ err: error }, 'ad events not queued');
+  }
+}) as RequestHandler);
+
+adServerRouter.get('/click', (async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer-when-downgrade');
+  const token = typeof req.query.t === 'string' ? req.query.t : '';
+  const check = verifyAdToken(token, CLICK_TOKEN_MAX_AGE_MS);
+  // The landing page always comes from the snapshot, never from the request (no open redirect).
+  const payload = check.ok || check.reason === 'expired_token' ? check.payload : undefined;
+  let target = `${env.PUBLIC_SITE_URL}/`;
+  try {
+    if (payload?.k === 'test') target = `${env.WEB_APP_URL}/publisher/install-guide?test_click=1`;
+    else if (payload?.k === 'house') target = `${env.PUBLIC_SITE_URL}/advertisers`;
+    else if (payload?.a) {
+      const snapshot = await getSnapshot();
+      target = snapshot.adsById.get(payload.a)?.landingUrl ?? target;
+    }
+    if (check.ok) {
+      await enqueueEvents({
+        events: [{ token, type: 'click' }],
+        ip: ip(req),
+        userAgent: userAgent(req),
+        pageDomain: pageDomainOf(req.get('referer')),
+        webdriver: false,
+        headless: false,
+        receivedAt: Date.now(),
+      });
+    }
+  } catch (error) {
+    logger.warn({ err: error }, 'click not queued');
+  }
+  res.redirect(302, target);
+}) as RequestHandler);
+
+adServerRouter.get('/house/:size.svg', (req: Request, res: Response) => {
+  const svg = houseSvg(String(req.params.size), req.query.test === '1');
+  if (!svg) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.type('image/svg+xml').send(svg);
+});

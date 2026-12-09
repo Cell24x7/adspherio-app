@@ -1,0 +1,145 @@
+name: Deploy
+
+# API and worker run on Render (Docker, apps/api/Dockerfile). Render auto-deploy is OFF: only the
+# deploy hooks below start a deploy, each pinned to the exact commit that passed CI.
+#
+# The web app is NOT deployed here: Cloudflare Pages builds and deploys it from its own Git
+# integration (staging from `main`; production on promotion, see docs/runbooks/deploy-and-rollback.md).
+#
+# Secrets (repo or environment level, set in Batch 5B):
+#   RENDER_DEPLOY_HOOK_API_STAGING, RENDER_DEPLOY_HOOK_WORKER_STAGING      (environment: staging)
+#   RENDER_DEPLOY_HOOK_API_PRODUCTION, RENDER_DEPLOY_HOOK_WORKER_PRODUCTION (environment: production)
+#   SENTRY_AUTH_TOKEN (optional) + variable SENTRY_ORG: creates a Sentry release and deploy marker.
+#   Every step that needs a missing secret is skipped with a warning, never failed.
+
+on:
+  # Staging: after CI passes on a push to main
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  # Production: manual run (approval through the `production` environment) or a version tag
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit SHA to deploy to production (empty = latest main). It must have passed CI.
+        required: false
+        type: string
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  staging:
+    name: staging
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+    steps:
+      - name: Deploy API and worker on Render
+        env:
+          HOOK_API: ${{ secrets.RENDER_DEPLOY_HOOK_API_STAGING }}
+          HOOK_WORKER: ${{ secrets.RENDER_DEPLOY_HOOK_WORKER_STAGING }}
+        run: |
+          deploy() {
+            if [ -z "$2" ]; then echo "::warning::$1 deploy hook is not set; skipping"; return 0; fi
+            curl -fsS -X POST --retry 3 --retry-all-errors "$2&ref=$SHA" -o /dev/null
+            echo "$1: deploy of $SHA started"
+          }
+          deploy api "$HOOK_API"
+          deploy worker "$HOOK_WORKER"
+
+      - name: Checkout (for Sentry commit history)
+        if: env.SENTRY_AUTH_TOKEN != ''
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
+
+      # API stack traces are already mapped to TypeScript by `node --enable-source-maps`, so no API
+      # source maps are uploaded. Web source maps are uploaded by the Sentry Vite plugin during the
+      # Cloudflare Pages build (needs SENTRY_AUTH_TOKEN in the Pages env).
+      - name: Sentry release and deploy marker
+        if: env.SENTRY_AUTH_TOKEN != ''
+        uses: getsentry/action-release@v3
+        env:
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: adspherio-api
+        with:
+          environment: staging
+          release: ${{ env.SHA }}
+
+  production:
+    name: production
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Required reviewers on this environment (set in 5B) make this job wait for approval.
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Pick the commit
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          if [ -n "$INPUT_SHA" ]; then sha="$INPUT_SHA"
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then sha="$GITHUB_SHA"
+          else sha="$(git rev-parse origin/main)"; fi
+          sha="$(git rev-parse --verify "$sha^{commit}")"
+          echo "SHA=$sha" >> "$GITHUB_ENV"
+          echo "Deploying $sha to production"
+
+      - name: Check that CI passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed="$(gh run list --workflow CI --commit "$SHA" --status success --json databaseId --jq length)"
+          if [ "$passed" = "0" ]; then
+            echo "::error::CI has not passed for $SHA. Deploy a commit that passed CI (and staging)."
+            exit 1
+          fi
+
+      - name: Deploy API and worker on Render
+        env:
+          HOOK_API: ${{ secrets.RENDER_DEPLOY_HOOK_API_PRODUCTION }}
+          HOOK_WORKER: ${{ secrets.RENDER_DEPLOY_HOOK_WORKER_PRODUCTION }}
+        run: |
+          deploy() {
+            if [ -z "$2" ]; then echo "::warning::$1 deploy hook is not set; skipping"; return 0; fi
+            curl -fsS -X POST --retry 3 --retry-all-errors "$2&ref=$SHA" -o /dev/null
+            echo "$1: deploy of $SHA started"
+          }
+          deploy api "$HOOK_API"
+          deploy worker "$HOOK_WORKER"
+
+      - name: Sentry release and deploy marker
+        if: env.SENTRY_AUTH_TOKEN != ''
+        uses: getsentry/action-release@v3
+        env:
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: adspherio-api
+        with:
+          environment: production
+          release: ${{ env.SHA }}

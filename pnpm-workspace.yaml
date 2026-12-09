@@ -1,0 +1,13 @@
+packages:
+  - apps/*
+  - packages/*
+  - e2e
+
+allowBuilds:
+  esbuild: true
+  mongodb-memory-server: true
+  msgpackr-extract: true
+
+# SEC-08: exceljs pins an unzipper with a Zip Slip bug (GHSA-2756-j7rr-9464); 0.12.4 fixes it.
+overrides:
+  unzipper: ^0.12.4

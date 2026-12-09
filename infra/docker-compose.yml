@@ -1,0 +1,103 @@
+# Local development infrastructure for Adspherio.
+# Start: pnpm infra:up   Stop: pnpm infra:down   Wipe all data: pnpm infra:reset
+# Host ports can be changed with env vars (MONGO_PORT, REDIS_PORT, S3_PORT, S3_CONSOLE_PORT,
+# MAILPIT_SMTP_PORT, MAILPIT_UI_PORT). Mailpit defaults to 1026/8026 to avoid clashing with
+# other local Mailpit instances on 1025/8025.
+name: adspherio
+
+services:
+  mongo:
+    # Pinned to 8.2: MongoDB 8.0 and 8.3+ refuse to start on Linux kernels 6.19.0-7.0.13
+    # (Docker Desktop's VM kernel here is 7.0.12; see SERVER-121912). Move to newer once the
+    # Docker kernel is 7.0.14 or later.
+    image: mongo:8.2
+    command: ['--replSet', 'rs0', '--bind_ip_all', '--port', '27017']
+    ports:
+      - '${MONGO_PORT:-27017}:27017'
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # Initiates the single-node replica set on first start (needed for transactions),
+      # then reports healthy only once this node is PRIMARY.
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { rs.status() } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }) }; if (!db.hello().isWritablePrimary) { quit(1) }"
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    # noeviction is required by BullMQ (jobs must never be evicted)
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    ports:
+      - '${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # S3-compatible local storage. MinIO's official images are no longer publicly available,
+  # so RustFS (S3-compatible, Apache-2.0) is used instead (plan decision D7 fallback).
+  s3:
+    image: rustfs/rustfs:1.0.7
+    command: ['/data']
+    environment:
+      # Local-only development credentials.
+      RUSTFS_ACCESS_KEY: adspherio
+      RUSTFS_SECRET_KEY: adspherio-dev-secret
+      RUSTFS_CONSOLE_ENABLE: 'true'
+    ports:
+      - '${S3_PORT:-9000}:9000'
+      - '${S3_CONSOLE_PORT:-9001}:9001'
+    volumes:
+      - s3-data:/data
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', 'http://localhost:9000/health']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+  # Runs once: creates buckets, public-read policy, tmp/ lifecycle rule and CORS.
+  s3-init:
+    image: amazon/aws-cli:latest
+    depends_on:
+      s3:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: adspherio
+      AWS_SECRET_ACCESS_KEY: adspherio-dev-secret
+      AWS_DEFAULT_REGION: us-east-1
+    volumes:
+      - ./s3:/config:ro
+      - ../assets/brand:/brand:ro
+    entrypoint: ['/bin/bash', '/config/init.sh']
+    restart: 'no'
+
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - '${MAILPIT_SMTP_PORT:-1026}:1025'
+      - '${MAILPIT_UI_PORT:-8026}:8025'
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  mongo-data:
+  redis-data:
+  s3-data:

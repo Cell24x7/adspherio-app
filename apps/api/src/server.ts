@@ -1,0 +1,90 @@
+// Must be the first import: starts Sentry before anything else loads.
+import './instrument';
+
+import type { Server } from 'node:http';
+
+import { createApp } from '@/app';
+import { env } from '@/config/env';
+import { QUEUE, closeQueues, getQueue } from '@/jobs/queues';
+import { connectDb, disconnectDb } from '@/lib/db';
+import { logger } from '@/lib/logger';
+import { startQueueMetrics } from '@/lib/metrics';
+import { checkEvictionPolicy, closeRedis, getRedis, pingRedis } from '@/lib/redis';
+import { flushSentry, setSentryService } from '@/lib/sentry';
+import { registerReadinessCheck } from '@/modules/health/health.service';
+import { closeServingSubscriber, subscribeServingChanges } from '@/modules/serving/changes';
+import { getSnapshot } from '@/modules/serving/snapshot';
+
+setSentryService('api');
+
+const SHUTDOWN_TIMEOUT_MS = 10_000;
+let stopQueueMetrics: (() => void) | undefined;
+let server: Server | undefined;
+let shuttingDown = false;
+
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info({ signal }, 'shutting down');
+  const force = setTimeout(() => {
+    logger.error('shutdown timed out, forcing exit');
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  force.unref();
+
+  try {
+    if (server) {
+      const closing = new Promise<void>((resolve, reject) => {
+        server?.close((error) => (error ? reject(error) : resolve()));
+      });
+      server.closeIdleConnections();
+      await closing;
+      logger.info('http server closed');
+    }
+    stopQueueMetrics?.();
+    await closeServingSubscriber();
+    await closeQueues();
+    await closeRedis();
+    await disconnectDb();
+    await flushSentry();
+    logger.info('shutdown complete');
+    process.exit(0);
+  } catch (error) {
+    logger.error({ err: error }, 'shutdown failed');
+    process.exit(1);
+  }
+}
+
+async function start(): Promise<void> {
+  await connectDb();
+  registerReadinessCheck('redis', () => pingRedis());
+  void checkEvictionPolicy(getRedis());
+  stopQueueMetrics = startQueueMetrics(Object.values(QUEUE).map((name) => getQueue(name)));
+  // Ad server (plan 07 G2): listen for changes from other processes, and warm the snapshot.
+  if (env.API_ROLE !== 'app') {
+    subscribeServingChanges();
+    getSnapshot().catch((error: unknown) =>
+      logger.error({ err: error }, 'serving snapshot failed'),
+    );
+  }
+  const app = createApp();
+  server = app.listen(env.PORT, () => {
+    logger.info(
+      { port: env.PORT, appEnv: env.APP_ENV, role: env.API_ROLE },
+      `api listening on :${env.PORT}`,
+    );
+  });
+}
+
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
+/** Logs, gives Sentry 2 s to send the error, then exits (the host restarts the process). */
+function crash(error: unknown, message: string): void {
+  logger.fatal({ err: error }, message);
+  void flushSentry().finally(() => process.exit(1));
+}
+
+process.on('unhandledRejection', (reason) => crash(reason, 'unhandled promise rejection'));
+process.on('uncaughtException', (error) => crash(error, 'uncaught exception'));
+
+start().catch((error: unknown) => crash(error, 'api failed to start'));

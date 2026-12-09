@@ -1,0 +1,19 @@
+{
+  "name": "@adspherio/ad-tag",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "demo": "node demo/serve.mjs"
+  },
+  "devDependencies": {
+    "happy-dom": "^21.0.4",
+    "tsup": "^9.0.0",
+    "vitest": "^5.1.2"
+  }
+}
