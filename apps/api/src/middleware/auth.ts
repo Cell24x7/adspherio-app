@@ -14,6 +14,7 @@ import { AccountStatus, Role } from '@adspherio/shared';
 import type { Request, RequestHandler } from 'express';
 import type { Types } from 'mongoose';
 
+import { env } from '@/config/env';
 import {
   accountNotActive,
   forbidden,
@@ -96,7 +97,12 @@ export async function authenticate(req: Request): Promise<AuthContext> {
 /** Checks role, status, 2FA and super-admin rules for an already authenticated request. */
 export function checkAccess(auth: AuthContext, options: AuthorizeOptions): void {
   if (!options.roles.includes(auth.role)) throw forbidden();
-  if (auth.role === Role.Admin && !auth.twoFactorEnabled && !options.allowWithoutTwoFactor) {
+  if (
+    !env.DISABLE_2FA &&
+    auth.role === Role.Admin &&
+    !auth.twoFactorEnabled &&
+    !options.allowWithoutTwoFactor
+  ) {
     throw twoFactorSetupRequired();
   }
   if ((options.active ?? true) && auth.status !== AccountStatus.Active) {

@@ -87,6 +87,8 @@ const baseSchema = z.object({
   AD_TOKEN_SECRET: z.string().min(32, 'must be at least 32 characters (pnpm gen:secret)'),
   /** Secure flag on the refresh cookie. Only `false` locally over http; forced on in staging/production. */
   AUTH_COOKIE_SECURE: booleanString.default(true),
+  /** Temporary testing switch: bypasses 2FA challenge and admin 2FA setup requirement when true. */
+  DISABLE_2FA: booleanString.default(false),
 
   // WAL-02: payments. `test` is a fake gateway for local development and tests only.
   PAYMENTS_PROVIDER: z.enum(['razorpay', 'test']).default('test'),

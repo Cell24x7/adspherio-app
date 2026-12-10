@@ -393,7 +393,7 @@ export async function login(
     );
   }
 
-  if (user.twoFactor?.enabled) {
+  if (!env.DISABLE_2FA && user.twoFactor?.enabled) {
     await UserModel.updateOne({ _id: user._id }, { $set: { failedLoginCount: 0 } });
     return {
       step: 'two_factor',

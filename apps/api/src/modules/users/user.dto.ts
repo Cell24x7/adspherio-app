@@ -1,5 +1,7 @@
 import { AccountStatus, Role, type Me } from '@adspherio/shared';
 
+import { env } from '@/config/env';
+
 import type { User } from './user.model';
 
 type UserRow = Omit<User, 'twoFactor'> & {
@@ -21,7 +23,7 @@ export function toMe(user: UserRow): Me {
     emailVerified: Boolean(user.emailVerifiedAt),
     pendingEmail: user.pendingEmail ?? null,
     twoFactorEnabled,
-    twoFactorSetupRequired: user.role === Role.Admin && !twoFactorEnabled,
+    twoFactorSetupRequired: !env.DISABLE_2FA && user.role === Role.Admin && !twoFactorEnabled,
     rejection:
       user.status === AccountStatus.Rejected && user.rejection
         ? {
