@@ -1,4 +1,9 @@
-import { SiteRejectionReason, SiteStatus, VerificationMethod } from '@adspherio/shared';
+import {
+  INTEREST_SLUGS,
+  SiteRejectionReason,
+  SiteStatus,
+  VerificationMethod,
+} from '@adspherio/shared';
 import { Schema, model, type InferSchemaType, type Types } from 'mongoose';
 
 import { statusChangeSchema } from '@/db/fields';
@@ -66,6 +71,8 @@ const siteSchema = new Schema(
       default: () => ({ blocked: [], allowedSensitive: [] }),
     },
     blockedAdvertiserDomains: { type: [String], default: [] },
+    /** Hand-set interests (INT-01, plan 14 I7): win over the automatic match. Empty = automatic. */
+    interests: { type: [{ type: String, enum: INTEREST_SLUGS }], default: [] },
     rejection: {
       type: new Schema(
         {

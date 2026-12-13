@@ -10,6 +10,13 @@ import { z } from 'zod';
 import { env } from '@/config/env';
 import { hashIp } from '@/lib/crypto';
 import { lookupIp } from '@/lib/geoip';
+import { pageMatches } from '@/modules/interests/pageCache';
+import {
+  eventInterest,
+  hasHandSetInterests,
+  resolveInterests,
+  type PageInterests,
+} from '@/modules/interests/resolve';
 import { capAllows, personKey } from '@/modules/targeting/frequencyCap';
 import { parseDevice, type ClientHints } from '@/modules/targeting/device';
 import { parseLanguages } from '@/modules/targeting/language';
@@ -43,13 +50,29 @@ import {
 } from './snapshot';
 import { newImpressionId, signAdToken, type AdTokenPayload } from './token';
 
+/**
+ * Page title, meta description and meta keywords (plan 14 I6). The tag cuts them to 150, 300 and
+ * 200 characters; longer ones (an older or edited tag) are cut here rather than refused, so the
+ * page still gets an ad. Used in memory only: never stored or logged.
+ */
+const pageText = (max: number) =>
+  z
+    .string()
+    .max(1_000)
+    .transform((value) => value.slice(0, max))
+    .optional();
+export const PAGE_TEXT_LIMITS = { pt: 150, pd: 300, pk: 200 } as const;
+
 /** What the tag sends (text/plain JSON, so no CORS preflight). Short keys keep the tag small. */
 export const adRequestSchema = z.object({
   /** Site and unit public ids (data-site, data-unit). */
   s: z.string().trim().min(4).max(40),
   u: z.string().trim().min(4).max(40),
-  /** Page URL. */
+  /** Page URL: origin + path (the tag sends no query string or hash since plan 14 I6). */
   url: z.string().max(2_000).optional(),
+  pt: pageText(PAGE_TEXT_LIMITS.pt),
+  pd: pageText(PAGE_TEXT_LIMITS.pd),
+  pk: pageText(PAGE_TEXT_LIMITS.pk),
   /** Slot width in CSS pixels (responsive units). */
   w: z.number().int().min(0).max(10_000).optional(),
   /** navigator.languages. */
@@ -219,6 +242,32 @@ function testAd(
 }
 
 /**
+ * The page's interests (plan 14 I4, I5). Hand-set unit or site lists win and skip the page match;
+ * otherwise the page cache is read and, as this request passed every traffic, IP and domain check,
+ * may be written (S5).
+ */
+async function pageInterestsOf(
+  request: AdRequest,
+  site: SnapSite,
+  unit: SnapUnit,
+): Promise<PageInterests> {
+  const input = {
+    unitInterests: unit.interests,
+    siteInterests: site.interests,
+    primaryCategory: site.primaryCategory,
+    secondaryCategory: site.secondaryCategory,
+  };
+  if (hasHandSetInterests(input)) return resolveInterests({ ...input, pageMatches: [] });
+  const matches = await pageMatches(
+    site.id,
+    request.url,
+    { title: request.pt, description: request.pd, keywords: request.pk },
+    { write: true },
+  );
+  return resolveInterests({ ...input, pageMatches: matches });
+}
+
+/**
  * Picks the ad for one request. `random` is injectable for tests. Every path answers; errors in
  * Redis or the snapshot are left to the caller, which answers "no ad".
  */
@@ -275,16 +324,19 @@ export async function decide(
   const unitRef = { unitId: unit.id, siteId: site.id, publisherId: site.publisherId };
   await countUnitServe('request', unitRef, now);
 
+  const page = await pageInterestsOf(request, site, unit);
+  const interestRule = snapshot.business.interestTargetingEnabled;
   const visitor: Visitor = {
     location: await lookupIp(meta.ip),
     device: parseDevice(meta.userAgent, meta.hints),
     languages: parseLanguages(request.l, meta.acceptLanguage),
+    interests: page.interests,
   };
 
   // 1. Targeting and brand safety (no I/O).
   const candidates: { campaign: SnapCampaign; ads: SnapAd[] }[] = [];
   for (const campaign of snapshot.campaigns) {
-    if (campaignBlock(campaign, unit, visitor, now)) continue;
+    if (campaignBlock(campaign, unit, visitor, now, interestRule)) continue;
     const ads = eligibleAds(campaign, site, unit, snapshot, slotWidth);
     if (ads.length > 0) candidates.push({ campaign, ads });
   }
@@ -378,6 +430,9 @@ export async function decide(
     z: creative.size,
     // The variant's experiment and epoch go on every event of this impression (plan 13 D7).
     ...(experiment ? { x: experiment.id, e: experiment.epoch } : {}),
+    // The page's interest for reports (plan 14 I10); campaign interests count only while the
+    // interest rule is on.
+    n: eventInterest(interestRule ? choice.campaign.interests : [], page),
   });
   await countServe('filled', now);
   await countUnitServe('filled', unitRef, now);

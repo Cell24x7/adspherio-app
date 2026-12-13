@@ -96,6 +96,7 @@ const campaign = (overrides: Partial<CampaignDetail> = {}): CampaignDetail => ({
     languages: [],
     dayParts: [],
     frequencyCap: null,
+    interests: [],
   },
   conversionGoalIds: [],
   status: 'active',

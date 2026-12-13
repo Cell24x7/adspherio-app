@@ -13,6 +13,8 @@ import {
   botSignals,
   firstPartyId,
   log,
+  pageTexts,
+  pageUrl,
   safe,
   serverOrigin,
   testOn,
@@ -56,7 +58,8 @@ async function requestAd(
       body: JSON.stringify({
         s: site,
         u: unit,
-        url: window.location.href,
+        url: pageUrl(),
+        ...pageTexts(),
         w: Math.round(el.clientWidth || el.parentElement?.clientWidth || 0),
         l: Array.prototype.slice.call(navigator.languages || [navigator.language], 0, 10),
         fp: firstPartyId(),

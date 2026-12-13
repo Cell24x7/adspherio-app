@@ -16,6 +16,7 @@ import {
   campaignTargetingSchema,
   floorBidPaise,
   formatINR,
+  isInterestSlug,
   paise,
   type CampaignBasics,
   type CampaignBudget,
@@ -150,6 +151,8 @@ export function toCampaignInfo(
             periodHours: t.frequencyCap.periodHours === 168 ? 168 : 24,
           }
         : null,
+      // Campaigns saved before INT-02 have no list.
+      interests: (t.interests ?? []).filter(isInterestSlug),
     },
     // Campaigns saved before CNV-04 have no list (lean reads skip defaults).
     conversionGoalIds:
@@ -409,6 +412,25 @@ async function assertTargeting(targeting: Targeting): Promise<void> {
   await assertValidGeoRules(targeting.geoInclude, targeting.geoExclude);
 }
 
+/**
+ * While `interestTargetingEnabled` is off (plan 14 S7), a campaign cannot save a new interest
+ * list. Clearing the list, or saving the targeting with the list it already has, is allowed, so
+ * other targeting can still be edited.
+ */
+async function assertInterestsAllowed(
+  next: readonly string[],
+  current: readonly string[],
+): Promise<void> {
+  if (next.length === 0) return;
+  const unchanged =
+    next.length === current.length && next.every((interest) => current.includes(interest));
+  if (unchanged) return;
+  if ((await getSettings('business')).interestTargetingEnabled) return;
+  throw badRequest('Interest targeting is turned off for now', [
+    { path: 'targeting.interests', message: 'Interest targeting is turned off for now' },
+  ]);
+}
+
 const toStoredTargeting = (targeting: Targeting) => ({
   geoInclude: targeting.geoInclude.map(geoRuleToStored),
   geoExclude: targeting.geoExclude.map(geoRuleToStored),
@@ -417,6 +439,7 @@ const toStoredTargeting = (targeting: Targeting) => ({
   languages: targeting.languages,
   dayParts: targeting.dayParts,
   ...(targeting.frequencyCap ? { frequencyCap: targeting.frequencyCap } : {}),
+  interests: targeting.interests,
 });
 
 const toStoredPlacement = (placement: Placement) => ({
@@ -606,6 +629,7 @@ export async function updateCampaign(
   if (input.targeting) {
     const targeting = campaignTargetingSchema.parse(input.targeting satisfies CampaignTargeting);
     await assertTargeting(targeting);
+    await assertInterestsAllowed(targeting.interests, campaign.targeting.interests ?? []);
     set.targeting = toStoredTargeting(targeting);
   }
   if (input.conversionGoalIds) {

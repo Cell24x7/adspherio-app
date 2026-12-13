@@ -14,6 +14,7 @@ s.8(7)).
 | Conversion events (no personal data)     | Same as raw events                        | MongoDB TTL index on `events.expiresAt`                     |
 | Conversion hit log ("Test my setup")     | 30 days                                   | TTL index on `conversionHits.expiresAt`                     |
 | Hourly and daily report totals           | Forever (no personal data)                | Nothing                                                     |
+| Page interest cache (Redis)              | 24 hours                                  | Redis expiry (`SET … EX 86400`) on `int:pg:<site>:<hash>`   |
 | Spend batches                            | 90 days                                   | TTL index on `spendBatches.createdAt`                       |
 | Sessions (refresh tokens)                | Until they expire (30 days at most)       | TTL index on `sessions.expiresAt`                           |
 | Email links (verify, reset, invite)      | Until they expire (1 hour to 7 days)      | TTL index on `authTokens.expiresAt`                         |
@@ -30,6 +31,24 @@ s.8(7)).
 IP addresses are never stored in events: they keep a keyed hash of the IP and of the browser.
 Conversions hold no email, name or order contents: the order id is stored only as a keyed hash
 (plan 12 C17).
+
+## Interests belong to pages, not people (plan 14 I13)
+
+Interest targeting (INT-01, INT-02) never builds or keeps a profile of a person:
+
+- An interest comes from the website's categories, the publisher's own choice for the site or ad
+  unit, or the topic of the page being shown, matched from its title, meta description and meta
+  keywords with a fixed keyword list. No AI and no fetching of the page.
+- The tag sends those three texts with the ad request (cut to 150, 300 and 200 characters). The ad
+  server uses them in memory and drops them: they are never written to the database, Redis or a log.
+- The page address the tag sends is the origin and path only (no query string or hash), for ad
+  requests and events alike.
+- Redis keeps, for 24 hours, only the interests a page matched, under the site id and a SHA-256 hash
+  of its host and path. A 5-minute in-memory copy sits in front.
+- Each impression's events store one interest of the page (`events.interest`), and the daily
+  `statsInterestDaily` totals count impressions per interest. Nothing is kept per first-party id,
+  IP address or browser, and no visitor is ever given an interest.
+
 The R2 buckets need the same lifecycle rules as `infra/s3/lifecycle-tmp.json` (launch checklist).
 
 ## What is kept for the law

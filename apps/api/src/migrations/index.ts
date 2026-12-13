@@ -11,6 +11,7 @@ import { publisherSellerIds } from './20261208-001-publisher-seller-ids';
 import { capConversionValue } from './20261212-001-cap-conversion-value';
 import { experiments } from './20261212-002-experiments';
 import { partialEventIndexes } from './20261212-003-partial-event-indexes';
+import { interests } from './20261213-001-interests';
 
 export const MIGRATIONS: readonly Migration[] = [
   seedCategories,
@@ -20,4 +21,5 @@ export const MIGRATIONS: readonly Migration[] = [
   capConversionValue,
   experiments,
   partialEventIndexes,
+  interests,
 ];

@@ -68,6 +68,42 @@ export function firstPartyId(): string | undefined {
   }
 }
 
+/**
+ * The page address sent to the ad server: origin + path, never the query string or hash, which
+ * can hold search terms, tokens or personal data (plan 14 I6).
+ */
+export function pageUrl(): string {
+  const { origin, pathname } = window.location;
+  return origin + pathname;
+}
+
+/** Collapses white space and cuts to `max` characters (without leaving half an emoji). */
+const cut = (text: string | null | undefined, max: number): string =>
+  (text || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max)
+    .replace(/[\ud800-\udbff]$/, '');
+
+const metaContent = (name: string): string | null =>
+  document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.getAttribute('content') ?? null;
+
+/**
+ * The page's title, meta description and meta keywords (plan 14 I6), cut to 150, 300 and 200
+ * characters, for the page topic. Empty ones are left out. The ad server uses them in memory and
+ * never stores them.
+ */
+export function pageTexts(): { pt?: string; pd?: string; pk?: string } {
+  const out: { pt?: string; pd?: string; pk?: string } = {};
+  const pt = cut(document.title, 150);
+  const pd = cut(metaContent('description'), 300);
+  const pk = cut(metaContent('keywords'), 200);
+  if (pt) out.pt = pt;
+  if (pd) out.pd = pd;
+  if (pk) out.pk = pk;
+  return out;
+}
+
 /** Bot signals (TAG-06): automation flag and headless hints. */
 export function botSignals(): { wd: boolean; hl: boolean } {
   const nav = window.navigator as Navigator & { webdriver?: boolean };

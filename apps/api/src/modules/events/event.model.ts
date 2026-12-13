@@ -1,6 +1,8 @@
 import {
   DeviceType,
   EventType,
+  INTEREST_NONE,
+  INTEREST_SLUGS,
   InvalidTrafficReason,
   OperatingSystem,
   PricingModel,
@@ -74,6 +76,12 @@ const eventSchema = new Schema(
      */
     experimentId: { type: Schema.Types.ObjectId, ref: 'Experiment' },
     experimentEpoch: { type: Number, min: 1 },
+    /**
+     * Interest of the page (INT-02, plan 14 I10), from the token's `n`: the first campaign interest
+     * the page had, else the page's primary interest, else `none`. Belongs to the page and the
+     * impression, never to the visitor (I13). Conversions copy it from their click.
+     */
+    interest: { type: String, enum: [...INTEREST_SLUGS, INTEREST_NONE] },
     expiresAt: { type: Date, required: true },
   },
   { collection: 'events', versionKey: false },

@@ -75,16 +75,38 @@ export interface Visitor {
   location: VisitorLocation;
   device: VisitorDevice;
   languages: string[];
+  /**
+   * The interests of the page the ad would show on (plan 14 I4, I9). They belong to the page, not
+   * to the person (I13).
+   */
+  interests: readonly string[];
 }
 
-export type CampaignRule = 'format' | 'schedule' | 'day_parts' | 'device' | 'language' | 'geo';
+export type CampaignRule =
+  'format' | 'schedule' | 'day_parts' | 'device' | 'language' | 'geo' | 'interest';
 
-/** Campaign-level targeting (G3), without budgets. Null = allowed. */
+/** Interest rule (plan 14 I9): a campaign that lists interests needs a page with one of them. */
+export function matchesInterests(
+  campaignInterests: readonly string[],
+  pageInterests: readonly string[],
+): boolean {
+  return (
+    campaignInterests.length === 0 ||
+    campaignInterests.some((interest) => pageInterests.includes(interest))
+  );
+}
+
+/**
+ * Campaign-level targeting (G3), without budgets. Null = allowed. `interestRule` is the
+ * `interestTargetingEnabled` setting (S7): when off, campaigns that list interests do not serve at
+ * all, so an advertiser never pays for pages outside the interests they chose.
+ */
 export function campaignBlock(
   campaign: SnapCampaign,
   unit: SnapUnit,
   visitor: Visitor,
   now: Date,
+  interestRule = true,
 ): CampaignRule | null {
   if (campaign.format !== unit.format) return 'format';
   const time = now.getTime();
@@ -98,6 +120,12 @@ export function campaignBlock(
     return 'device';
   if (!matchesLanguages(campaign.languages, visitor.languages)) return 'language';
   if (!matchesGeo(campaign.geo, visitor.location)) return 'geo';
+  if (
+    interestRule
+      ? !matchesInterests(campaign.interests, visitor.interests)
+      : campaign.interests.length > 0
+  )
+    return 'interest';
   return null;
 }
 

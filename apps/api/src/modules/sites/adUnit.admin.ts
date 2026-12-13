@@ -22,6 +22,7 @@ export async function listUnitsForAdmin(site: Site): Promise<AdUnitInfo[]> {
       fallbackHtml: unit.noFill?.fallbackHtml ?? null,
     },
     status: unit.status,
+    interests: unit.interests ?? [],
     lastImpressionAt: unit.lastImpressionAt?.toISOString() ?? null,
     createdAt: unit.createdAt.toISOString(),
     code: tagCode(site.publicId, unit.publicId, site.domain),

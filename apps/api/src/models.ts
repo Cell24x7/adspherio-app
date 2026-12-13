@@ -46,6 +46,7 @@ import { ReportScheduleModel } from '@/modules/reports/reportSchedule.model';
 import { ReportViewModel } from '@/modules/reports/reportView.model';
 import { ConversionDailyModel } from '@/modules/stats/conversionDaily.model';
 import { ExperimentStatsDailyModel } from '@/modules/stats/experimentStatsDaily.model';
+import { StatsInterestDailyModel } from '@/modules/stats/statsInterestDaily.model';
 import { StatsPincodeDailyModel } from '@/modules/stats/statsPincodeDaily.model';
 import { ReconciliationModel } from '@/modules/stats/reconciliation.model';
 import { RollupStateModel } from '@/modules/stats/rollupState.model';
@@ -88,6 +89,7 @@ export const ALL_MODELS: readonly Model<never>[] = [
   StatsDailyModel,
   UnitStatsDailyModel,
   StatsPincodeDailyModel,
+  StatsInterestDailyModel,
   ConversionDailyModel,
   ExperimentStatsDailyModel,
   ReportViewModel,

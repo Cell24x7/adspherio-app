@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 
+import { MAX_CAMPAIGN_INTERESTS, type InterestSlug } from '../constants/interests';
 import { TARGETING_LANGUAGES } from '../constants/targeting';
 import { AdFormat, AdFormatSchema, PricingModel, PricingModelSchema } from '../enums/ad';
 import {
@@ -17,7 +18,7 @@ import {
 import { DeviceTypeSchema, OperatingSystemSchema, GeoLevel } from '../enums/targeting';
 import type { DayPart } from '../constants/dayParts';
 import type { BusinessSettings } from './settings';
-import { isoDateTimeSchema, objectIdSchema } from './common';
+import { interestSlugSchema, isoDateTimeSchema, objectIdSchema } from './common';
 import { paginationQuerySchema } from './pagination';
 
 const categorySlug = z
@@ -180,6 +181,15 @@ export const campaignTargetingSchema = z
     /** Empty = always (TGT-03). */
     dayParts: z.array(dayPartSchema).max(50).default([]),
     frequencyCap: frequencyCapSchema.nullable().default(null),
+    /**
+     * Interests (INT-02, plan 14 I8): include only; the page must have one of them. Empty = all.
+     * Refused while the `interestTargetingEnabled` setting is off.
+     */
+    interests: z
+      .array(interestSlugSchema)
+      .max(MAX_CAMPAIGN_INTERESTS)
+      .refine(unique, 'Each interest once')
+      .default([]),
   })
   .refine((value) => unique([...value.geoInclude, ...value.geoExclude].map(geoRuleKey)), {
     path: ['geoExclude'],
@@ -255,6 +265,8 @@ export interface CampaignInfo {
     languages: string[];
     dayParts: DayPart[];
     frequencyCap: { count: number; periodHours: 24 | 168 } | null;
+    /** Empty = every page (INT-02). */
+    interests: InterestSlug[];
   };
   /** Conversion goals this campaign reports on (CNV-04). */
   conversionGoalIds: string[];
@@ -353,6 +365,8 @@ export const reachEstimateRequestSchema = z.strictObject({
     os: z.array(OperatingSystemSchema).max(5).default([]),
     languages: z.array(languageCode).max(20).default([]),
     dayParts: z.array(dayPartSchema).max(50).default([]),
+    /** Plan 14 I12: the estimate is scaled by the share of traffic on pages with these. */
+    interests: z.array(interestSlugSchema).max(MAX_CAMPAIGN_INTERESTS).default([]),
   }),
 });
 export type ReachEstimateRequest = z.input<typeof reachEstimateRequestSchema>;

@@ -62,6 +62,12 @@ export const businessSettingsSchema = z
      * value × 10,000 micros stays far below Number.MAX_SAFE_INTEGER even when summed.
      */
     conversionMaxValuePaise: money(100).max(MAX_CONVERSION_VALUE_PAISE).default(10_00_000_00),
+    /**
+     * Interest targeting (INT-02, plan 14 S7). Off: campaigns cannot save a new interest list, and
+     * the ad server ignores the campaigns' interest rule (they serve as if they listed none). Page
+     * interests are still worked out and recorded on events for reports.
+     */
+    interestTargetingEnabled: z.boolean().default(true),
   })
   .refine((value) => value.maxTopupPaise >= value.minTopupPaise, {
     path: ['maxTopupPaise'],

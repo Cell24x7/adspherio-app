@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { AD_SIZES } from '../constants/adSizes';
+import { MAX_SITE_INTERESTS } from '../constants/interests';
 import { TARGETING_LANGUAGES } from '../constants/targeting';
 import { AdUnitStatusSchema, NoFillBehaviorSchema, PlacementLabelSchema } from '../enums/adUnit';
 import { AdFormatSchema } from '../enums/ad';
@@ -9,7 +10,7 @@ import {
   SiteStatusSchema,
   VerificationMethodSchema,
 } from '../enums/site';
-import { domainSchema } from './common';
+import { domainSchema, interestSlugSchema } from './common';
 import { paginationQuerySchema } from './pagination';
 
 const categorySlug = z
@@ -19,6 +20,14 @@ const categorySlug = z
 const languageCode = z.enum(
   TARGETING_LANGUAGES.map((language) => language.code) as [string, ...string[]],
 );
+/**
+ * Interests a publisher sets by hand for a site or ad unit (INT-01, plan 14 I7). They win over the
+ * automatic page match. Empty = automatic.
+ */
+export const handSetInterestsSchema = z
+  .array(interestSlugSchema)
+  .max(MAX_SITE_INTERESTS, `Choose at most ${String(MAX_SITE_INTERESTS)} interests`)
+  .refine((list) => new Set(list).size === list.length, 'Each interest once');
 
 // --- PUB-01: websites ---
 
@@ -46,6 +55,7 @@ export const updateSiteRequestSchema = z
     language: languageCode,
     monthlyVisitors: z.number().int().min(0).max(10_000_000_000).nullable(),
     description: z.string().trim().max(1_000).nullable(),
+    interests: handSetInterestsSchema,
   })
   .partial();
 export type UpdateSiteRequest = z.input<typeof updateSiteRequestSchema>;
@@ -100,6 +110,8 @@ export const siteSchema = z.object({
   }),
   categoryRules: z.object({ blocked: z.array(z.string()), allowedSensitive: z.array(z.string()) }),
   blockedAdvertiserDomains: z.array(z.string()),
+  /** Hand-set interests (empty = automatic from the site's categories and each page's topic). */
+  interests: z.array(z.string()),
   lastImpressionAt: z.string().nullable(),
   approvedAt: z.string().nullable(),
   createdAt: z.string(),
@@ -133,6 +145,8 @@ export const adUnitRequestSchema = z
         fallbackHtml: z.string().max(10_000).optional(),
       })
       .default({ behavior: 'collapse' }),
+    /** Hand-set interests; left out = unchanged on edit, empty on create. */
+    interests: handSetInterestsSchema.optional(),
   })
   .refine((value) => value.format !== 'banner' || value.sizes.length > 0, {
     path: ['sizes'],
@@ -161,6 +175,8 @@ export const adUnitSchema = z.object({
   placement: PlacementLabelSchema,
   noFill: z.object({ behavior: NoFillBehaviorSchema, fallbackHtml: z.string().nullable() }),
   status: AdUnitStatusSchema,
+  /** Hand-set interests (empty = the site's, or automatic). */
+  interests: z.array(z.string()),
   lastImpressionAt: z.string().nullable(),
   createdAt: z.string(),
   code: z.object({ siteScript: z.string(), unitDiv: z.string(), testUrl: z.string() }),

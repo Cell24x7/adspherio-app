@@ -11,7 +11,13 @@
  */
 import { createHash } from 'node:crypto';
 
-import { EventType, InvalidTrafficReason, MICROS_PER_PAISE } from '@adspherio/shared';
+import {
+  EventType,
+  INTEREST_NONE,
+  InvalidTrafficReason,
+  MICROS_PER_PAISE,
+  isInterestSlug,
+} from '@adspherio/shared';
 import type { Redis } from 'ioredis';
 import { Types } from 'mongoose';
 
@@ -134,6 +140,12 @@ function experimentOf(payload: AdTokenPayload) {
   if (!payload.x || !Types.ObjectId.isValid(payload.x)) return {};
   if (epoch === undefined || !Number.isInteger(epoch) || epoch < 1) return {};
   return { experimentId: new Types.ObjectId(payload.x), experimentEpoch: epoch };
+}
+
+/** The page's interest from the token (plan 14 I10), when it is a known one; else none stored. */
+function interestOf(payload: AdTokenPayload) {
+  const interest = payload.n;
+  return interest === INTEREST_NONE || isInterestSlug(interest) ? { interest } : {};
 }
 
 export interface ProcessResult {
@@ -268,6 +280,8 @@ export async function processEvents(
       ...(type === EventType.Click && event.clickId ? { clickId: event.clickId } : {}),
       // A/B test (plan 13 D7): the experiment and epoch the ad was served in.
       ...experimentOf(payload),
+      // Interest of the page (plan 14 I10), never of the visitor.
+      ...interestOf(payload),
       expiresAt: new Date(now + retentionMs),
     });
     if (invalidReason) result.invalid += 1;

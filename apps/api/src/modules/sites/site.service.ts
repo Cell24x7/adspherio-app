@@ -259,6 +259,7 @@ export async function toSiteInfo(
       allowedSensitive: site.categoryRules?.allowedSensitive ?? [],
     },
     blockedAdvertiserDomains: site.blockedAdvertiserDomains ?? [],
+    interests: site.interests ?? [],
     lastImpressionAt: iso(site.lastImpressionAt),
     approvedAt: iso(site.approvedAt),
     createdAt: iso(site.createdAt) ?? new Date(0).toISOString(),
@@ -376,7 +377,12 @@ export async function updateSite(
     action: 'site.update',
     targetType: 'site',
     targetId: site._id,
-    before: { name: site.name, primaryCategory: site.primaryCategory },
+    before: {
+      name: site.name,
+      primaryCategory: site.primaryCategory,
+      // Hand-set interests (plan 14 I7).
+      ...(input.interests !== undefined ? { interests: site.interests ?? [] } : {}),
+    },
     after: set,
   });
   return toSiteInfo(await ownSite(publisherId, siteId));

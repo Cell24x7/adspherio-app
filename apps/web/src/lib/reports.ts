@@ -156,6 +156,7 @@ export const GROUP_LABELS: Record<ReportGroupBy, string> = {
   state: 'State',
   city: 'City',
   pincode: 'Pincode (approximate)',
+  interest: 'Interest',
   device: 'Device',
   os: 'Operating system',
   format: 'Ad format',

@@ -48,6 +48,7 @@ function toInfo(
       fallbackHtml: unit.noFill?.fallbackHtml ?? null,
     },
     status: unit.status,
+    interests: unit.interests ?? [],
     lastImpressionAt: unit.lastImpressionAt?.toISOString() ?? null,
     createdAt: (unit.createdAt ?? new Date(0)).toISOString(),
     code: tagCode(site.publicId, unit.publicId, site.domain),
@@ -78,6 +79,8 @@ function toDoc(
         ? { fallbackHtml: input.noFill.fallbackHtml }
         : {}),
     },
+    // Hand-set interests (plan 14 I7); left out = unchanged on edit.
+    ...(input.interests !== undefined ? { interests: input.interests } : {}),
   };
 }
 
@@ -121,7 +124,7 @@ export async function createUnit(
     action: 'ad_unit.create',
     targetType: 'adUnit',
     targetId: unit._id,
-    after: { name: unit.name, format: unit.format },
+    after: { name: unit.name, format: unit.format, interests: [...unit.interests] },
   });
   return toInfo(unit.toObject(), site);
 }
@@ -148,19 +151,24 @@ export async function updateUnit(
   if (input.format !== unit.format)
     throw badRequest('The format of an ad unit cannot change. Create a new unit instead.');
   const doc = toDoc(input);
-  await AdUnitModel.updateOne(
-    { _id: unit._id },
-    {
-      $set: doc,
-      ...(doc.noFill.behavior === 'fallback_html' ? {} : { $unset: { 'noFill.fallbackHtml': 1 } }),
-    },
-  );
+  // `noFill` is set as a whole: it has `fallbackHtml` only for `fallback_html`, so the old HTML goes
+  // with any other behaviour. (Unsetting `noFill.fallbackHtml` beside it was a path conflict that
+  // made every such edit fail.)
+  await AdUnitModel.updateOne({ _id: unit._id }, { $set: doc });
   await audit(ctx, {
     action: 'ad_unit.update',
     targetType: 'adUnit',
     targetId: unit._id,
-    before: { name: unit.name, placement: unit.placement },
-    after: { name: doc.name, placement: doc.placement },
+    before: {
+      name: unit.name,
+      placement: unit.placement,
+      ...(doc.interests ? { interests: unit.interests ?? [] } : {}),
+    },
+    after: {
+      name: doc.name,
+      placement: doc.placement,
+      ...(doc.interests ? { interests: doc.interests } : {}),
+    },
   });
   return toInfo((await AdUnitModel.findById(unit._id).lean<AdUnit & { createdAt: Date }>())!, site);
 }

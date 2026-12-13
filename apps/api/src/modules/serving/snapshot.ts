@@ -9,9 +9,12 @@ import {
   CampaignStatus,
   ExperimentStatus,
   SiteStatus,
+  interestsOfCategories,
+  isInterestSlug,
   type BusinessSettings,
   type DayPart,
   type FraudSettings,
+  type InterestSlug,
 } from '@adspherio/shared';
 import { trusted } from 'mongoose';
 
@@ -42,6 +45,10 @@ export interface SnapSite {
   blockedAdvertiserDomains: string[];
   /** Verified or waiting for approval: only test ads (PUB-04), never paid ones. */
   testOnly: boolean;
+  /** Hand-set interests (plan 14 I7); empty = automatic. */
+  interests: InterestSlug[];
+  /** Interests of the primary and second category, primary first (plan 14 I2). */
+  categoryInterests: InterestSlug[];
 }
 
 export interface SnapUnit {
@@ -51,6 +58,8 @@ export interface SnapUnit {
   format: 'banner' | 'video';
   sizes: { width: number; height: number }[];
   noFill: { behavior: 'collapse' | 'blank' | 'fallback_html'; fallbackHtml: string | null };
+  /** Hand-set interests (plan 14 I7): win over the site's; empty = the site's, or automatic. */
+  interests: InterestSlug[];
 }
 
 export interface SnapBanner {
@@ -110,6 +119,8 @@ export interface SnapCampaign {
   os: string[];
   languages: string[];
   frequencyCap: { count: number; periodHours: number } | null;
+  /** Include only (plan 14 I8, I9): the page must have one of them. Empty = every page. */
+  interests: InterestSlug[];
   geo: CompiledGeo;
   /** While an A/B test runs, only its servable variants. */
   ads: SnapAd[];
@@ -141,6 +152,10 @@ export interface ServingSnapshot {
 
 const REFRESH_MS = 30_000;
 const SELF_TRAFFIC_DAYS = 30;
+
+/** A stored interest list; lists saved before INT-01 are missing (lean reads skip defaults). */
+const interestList = (list: readonly string[] | null | undefined): InterestSlug[] =>
+  (list ?? []).filter(isInterestSlug);
 
 const toBanner = (banner: {
   sizeKey: string;
@@ -229,6 +244,8 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
       },
       blockedAdvertiserDomains: site.blockedAdvertiserDomains ?? [],
       testOnly: site.status !== SiteStatus.Approved,
+      interests: interestList(site.interests),
+      categoryInterests: interestsOfCategories([site.primaryCategory, site.secondaryCategory]),
     };
     siteMap.set(site.publicId, snap);
     siteById.set(snap.id, snap);
@@ -245,6 +262,7 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
         behavior: unit.noFill?.behavior ?? 'collapse',
         fallbackHtml: unit.noFill?.fallbackHtml ?? null,
       },
+      interests: interestList(unit.interests),
     });
   }
 
@@ -336,6 +354,7 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
       frequencyCap: t.frequencyCap
         ? { count: t.frequencyCap.count, periodHours: t.frequencyCap.periodHours }
         : null,
+      interests: interestList(t.interests),
       geo: compileGeo(t.geoInclude, t.geoExclude),
       ads: campaignAds,
       experiment: running

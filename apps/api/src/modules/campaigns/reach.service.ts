@@ -6,6 +6,8 @@ import {
   GeoLevel,
   PlacementType,
   SiteStatus,
+  interestsOfCategories,
+  type InterestSlug,
   type ReachEstimate,
   type reachEstimateRequestSchema,
 } from '@adspherio/shared';
@@ -18,6 +20,7 @@ import { getSettings } from '@/modules/settings/settings.service';
 import { AdUnitModel } from '@/modules/sites/adUnit.model';
 import { SiteModel } from '@/modules/sites/site.model';
 import { StatsDailyModel } from '@/modules/stats/statsDaily.model';
+import { StatsInterestDailyModel } from '@/modules/stats/statsInterestDaily.model';
 
 type Input = z.output<typeof reachEstimateRequestSchema>;
 type GeoRule = Input['targeting']['geoInclude'][number];
@@ -92,6 +95,80 @@ function dayPartShare(dayParts: Input['targeting']['dayParts']): number {
   return Math.min(1, minutes.size / (7 * 24));
 }
 
+interface ScopeUnit {
+  _id: Types.ObjectId;
+  siteId: Types.ObjectId;
+  interests?: string[] | null;
+}
+interface ScopeSite {
+  _id: Types.ObjectId;
+  primaryCategory: string;
+  secondaryCategory?: string | null;
+  interests?: string[] | null;
+}
+
+const overlaps = (a: readonly string[], b: readonly string[]) => a.some((item) => b.includes(item));
+
+/**
+ * Plan 14 I12: the share of the units' traffic that is on pages with one of `interests`, each
+ * unit weighted by its impressions in `base`. Per unit: hand-set unit or site interests decide it
+ * (they are what the ad server uses); else its last 30 days in `statsInterestDaily`; a unit without
+ * data counts by its site categories (all of its traffic, or none).
+ */
+async function interestShare(
+  interests: readonly InterestSlug[],
+  units: ScopeUnit[],
+  sites: ScopeSite[],
+  base: Record<string, unknown>,
+  from: string,
+): Promise<number> {
+  const weights = await (StatsDailyModel as unknown as Model<never>).aggregate<{
+    _id: Types.ObjectId;
+    impressions: number;
+  }>([{ $match: base }, { $group: { _id: '$adUnitId', impressions: { $sum: '$impressions' } } }]);
+  const total = weights.reduce((sum, row) => sum + row.impressions, 0);
+  if (total <= 0) return 0;
+  const byInterest = await (StatsInterestDailyModel as unknown as Model<never>).aggregate<{
+    _id: Types.ObjectId;
+    all: number;
+    chosen: number;
+  }>([
+    { $match: { date: { $gte: from }, adUnitId: { $in: units.map((unit) => unit._id) } } },
+    {
+      $group: {
+        _id: '$adUnitId',
+        all: { $sum: '$impressions' },
+        chosen: {
+          $sum: { $cond: [{ $in: ['$interest', [...interests]] }, '$impressions', 0] },
+        },
+      },
+    },
+  ]);
+  const data = new Map(byInterest.map((row) => [row._id.toString(), row]));
+  const unitById = new Map(units.map((unit) => [unit._id.toString(), unit]));
+  const siteById = new Map(sites.map((site) => [site._id.toString(), site]));
+  let matching = 0;
+  for (const row of weights) {
+    const unit = unitById.get(row._id.toString());
+    const site = unit ? siteById.get(unit.siteId.toString()) : undefined;
+    if (!unit || !site) continue;
+    const handSet = unit.interests?.length ? unit.interests : (site.interests ?? []);
+    const seen = data.get(row._id.toString());
+    let share: number;
+    if (handSet.length > 0) share = overlaps(interests, handSet) ? 1 : 0;
+    else if (seen && seen.all > 0) share = seen.chosen / seen.all;
+    else
+      share = overlaps(
+        interests,
+        interestsOfCategories([site.primaryCategory, site.secondaryCategory]),
+      )
+        ? 1
+        : 0;
+    matching += row.impressions * share;
+  }
+  return matching / total;
+}
+
 export async function estimateReach(input: Input, now = new Date()): Promise<ReachEstimate> {
   const notes: string[] = [];
   const from = istDate(new Date(now.getTime() - DAYS * 86_400_000));
@@ -106,8 +183,8 @@ export async function estimateReach(input: Input, now = new Date()): Promise<Rea
       { primaryCategory: trusted({ $in: input.placement.categorySlugs }) },
       { secondaryCategory: trusted({ $in: input.placement.categorySlugs }) },
     ];
-  let sites = await SiteModel.find(siteFilter)
-    .select('_id primaryCategory secondaryCategory')
+  let sites: ScopeSite[] = await SiteModel.find(siteFilter)
+    .select('_id primaryCategory secondaryCategory interests')
     .lean();
   if (input.placement.excludedCategorySlugs.length > 0)
     sites = sites.filter(
@@ -118,11 +195,11 @@ export async function estimateReach(input: Input, now = new Date()): Promise<Rea
           input.placement.excludedCategorySlugs.includes(site.secondaryCategory)
         ),
     );
-  const units = await AdUnitModel.find({
+  const units: ScopeUnit[] = await AdUnitModel.find({
     siteId: trusted({ $in: sites.map((site) => site._id) }),
     format: input.format,
   })
-    .select('_id')
+    .select('_id siteId interests')
     .lean();
   base.adUnitId = { $in: units.map((unit) => unit._id) };
   if (input.targeting.devices.length > 0) base.device = { $in: input.targeting.devices };
@@ -173,6 +250,12 @@ export async function estimateReach(input: Input, now = new Date()): Promise<Rea
     if (item) impressions -= (await sum({ ...base, ...item.clause })).impressions * item.share;
   }
   impressions = Math.max(0, impressions) * dayPartShare(input.targeting.dayParts);
+  const business = await getSettings('business');
+  // Interests (plan 14 I12); ignored while the ad server ignores them (S7).
+  if (input.targeting.interests.length > 0 && business.interestTargetingEnabled) {
+    impressions *= await interestShare(input.targeting.interests, units, sites, base, from);
+    notes.push('Interests are estimated from the topics of pages that showed ads before.');
+  }
   const perDay = impressions / DAYS;
 
   if (impressions < MIN_IMPRESSIONS)
@@ -184,7 +267,6 @@ export async function estimateReach(input: Input, now = new Date()): Promise<Rea
       notes,
     };
 
-  const business = await getSettings('business');
   const ctr = rates.viewable > 0 ? rates.clicks / rates.viewable : business.defaultCtrBps / 10_000;
   const viewRate =
     rates.starts > 0 ? rates.views / rates.starts : business.defaultViewRateBps / 10_000;

@@ -9,3 +9,4 @@ export * from './legal';
 export * from './dayParts';
 export * from './utm';
 export * from './experiments';
+export * from './interests';

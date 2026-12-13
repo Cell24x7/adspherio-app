@@ -20,6 +20,8 @@ export const REPORT_GROUP_BYS = [
   'os',
   /** Approximate pincode (RPX-01), from its own rollup. */
   'pincode',
+  /** Interest of the page the ad showed on (INT-02, plan 14 I11), from its own rollup. */
+  'interest',
   /** Admins: by ad format and pricing model (RPT-04), through the campaign. */
   'format',
   'pricingModel',
@@ -39,6 +41,7 @@ export const REPORT_GROUPS_FOR = {
     'state',
     'city',
     'pincode',
+    'interest',
     'device',
     'os',
   ],
@@ -52,6 +55,7 @@ export const REPORT_GROUPS_FOR = {
     'state',
     'city',
     'pincode',
+    'interest',
     'device',
     'os',
   ],

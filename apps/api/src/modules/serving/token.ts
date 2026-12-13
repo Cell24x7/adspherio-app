@@ -36,6 +36,11 @@ export interface AdTokenPayload {
   /** A/B test (ABT-02, plan 13 D7): experiment id and epoch the ad was chosen in. */
   x?: string;
   e?: number;
+  /**
+   * Interest of the page (INT-02, plan 14 I10): the first campaign interest the page has, else
+   * the page's primary interest, else `none`. Checked against INTERESTS when events are stored.
+   */
+  n?: string;
 }
 
 export const newImpressionId = () => randomBytes(12).toString('base64url');

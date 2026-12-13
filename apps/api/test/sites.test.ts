@@ -477,6 +477,20 @@ describe('ad units and tag code (PUB-04)', () => {
       noFill: { behavior: 'fallback_html', fallbackHtml: '<p>Hi</p>' },
     });
 
+    // Edits save (a collapse unit; and fallback HTML is dropped when the behaviour changes).
+    const edited = await request(app)
+      .put(`/api/v1/publisher/units/${unit.id as string}`)
+      .set(bearer(token))
+      .send({ ...unitBody, name: 'Sidebar right', placement: 'header' });
+    expect(edited.status).toBe(200);
+    expect(edited.body.data).toMatchObject({ name: 'Sidebar right', placement: 'header' });
+    const collapsed = await request(app)
+      .put(`/api/v1/publisher/units/${video.body.data.id as string}`)
+      .set(bearer(token))
+      .send({ name: 'In article', format: 'video', placement: 'in_content' });
+    expect(collapsed.status).toBe(200);
+    expect(collapsed.body.data.noFill).toEqual({ behavior: 'collapse', fallbackHtml: null });
+
     expect(
       (
         await request(app)

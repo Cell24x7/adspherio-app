@@ -158,6 +158,61 @@ describe('ad tag', () => {
     expect(sent.e.map((event) => event.y)).toEqual(['rendered', 'viewable']);
   });
 
+  it('sends the page address without query string or hash, and the page texts cut to size', async () => {
+    const beacons: string[] = [];
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      languages: ['en-IN'],
+      sendBeacon: (_url: string, body: Blob) => {
+        void body.text().then((text) => beacons.push(text));
+        return true;
+      },
+    });
+    document.title = `  India beat   Australia ${'x'.repeat(200)}`;
+    const description = document.createElement('meta');
+    description.setAttribute('name', 'description');
+    description.setAttribute('content', 'd'.repeat(400));
+    const keywords = document.createElement('meta');
+    keywords.setAttribute('name', 'keywords');
+    keywords.setAttribute('content', `cricket, ${'k'.repeat(300)}`);
+    document.head.append(description, keywords);
+    answers = [BANNER];
+    await boot(
+      '<div class="adspherio-unit" data-unit="UNIT1"></div>',
+      '?q=private+search&email=a%40b.example#comments',
+    );
+    await settle();
+    const body = requests[0]!.body;
+    expect(body.url).toBe(`${window.location.origin}/article`);
+    expect(JSON.stringify(body)).not.toContain('private');
+    expect(JSON.stringify(body)).not.toContain('comments');
+    expect(body.pt).toBe(`India beat Australia ${'x'.repeat(200)}`.slice(0, 150));
+    expect(String(body.pd)).toHaveLength(300);
+    expect(String(body.pk)).toHaveLength(200);
+    expect(String(body.pk).startsWith('cricket, ')).toBe(true);
+
+    const { track, flushNow } = await import('../src/track');
+    track('token-url-1234567890', 'rendered');
+    flushNow();
+    await settle();
+    const sent = JSON.parse(beacons[0]!) as { url: string };
+    expect(sent.url).toBe(`${window.location.origin}/article`);
+    expect(beacons[0]).not.toContain('private');
+    // The texts go to the ad request only, never with events.
+    expect(beacons[0]).not.toContain('Australia');
+  });
+
+  it('leaves out empty page texts and never cuts an emoji in half', async () => {
+    document.title = `${'a'.repeat(149)}😀 more`;
+    answers = [BANNER];
+    await boot('<div class="adspherio-unit" data-unit="UNIT1"></div>');
+    await settle();
+    const body = requests[0]!.body;
+    expect(body.pt).toBe('a'.repeat(149));
+    expect(body).not.toHaveProperty('pd');
+    expect(body).not.toHaveProperty('pk');
+  });
+
   it('shows a video in a shadow root', async () => {
     answers = [
       {

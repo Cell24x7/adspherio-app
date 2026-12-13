@@ -4,6 +4,7 @@ import {
   DeliveryPacing,
   DeviceType,
   GeoLevel,
+  INTEREST_SLUGS,
   OperatingSystem,
   PlacementType,
   PricingModel,
@@ -111,6 +112,8 @@ const campaignSchema = new Schema(
               { _id: false },
             ),
           },
+          /** Interests, include only (INT-02, plan 14 I8). Empty = every page. */
+          interests: { type: [{ type: String, enum: INTEREST_SLUGS }], default: [] },
         },
         { _id: false },
       ),

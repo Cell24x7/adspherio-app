@@ -1,4 +1,10 @@
-import { AdFormat, AdUnitStatus, NoFillBehavior, PlacementLabel } from '@adspherio/shared';
+import {
+  AdFormat,
+  AdUnitStatus,
+  INTEREST_SLUGS,
+  NoFillBehavior,
+  PlacementLabel,
+} from '@adspherio/shared';
 import { Schema, model, type InferSchemaType, type Types } from 'mongoose';
 
 import { sizeSchema } from '@/db/fields';
@@ -29,6 +35,8 @@ const adUnitSchema = new Schema(
       ),
       default: () => ({ behavior: NoFillBehavior.Collapse }),
     },
+    /** Hand-set interests (plan 14 I4, I7): win over the site's list and the page match. */
+    interests: { type: [{ type: String, enum: INTEREST_SLUGS }], default: [] },
     status: {
       type: String,
       enum: Object.values(AdUnitStatus),

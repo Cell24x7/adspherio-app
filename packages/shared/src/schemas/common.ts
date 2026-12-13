@@ -1,10 +1,14 @@
 import { z } from 'zod';
 
 import { isValidGstStateCode } from '../constants/indianStates';
+import { INTEREST_SLUGS } from '../constants/interests';
 import { isValidGstinChecksum } from './gstin';
 
 /** MongoDB ObjectId as a 24-character hex string. */
 export const objectIdSchema = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
+
+/** One interest of the fixed list (INT-01, plan 14 I1). */
+export const interestSlugSchema = z.enum(INTEREST_SLUGS);
 
 /** Email: trimmed, lowercased, max 254 characters. */
 export const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email('Invalid email'));

@@ -12,6 +12,7 @@ import {
   PINCODE_OTHER_KEY,
   REPORT_GROUPS_FOR,
   buildPageMeta,
+  interestLabel,
   startOfIstDay,
   type ReportGroupBy,
   type ReportMetrics,
@@ -35,6 +36,7 @@ import { ConversionDailyModel } from '@/modules/stats/conversionDaily.model';
 import { lastRollupAt } from '@/modules/stats/rollup.service';
 import { StatsDailyModel } from '@/modules/stats/statsDaily.model';
 import { StatsHourlyModel } from '@/modules/stats/statsHourly.model';
+import { StatsInterestDailyModel } from '@/modules/stats/statsInterestDaily.model';
 import { StatsPincodeDailyModel } from '@/modules/stats/statsPincodeDaily.model';
 import { UnitStatsDailyModel } from '@/modules/stats/unitStatsDaily.model';
 
@@ -107,6 +109,8 @@ function groupKey(groupBy: ReportGroupBy): unknown {
       return '$os';
     case 'pincode':
       return '$pincode';
+    case 'interest':
+      return '$interest';
     case 'format':
     case 'pricingModel':
       // Grouped by campaign first; the campaign's format or pricing is looked up afterwards.
@@ -361,6 +365,10 @@ export async function labelsFor(
     case 'pincode':
       for (const key of keys) map.set(key, key === PINCODE_OTHER_KEY ? 'Other (small areas)' : key);
       break;
+    case 'interest':
+      // `none` = "Not matched" (plan 14 I11).
+      for (const key of keys) map.set(key, interestLabel(key));
+      break;
     case 'format':
       for (const key of keys) map.set(key, { banner: 'Banner', video: 'Video' }[key] ?? 'Unknown');
       break;
@@ -527,9 +535,11 @@ export async function runReport(
   const sums = Object.fromEntries(SUMMED.map((field) => [field, { $sum: `$${field}` }]));
   const model = (query.groupBy === 'pincode'
     ? StatsPincodeDailyModel
-    : hourly
-      ? StatsHourlyModel
-      : StatsDailyModel) as unknown as Model<never>;
+    : query.groupBy === 'interest'
+      ? StatsInterestDailyModel
+      : hourly
+        ? StatsHourlyModel
+        : StatsDailyModel) as unknown as Model<never>;
   const pipeline: PipelineStage[] = [
     { $match: match },
     { $group: { _id: groupKey(query.groupBy), ...sums } },

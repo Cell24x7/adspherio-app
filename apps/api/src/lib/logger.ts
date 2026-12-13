@@ -25,8 +25,9 @@ export interface LoggedRequest {
 /**
  * pino-http request serializer (security review M3): for paths under one of `queryFreePrefixes`
  * (the ad server) the query string and the Referer header are dropped, because they carry click
- * ids, serve tokens and shops' order ids (`/ad/v1/conv.gif?o=…`). Other requests are logged as
- * they are.
+ * ids, serve tokens and shops' order ids (`/ad/v1/conv.gif?o=…`). A body, should one ever be
+ * attached, is dropped too: ad requests carry the page's title, description and keywords, which
+ * are never logged (plan 14 I6). Other requests are logged as they are.
  */
 export function requestLogSerializer(
   queryFreePrefixes: readonly string[],
@@ -38,7 +39,7 @@ export function requestLogSerializer(
       (prefix) => path === prefix || path.startsWith(`${prefix}/`),
     );
     if (!covered) return req;
-    const { query: _query, headers, ...rest } = req;
+    const { query: _query, body: _body, headers, ...rest } = req;
     const { referer: _referer, ...otherHeaders } = headers ?? {};
     return { ...rest, url: path, headers: otherHeaders };
   };

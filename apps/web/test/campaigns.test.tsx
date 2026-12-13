@@ -62,6 +62,7 @@ const campaign = (overrides: Partial<CampaignDetail> = {}): CampaignDetail => ({
     languages: [],
     dayParts: [{ days: [1, 2, 3, 4, 5], startMinute: 540, endMinute: 1_080 }],
     frequencyCap: { count: 3, periodHours: 24 },
+    interests: [],
   },
   conversionGoalIds: [],
   status: 'draft',

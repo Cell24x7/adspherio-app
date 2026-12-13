@@ -141,6 +141,8 @@ export async function processConversion(
       ...(click.experimentId
         ? { experimentId: click.experimentId, experimentEpoch: click.experimentEpoch }
         : {}),
+      // Interest of the page the click came from (plan 14 I10).
+      ...(click.interest ? { interest: click.interest } : {}),
       goalId: goal._id,
       ...(valuePaise !== undefined ? { valueMicros: valuePaise * MICROS_PER_PAISE } : {}),
       ...(valueCapped ? { valueCapped: true } : {}),

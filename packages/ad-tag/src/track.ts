@@ -2,7 +2,7 @@
  * Events (TAG-05) and viewability (TAG-04). Events are sent once per ad view, in small batches,
  * with sendBeacon (text/plain, no preflight) and a `fetch keepalive` fallback.
  */
-import { botSignals, log, safe } from './util';
+import { botSignals, log, pageUrl, safe } from './util';
 
 export type EventType =
   | 'rendered'
@@ -40,7 +40,7 @@ const flush = safe((): void => {
   // At most 20 events per request (the API's limit).
   while (queue.length > 0) {
     const batch = queue.splice(0, 20);
-    const body = JSON.stringify({ url: window.location.href, ...botSignals(), e: batch });
+    const body = JSON.stringify({ url: pageUrl(), ...botSignals(), e: batch });
     log('events', batch.map((event) => event.y).join(', '));
     let sent: boolean;
     try {

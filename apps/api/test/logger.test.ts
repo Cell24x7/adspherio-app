@@ -29,6 +29,21 @@ describe('request log serializer', () => {
     expect(serialize({ url: '/ad/v1/click?t=token' }).url).toBe('/ad/v1/click');
   });
 
+  it('never logs the page texts of an ad request (plan 14 I6)', () => {
+    const logged = serialize({
+      method: 'POST',
+      url: '/ad/v1/request',
+      headers: { 'user-agent': 'test' },
+      body: { s: 'SITE1234', u: 'UNIT1234', pt: 'Paneer recipe', pd: 'Secret page text' },
+    });
+    expect(logged).toEqual({
+      method: 'POST',
+      url: '/ad/v1/request',
+      headers: { 'user-agent': 'test' },
+    });
+    expect(JSON.stringify(logged)).not.toContain('Paneer');
+  });
+
   it('leaves other requests as they are', () => {
     const request = {
       url: '/api/v1/reports?from=2026-12-01',

@@ -18,6 +18,7 @@ import { ISO_COUNTRY_CODES } from '@/migrations/20261207-003-seed-geo';
 import { capConversionValue } from '@/migrations/20261212-001-cap-conversion-value';
 import { experiments } from '@/migrations/20261212-002-experiments';
 import { partialEventIndexes } from '@/migrations/20261212-003-partial-event-indexes';
+import { interests } from '@/migrations/20261213-001-interests';
 import { AuditLogModel } from '@/modules/audit/auditLog.model';
 import { CategoryModel } from '@/modules/categories/category.model';
 import { EventModel } from '@/modules/events/event.model';
@@ -26,6 +27,7 @@ import { GeoStateModel } from '@/modules/geo/geoState.model';
 import { SettingModel } from '@/modules/settings/setting.model';
 import { SettingHistoryModel } from '@/modules/settings/settingHistory.model';
 import { StatsDailyModel } from '@/modules/stats/statsDaily.model';
+import { StatsInterestDailyModel } from '@/modules/stats/statsInterestDaily.model';
 import { UserModel } from '@/modules/users/user.model';
 import { LedgerEntryModel } from '@/modules/wallet/ledgerEntry.model';
 import { WalletModel } from '@/modules/wallet/wallet.model';
@@ -236,6 +238,38 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
     for (const name of partial) expect(names).toContain(name);
   });
 
+  it('makes the per-interest rollup indexes, and down drops them (plan 14)', async () => {
+    const stats = db().collection('statsInterestDaily');
+    const context = () => ({
+      db: db(),
+      client: mongoose.connection.getClient(),
+      session: mongoose.connection.getClient().startSession(),
+    });
+    const names = async () =>
+      (await stats.indexes().catch(() => [])).map((index) => index.name).sort();
+    await interests.up(context());
+    await interests.up(context());
+    expect(await names()).toEqual(
+      [
+        '_id_',
+        'date_1_adId_1_adUnitId_1_interest_1',
+        'advertiserId_1_date_-1',
+        'campaignId_1_date_-1',
+        'publisherId_1_date_-1',
+        'siteId_1_date_-1',
+        'adUnitId_1_date_-1',
+      ].sort(),
+    );
+    expect(
+      (await stats.indexes()).find((index) => index.name === 'date_1_adId_1_adUnitId_1_interest_1'),
+    ).toMatchObject({ unique: true });
+    // The model declares the same indexes: start-up index creation has nothing to add.
+    expect((await StatsInterestDailyModel.diffIndexes()).toCreate).toEqual([]);
+    await interests.down!(context());
+    expect(await names()).toEqual(['_id_']);
+    await interests.up(context());
+  });
+
   it('the lock stops a parallel run, and a crashed lock is reported', async () => {
     await db()
       .collection('migrationLocks')
@@ -245,7 +279,8 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
   });
 
   it('down rolls back the last migration, and up runs it again', async () => {
-    expect(await createMigrator().down(5)).toEqual([
+    expect(await createMigrator().down(6)).toEqual([
+      '20261213-001-interests',
       '20261212-003-partial-event-indexes',
       '20261212-002-experiments',
       '20261212-001-cap-conversion-value',
@@ -259,6 +294,7 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
       '20261212-001-cap-conversion-value',
       '20261212-002-experiments',
       '20261212-003-partial-event-indexes',
+      '20261213-001-interests',
     ]);
     expect(await GeoCountryModel.countDocuments()).toBe(249);
   });

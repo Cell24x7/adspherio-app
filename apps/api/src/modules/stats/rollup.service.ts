@@ -3,7 +3,7 @@
  * now − 30 s are added to `statsHourly` and `statsDaily` with `$merge`; per-unit request counters
  * are copied from Redis to `unitStatsDaily`. A reversal rebuilds the rows of the site it touched.
  */
-import { istDayKey, startOfIstDay } from '@adspherio/shared';
+import { INTEREST_NONE, istDayKey, startOfIstDay } from '@adspherio/shared';
 import { trusted, type PipelineStage, type Types } from 'mongoose';
 
 import { logger } from '@/lib/logger';
@@ -17,6 +17,7 @@ import { ExperimentStatsDailyModel } from './experimentStatsDaily.model';
 import { RollupStateModel } from './rollupState.model';
 import { StatsDailyModel } from './statsDaily.model';
 import { StatsHourlyModel } from './statsHourly.model';
+import { StatsInterestDailyModel } from './statsInterestDaily.model';
 import { StatsPincodeDailyModel } from './statsPincodeDaily.model';
 import { UnitStatsDailyModel } from './unitStatsDaily.model';
 
@@ -206,6 +207,7 @@ export async function rollUpEvents(match: Record<string, unknown>): Promise<void
     mergeInto('statsDaily', DAILY_KEY),
   ]);
   await rollUpPincodes(match, business.commissionBps);
+  await rollUpInterests(match, business.commissionBps);
   await rollUpConversionGoals(match);
   await rollUpExperiments(match);
 }
@@ -259,6 +261,42 @@ async function rollUpPincodes(
     },
     ...revenueStages(commissionBps),
     mergeInto('statsPincodeDaily', ['date', 'adId', 'adUnitId', 'pincode'], PINCODE_METRICS),
+  ]);
+}
+
+/**
+ * Per-interest daily rows (INT-02, plan 14 I11), with every metric of `statsDaily`. Every event
+ * with an ad counts (no interest = `none`), so a day's rows add up to its `statsDaily` totals.
+ */
+async function rollUpInterests(
+  match: Record<string, unknown>,
+  commissionBps: number,
+): Promise<void> {
+  await EventModel.aggregate([
+    { $match: { ...match, adId: { $exists: true } } },
+    {
+      $group: {
+        _id: {
+          date: istDate,
+          adId: '$adId',
+          adUnitId: '$adUnitId',
+          interest: { $ifNull: ['$interest', INTEREST_NONE] },
+        },
+        ...measures,
+      },
+    },
+    {
+      $set: {
+        date: '$_id.date',
+        adId: '$_id.adId',
+        adUnitId: '$_id.adUnitId',
+        interest: '$_id.interest',
+        requests: 0,
+        updatedAt: '$$NOW',
+      },
+    },
+    ...revenueStages(commissionBps),
+    mergeInto('statsInterestDaily', ['date', 'adId', 'adUnitId', 'interest']),
   ]);
 }
 
@@ -487,6 +525,7 @@ export async function rebuildSiteStats(
     await StatsHourlyModel.deleteMany({ siteId, hour: trusted({ $gte: start, $lt: end }) });
     await StatsDailyModel.deleteMany({ siteId, date: trusted({ $in: dates }) });
     await StatsPincodeDailyModel.deleteMany({ siteId, date: trusted({ $in: dates }) });
+    await StatsInterestDailyModel.deleteMany({ siteId, date: trusted({ $in: dates }) });
     await ConversionDailyModel.deleteMany({ siteId, date: trusted({ $in: dates }) });
     await ExperimentStatsDailyModel.deleteMany({ siteId, date: trusted({ $in: dates }) });
     const upTo = new Date(Math.min(end.getTime(), state.watermark.getTime()));

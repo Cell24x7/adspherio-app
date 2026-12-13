@@ -276,6 +276,11 @@ export function renderReportPdf(input: ReportPdfInput): Promise<Buffer> {
     ...(input.groupBy === 'pincode'
       ? ['Pincodes are approximate (from the network address).']
       : []),
+    ...(input.groupBy === 'interest'
+      ? [
+          "Interests come from the website's categories and each page's topic, never from the visitor.",
+        ]
+      : []),
   ];
   if (y > bottom - 30) {
     doc.addPage();
