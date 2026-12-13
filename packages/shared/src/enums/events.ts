@@ -38,6 +38,10 @@ export const InvalidTrafficReason = {
   RepeatedClick: 'repeated_click',
   DomainMismatch: 'domain_mismatch',
   PublisherSelfTraffic: 'publisher_self_traffic',
+  /** A viewable or a video view whose impression (`rendered`) was never accepted (plan 14 M3). */
+  ViewWithoutImpression: 'view_without_impression',
+  /** A viewable or a video view sooner after serving than it can happen (plan 14 M3). */
+  EventTooFast: 'event_too_fast',
   /** Billed, then reversed by an admin after review (FRD-05). */
   AdminReversal: 'admin_reversal',
 } as const;

@@ -270,12 +270,13 @@ function testAd(
 /**
  * The page's interests (plan 14 I4, I5). Hand-set unit or site lists win and skip the page match;
  * otherwise the page cache is read and, as this request passed every traffic, IP and domain check,
- * may be written (S5).
+ * it votes for the page's value (S5, security review M2).
  */
 async function pageInterestsOf(
   request: AdRequest,
   site: SnapSite,
   unit: SnapUnit,
+  ipHash: string,
 ): Promise<PageInterests> {
   const input = {
     unitInterests: unit.interests,
@@ -288,7 +289,8 @@ async function pageInterestsOf(
     site.id,
     request.url,
     { title: request.pt, description: request.pd, keywords: request.pk },
-    { write: true },
+    // The visitor votes for the page's value (review M2); only the keyed IP hash is used.
+    { write: true, voter: ipHash },
   );
   return resolveInterests({ ...input, pageMatches: matches });
 }
@@ -403,7 +405,7 @@ export async function decide(
   const unitRef = { unitId: unit.id, siteId: site.id, publisherId: site.publisherId };
   await countUnitServe('request', unitRef, now);
 
-  const page = await pageInterestsOf(request, site, unit);
+  const page = await pageInterestsOf(request, site, unit, ipHash);
   const interestRule = snapshot.business.interestTargetingEnabled;
   const visitor: Visitor = {
     location: await lookupIp(meta.ip),

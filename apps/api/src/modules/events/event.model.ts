@@ -37,6 +37,11 @@ const eventSchema = new Schema(
     costMicros: microsField({ required: true, default: 0 }),
     /** Invalid traffic (FRD): stored for reports, never billed. */
     invalidReason: { type: String, enum: Object.values(InvalidTrafficReason) },
+    /**
+     * The visitor's IP differs from the one the ad was served to (plan 14 review M3). Not invalid
+     * (phones change networks, browsers switch between IPv6 and IPv4), but never billed.
+     */
+    ipMismatch: { type: Boolean },
     geo: {
       type: new Schema(
         {

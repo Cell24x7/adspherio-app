@@ -30,24 +30,33 @@ import { PageHeader } from '@/layouts/PanelLayout';
 import { ApiError, apiRequest } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
 import {
+  FORMAT_DESCRIPTIONS,
   FORMAT_LABELS,
   PLACEMENT_TYPE_LABELS,
+  VIDEO_PLACEMENT_CHOICES,
   PRICING_BY_FORMAT,
   PRICING_LABELS,
   bidText,
   campaignKeys,
   describeGeo,
+  describeVideoPlacements,
   floorFor,
   fromIstInput,
+  offeredFormats,
   rupees,
   toIstInput,
   useCampaign,
   useCampaignAds,
   useCampaignLimits,
+  videoPlacementChoice,
+  videoPlacementsOf,
+  type VideoPlacementChoice,
 } from '@/lib/campaigns';
 import { goalIdsOf } from '@/lib/conversions';
+import { interestNames } from '@/lib/interests';
 import { adStatusKey } from '@/lib/experiments';
 import { categoryName, useCategories } from '@/lib/sites';
+import { cn } from '@/lib/utils';
 
 import { AdEditor } from './AdEditor';
 import { CreativePreview } from './AdPreview';
@@ -254,15 +263,16 @@ export function BasicsFields({
       </div>
       <div className="grid gap-6 md:grid-cols-2">
         <div className="space-y-2">
-          <Label>Ad format</Label>
+          <Label id="campaign-format-label">Ad format</Label>
           <RadioGroup
+            aria-labelledby="campaign-format-label"
             value={value.format}
             disabled={locked}
             onValueChange={(format: AdFormat) =>
               onChange({ ...value, format, pricingModel: PRICING_BY_FORMAT[format][0]! })
             }
           >
-            {(['banner', 'video'] as const).map((format) => (
+            {offeredFormats(limits, value.format).map((format) => (
               <label
                 key={format}
                 className="flex items-start gap-2 rounded-control border p-3 text-sm"
@@ -271,9 +281,7 @@ export function BasicsFields({
                 <span>
                   <span className="font-medium">{FORMAT_LABELS[format]}</span>
                   <span className="block text-xs text-muted-foreground">
-                    {format === 'banner'
-                      ? 'Images in standard sizes on publisher pages'
-                      : 'A short video that plays inside the ad space'}
+                    {FORMAT_DESCRIPTIONS[format]}
                   </span>
                 </span>
               </label>
@@ -281,8 +289,9 @@ export function BasicsFields({
           </RadioGroup>
         </div>
         <div className="space-y-2">
-          <Label>You pay</Label>
+          <Label id="campaign-pricing-label">You pay</Label>
           <RadioGroup
+            aria-labelledby="campaign-pricing-label"
             value={value.pricingModel}
             disabled={locked}
             onValueChange={(pricingModel: PricingModel) => onChange({ ...value, pricingModel })}
@@ -422,7 +431,7 @@ export function AdCard({
               ? ad.banners
                   .map((banner) => `${banner.width.toString()}×${banner.height.toString()}`)
                   .join(', ')
-              : 'Video'}
+              : FORMAT_LABELS[ad.format]}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -731,12 +740,72 @@ function BudgetStep({
 
 export type PlacementValue = CampaignDetail['placement'];
 
+/**
+ * "Where should the video play?" for video campaigns (plan 14 V2). While in-stream video is
+ * switched off (S7), it cannot be newly added; a campaign that already has it keeps it.
+ */
+export function VideoPlacementField({
+  value,
+  saved,
+  onChange,
+}: {
+  value: PlacementValue['videoPlacements'];
+  /** What the campaign has saved now (in-stream stays allowed when it is already there). */
+  saved: PlacementValue['videoPlacements'];
+  onChange: (value: PlacementValue['videoPlacements']) => void;
+}) {
+  const limits = useCampaignLimits().data;
+  const instreamOff = limits?.instreamVideoEnabled === false && !saved.includes('instream');
+  return (
+    <div className="space-y-2">
+      <Label id="video-placement-label">Where should the video play?</Label>
+      <RadioGroup
+        aria-labelledby="video-placement-label"
+        aria-describedby={instreamOff ? 'video-placement-off' : undefined}
+        value={videoPlacementChoice(value)}
+        onValueChange={(choice: VideoPlacementChoice) => onChange(videoPlacementsOf(choice))}
+        className="grid gap-2 md:grid-cols-3"
+      >
+        {VIDEO_PLACEMENT_CHOICES.map((choice) => {
+          const disabled = instreamOff && choice.value !== 'outstream';
+          return (
+            <label
+              key={choice.value}
+              className={cn(
+                'flex items-start gap-2 rounded-control border p-3 text-sm',
+                disabled && 'cursor-not-allowed opacity-60',
+              )}
+            >
+              <RadioGroupItem value={choice.value} disabled={disabled} className="mt-0.5" />
+              <span>
+                <span className="font-medium">{choice.label}</span>
+                <span className="block text-xs text-muted-foreground">{choice.description}</span>
+              </span>
+            </label>
+          );
+        })}
+      </RadioGroup>
+      {instreamOff ? (
+        <p id="video-placement-off" className="text-xs text-muted-foreground">
+          Video in publishers’ players is switched off for now, so the video plays in pages only.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function PlacementFields({
   value,
   onChange,
+  format,
+  saved,
 }: {
   value: PlacementValue;
   onChange: (value: PlacementValue) => void;
+  /** The campaign's format: video campaigns also choose where the video plays. */
+  format?: AdFormat;
+  /** The saved placement, for the in-stream switch (see VideoPlacementField). */
+  saved?: PlacementValue;
 }) {
   const categories = useCategories();
   const options = (categories.data ?? []).map((category) => ({
@@ -745,18 +814,29 @@ export function PlacementFields({
   }));
   return (
     <div className="space-y-6">
-      <RadioGroup
-        value={value.type}
-        onValueChange={(type: PlacementValue['type']) => onChange({ ...value, type })}
-        className="grid gap-2 md:grid-cols-3"
-      >
-        {(['all', 'categories', 'sites'] as const).map((type) => (
-          <label key={type} className="flex items-start gap-2 rounded-control border p-3 text-sm">
-            <RadioGroupItem value={type} className="mt-0.5" />
-            <span className="font-medium">{PLACEMENT_TYPE_LABELS[type]}</span>
-          </label>
-        ))}
-      </RadioGroup>
+      {format === 'video' ? (
+        <VideoPlacementField
+          value={value.videoPlacements}
+          saved={(saved ?? value).videoPlacements}
+          onChange={(videoPlacements) => onChange({ ...value, videoPlacements })}
+        />
+      ) : null}
+      <div className="space-y-2">
+        <Label id="placement-type-label">Which websites</Label>
+        <RadioGroup
+          aria-labelledby="placement-type-label"
+          value={value.type}
+          onValueChange={(type: PlacementValue['type']) => onChange({ ...value, type })}
+          className="grid gap-2 md:grid-cols-3"
+        >
+          {(['all', 'categories', 'sites'] as const).map((type) => (
+            <label key={type} className="flex items-start gap-2 rounded-control border p-3 text-sm">
+              <RadioGroupItem value={type} className="mt-0.5" />
+              <span className="font-medium">{PLACEMENT_TYPE_LABELS[type]}</span>
+            </label>
+          ))}
+        </RadioGroup>
+      </div>
       {value.type === 'categories' ? (
         <div className="space-y-1.5">
           <Label htmlFor="campaignwizard-website-categories">Website categories</Label>
@@ -830,7 +910,12 @@ function PlacementStep({
         </>
       }
     >
-      <PlacementFields value={value} onChange={setValue} />
+      <PlacementFields
+        value={value}
+        onChange={setValue}
+        format={campaign.format}
+        saved={campaign.placement}
+      />
       <ServerErrors error={steps.error} />
     </StepCard>
   );
@@ -973,6 +1058,11 @@ export function CampaignSummary({
           ? ` · never on ${names(campaign.placement.excludedCategorySlugs)}`
           : ''}
       </SummaryRow>
+      {campaign.format === 'video' ? (
+        <SummaryRow label="Video plays" onEdit={onEdit ? () => onEdit('placement') : undefined}>
+          {describeVideoPlacements(campaign.placement.videoPlacements)}
+        </SummaryRow>
+      ) : null}
       <SummaryRow label="Location" onEdit={onEdit ? () => onEdit('targeting') : undefined}>
         {describeGeo(t.geoInclude, t.geoExclude)}
       </SummaryRow>
@@ -985,6 +1075,9 @@ export function CampaignSummary({
       </SummaryRow>
       <SummaryRow label="Languages" onEdit={onEdit ? () => onEdit('targeting') : undefined}>
         {t.languages.length ? t.languages.join(', ') : 'All languages'}
+      </SummaryRow>
+      <SummaryRow label="Interests" onEdit={onEdit ? () => onEdit('targeting') : undefined}>
+        {interestNames(t.interests, 'Pages about any topic')}
       </SummaryRow>
       <SummaryRow label="Days and hours" onEdit={onEdit ? () => onEdit('targeting') : undefined}>
         {describeDayParts(t.dayParts)}

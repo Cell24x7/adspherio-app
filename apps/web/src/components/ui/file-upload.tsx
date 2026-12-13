@@ -29,6 +29,8 @@ export interface FileUploadProps {
   hint?: string;
   disabled?: boolean;
   className?: string;
+  /** Id of a field error or hint outside the box, read out with the file input. */
+  describedBy?: string;
 }
 
 const kb = (bytes: number) =>
@@ -47,6 +49,7 @@ export function FileUpload({
   hint,
   disabled,
   className,
+  describedBy,
 }: FileUploadProps) {
   const rule = UPLOAD_PURPOSES[purpose];
   const inputId = useId();
@@ -156,6 +159,7 @@ export function FileUpload({
           type="file"
           className="sr-only"
           accept={rule.allowedMimeTypes.join(',')}
+          aria-describedby={describedBy}
           disabled={disabled || busy}
           onChange={(event) => {
             const file = event.target.files?.[0];

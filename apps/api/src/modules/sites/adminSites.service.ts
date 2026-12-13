@@ -18,11 +18,17 @@ import { notify } from '@/modules/notifications/notification.service';
 import { UserModel } from '@/modules/users/user.model';
 
 import { listUnitsForAdmin } from './adUnit.admin';
+import { refreshInterestReview } from './interestReview';
 import { SiteModel, type Site } from './site.model';
 import { toSiteInfo } from './site.service';
 
 export interface AdminSiteItem extends SiteInfo {
   publisher: { id: string; name: string; email: string; displayName: string | null };
+  /**
+   * Since when the site's or a unit's hand-set interests share none with the site's categories
+   * or recent pages (security review L7), or null. Admins may want to look at them.
+   */
+  interestsReviewSince: string | null;
 }
 
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -48,6 +54,7 @@ async function withPublisher(sites: (Site & { createdAt: Date })[]): Promise<Adm
       const profile = profileById.get(key);
       return {
         ...(await toSiteInfo(site, profile?.sellerId ?? '')),
+        interestsReviewSince: site.interestsReviewAt?.toISOString() ?? null,
         publisher: {
           id: key,
           name: user?.name ?? 'Unknown',
@@ -287,4 +294,6 @@ export async function changeSiteCategory(
     },
     after: { primaryCategory: input.primaryCategory, secondaryCategory: input.secondaryCategory },
   });
+  // The categories are one side of the interest review (review L7).
+  await refreshInterestReview(site._id);
 }

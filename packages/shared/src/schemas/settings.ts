@@ -72,8 +72,10 @@ export const businessSettingsSchema = z
     conversionMaxValuePaise: money(100).max(MAX_CONVERSION_VALUE_PAISE).default(10_00_000_00),
     /**
      * Interest targeting (INT-02, plan 14 S7). Off: campaigns cannot save a new interest list, and
-     * the ad server ignores the campaigns' interest rule (they serve as if they listed none). Page
-     * interests are still worked out and recorded on events for reports.
+     * campaigns that list interests do not serve at all (so no one pays for pages outside the
+     * interests they chose); campaigns without interests serve as usual. The reach estimate of a
+     * campaign that lists interests is zero while it is off. Page interests are still worked out
+     * and recorded on events for reports.
      */
     interestTargetingEnabled: z.boolean().default(true),
     /**
@@ -227,5 +229,12 @@ export const publicConfigSchema = z.object({
   privacyVersion: z.string(),
   minTopupPaise: z.number(),
   gstRateBps: z.number(),
+  /**
+   * The plan 14 S7 switches, so the publisher's unit dialog can hide native and in-stream units
+   * while they are off (the API refuses them anyway). Not secret. The API always sends them;
+   * optional only so the web app's offline fallback stays valid (missing = on).
+   */
+  nativeAdsEnabled: z.boolean().optional(),
+  instreamVideoEnabled: z.boolean().optional(),
 });
 export type PublicConfig = z.infer<typeof publicConfigSchema>;

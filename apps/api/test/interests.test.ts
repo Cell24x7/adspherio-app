@@ -4,7 +4,13 @@
  * interest on events and conversions, the rollup and report grouping, estimated reach, the
  * `interestTargetingEnabled` switch, and the site, unit and campaign APIs.
  */
-import { istDayKey, reportQuerySchema, type InterestSlug } from '@adspherio/shared';
+import {
+  AccountStatus,
+  Role,
+  istDayKey,
+  reportQuerySchema,
+  type InterestSlug,
+} from '@adspherio/shared';
 import { randomUUID } from 'node:crypto';
 import { trusted } from 'mongoose';
 import request from 'supertest';
@@ -22,7 +28,13 @@ import { processConversion } from '@/modules/conversions/conversion.processor';
 import { ConversionGoalModel } from '@/modules/conversions/conversionGoal.model';
 import { EventModel } from '@/modules/events/event.model';
 import { processEvents } from '@/modules/events/event.processor';
-import { pageCacheKey, resetPageCacheForTests } from '@/modules/interests/pageCache';
+import {
+  NEW_PAGES_PER_SITE_PER_DAY,
+  newPagesKey,
+  pageCacheKey,
+  pageVotesKey,
+  resetPageCacheForTests,
+} from '@/modules/interests/pageCache';
 import { clearReportCache, runReport, type ReportScope } from '@/modules/reports/reports.service';
 import { decide, type AdRequest, type RequestMeta } from '@/modules/serving/decide';
 import { refreshSnapshot, resetSnapshotForTests } from '@/modules/serving/snapshot';
@@ -37,7 +49,7 @@ import { StatsInterestDailyModel } from '@/modules/stats/statsInterestDaily.mode
 
 import { DESKTOP_UA, createLiveCampaign, createPublisherSite } from './helpers/serving';
 import { isReachable, warnSkipped } from './helpers/services';
-import { resetTestDb, startTestDb, stopTestDb, testApp } from './helpers/testApp';
+import { createUser, resetTestDb, startTestDb, stopTestDb, testApp } from './helpers/testApp';
 
 vi.mock('@/jobs/queues', async (importOriginal) =>
   (await import('./helpers/emailQueueMock')).mockEmailQueue(await importOriginal()),
@@ -118,6 +130,7 @@ async function serve(
 }
 
 const pageKeys = () => getRedis().keys('int:pg:*');
+const votesKeys = () => getRedis().keys('int:pv:*');
 
 async function setBusiness(values: Record<string, unknown>) {
   const business = await getSettingsGroup('business');
@@ -202,13 +215,25 @@ describe.skipIf(!redisUp)('the interest rule in the ad server (INT-02 done when)
 });
 
 describe.skipIf(!redisUp)('the page cache (I5, S5, I6)', () => {
-  it('stores only the matched slugs for 24 hours under a hashed key; the first writer wins', async () => {
+  it('stores the matched slugs for 24 hours once 3 visitors agree (review M2); first writer wins', async () => {
     const setup = await setUp();
     const sportsId = setup.sports.campaign._id.toString();
+    const siteId = setup.site._id.toString();
+    const key = pageCacheKey(siteId, CRICKET.url)!;
+    const votes = pageVotesKey(siteId, CRICKET.url)!;
+    // Two visitors: each request uses its own match; nothing is stored yet.
+    expect((await serve(setup, CRICKET)).payload?.c).toBe(sportsId);
+    expect((await serve(setup, CRICKET)).payload?.c).toBe(sportsId);
+    expect(await pageKeys()).toEqual([]);
+    expect(Object.values(await getRedis().hgetall(votes))).toEqual(['sports', 'sports']);
+    const voteTtl = await getRedis().ttl(votes);
+    expect(voteTtl).toBeGreaterThan(86_300);
+    expect(voteTtl).toBeLessThanOrEqual(86_400);
+    // The third agrees: stored for 24 hours, and the votes go.
     await serve(setup, CRICKET);
-    const key = pageCacheKey(setup.site._id.toString(), CRICKET.url)!;
     expect(await pageKeys()).toEqual([key]);
     expect(await getRedis().get(key)).toBe('sports');
+    expect(await getRedis().exists(votes)).toBe(0);
     const ttl = await getRedis().ttl(key);
     expect(ttl).toBeGreaterThan(86_300);
     expect(ttl).toBeLessThanOrEqual(86_400);
@@ -225,22 +250,55 @@ describe.skipIf(!redisUp)('the page cache (I5, S5, I6)', () => {
     // The in-process LRU answers without Redis for a while.
     await getRedis().del(key);
     expect((await serve(setup, { ...RECIPE, url: CRICKET.url })).payload?.c).toBe(sportsId);
+    // Without the LRU and the stored value, one request uses its own match and stores nothing.
     resetPageCacheForTests();
     expect((await serve(setup, { ...RECIPE, url: CRICKET.url })).payload?.c).toBe(
       setup.food.campaign._id.toString(),
     );
-    expect(await getRedis().get(key)).toBe('food');
-
-    // A page that matched nothing is stored as empty.
-    await serve(setup, { url: 'https://news.example/about-us', pt: 'Lorem ipsum dolor' });
-    expect(
-      await getRedis().get(
-        pageCacheKey(setup.site._id.toString(), 'https://news.example/about-us')!,
-      ),
-    ).toBe('');
+    expect(await getRedis().get(key)).toBeNull();
   });
 
-  it('only requests that pass every traffic, IP and domain check may write', async () => {
+  it('one visitor or a split vote cannot set a page, and empty matches are never stored', async () => {
+    const setup = await setUp();
+    const siteId = setup.site._id.toString();
+    const page = 'https://news.example/cricket/poisoned';
+    // The same visitor three times counts once.
+    for (let i = 0; i < 3; i++)
+      await serve(setup, { ...RECIPE, url: page }, {}, { ip: '49.9.9.9' });
+    expect(await pageKeys()).toEqual([]);
+    expect(await getRedis().hlen(pageVotesKey(siteId, page)!)).toBe(1);
+    // Two visitors say Sports: with the Food vote, no value has 3 yet.
+    await serve(setup, { ...CRICKET, url: page });
+    await serve(setup, { ...CRICKET, url: page });
+    expect(await pageKeys()).toEqual([]);
+    // A third Sports visitor settles it; the Food vote never counted.
+    await serve(setup, { ...CRICKET, url: page });
+    expect(await getRedis().get(pageCacheKey(siteId, page)!)).toBe('sports');
+
+    // A page that matched nothing: no value and no votes.
+    for (let i = 0; i < 3; i++)
+      await serve(setup, { url: 'https://news.example/about-us', pt: 'Lorem ipsum dolor' });
+    expect(await getRedis().exists(pageCacheKey(siteId, 'https://news.example/about-us')!)).toBe(0);
+    expect(await getRedis().exists(pageVotesKey(siteId, 'https://news.example/about-us')!)).toBe(0);
+  });
+
+  it('caps the pages a site may start caching per IST day; above it pages match in memory', async () => {
+    const setup = await setUp();
+    const siteId = setup.site._id.toString();
+    await getRedis().set(
+      newPagesKey(siteId, new Date()),
+      String(NEW_PAGES_PER_SITE_PER_DAY),
+      'EX',
+      86_400,
+    );
+    const page = { ...CRICKET, url: 'https://news.example/cricket/one-too-many' };
+    for (let i = 0; i < 3; i++)
+      expect((await serve(setup, page)).payload?.c).toBe(setup.sports.campaign._id.toString());
+    expect(await votesKeys()).toEqual([]);
+    expect(await pageKeys()).toEqual([]);
+  });
+
+  it('only requests that pass every traffic, IP and domain check may vote', async () => {
     const setup = await setUp();
     const page = (path: string) => ({ ...CRICKET, url: `https://news.example/${path}` });
     expect(
@@ -256,9 +314,9 @@ describe.skipIf(!redisUp)('the page cache (I5, S5, I6)', () => {
     expect((await serve(setup, page('test'), { test: true })).answer).toMatchObject({
       kind: 'test',
     });
-    expect(await pageKeys()).toEqual([]);
+    expect(await votesKeys()).toEqual([]);
 
-    // Over the per-IP limit: not written.
+    // Over the per-IP limit: no vote.
     const fraud = await getSettingsGroup('fraud');
     await updateSettings(
       'fraud',
@@ -273,18 +331,18 @@ describe.skipIf(!redisUp)('the page cache (I5, S5, I6)', () => {
       reason: 'ip_rate_limit',
     });
     const siteId = setup.site._id.toString();
-    expect((await pageKeys()).sort()).toEqual(
+    expect((await votesKeys()).sort()).toEqual(
       [
-        pageCacheKey(siteId, 'https://news.example/one')!,
-        pageCacheKey(siteId, 'https://news.example/two')!,
+        pageVotesKey(siteId, 'https://news.example/one')!,
+        pageVotesKey(siteId, 'https://news.example/two')!,
       ].sort(),
     );
 
-    // A site waiting for approval shows test ads only: nothing is written either.
+    // A site waiting for approval shows test ads only: no vote either.
     await SiteModel.updateOne({ _id: setup.site._id }, { $set: { status: 'pending_approval' } });
     await refreshSnapshot();
     await serve(setup, page('pending'));
-    expect(await pageKeys()).toHaveLength(2);
+    expect(await votesKeys()).toHaveLength(2);
   });
 
   it('a request without texts (an older tag) uses the categories and writes nothing', async () => {
@@ -292,12 +350,12 @@ describe.skipIf(!redisUp)('the page cache (I5, S5, I6)', () => {
     expect(
       (await serve(setup, { url: 'https://news.example/cricket/old-tag' })).answer,
     ).toMatchObject({ fill: false, reason: 'no_eligible_ads' });
-    expect(await pageKeys()).toEqual([]);
-    // A later request with the texts fills the cache.
+    expect(await votesKeys()).toEqual([]);
+    // A later request with the texts votes.
     expect(
       (await serve(setup, { ...CRICKET, url: 'https://news.example/cricket/old-tag' })).payload?.c,
     ).toBe(setup.sports.campaign._id.toString());
-    expect(await pageKeys()).toHaveLength(1);
+    expect(await votesKeys()).toHaveLength(1);
   });
 
   it('never stores the page texts: not in Redis, not on events', async () => {
@@ -526,7 +584,13 @@ describe.skipIf(!redisUp)('estimated reach with interests (I12)', () => {
           .post('/api/v1/advertiser/campaigns/estimate')
           .set(bearer(token))
           .send(body(interests))
-      ).body.data as { enoughData: boolean; impressionsPerDay: { low: number; high: number } };
+      ).body.data as {
+        enoughData: boolean;
+        impressionsPerDay: { low: number; high: number };
+        peoplePerDay: { low: number; high: number };
+        expected: unknown;
+        notes: string[];
+      };
     return { setup, dims, estimate };
   }
 
@@ -555,10 +619,17 @@ describe.skipIf(!redisUp)('estimated reach with interests (I12)', () => {
     expect((await estimate(['news'])).enoughData).toBe(false);
   });
 
-  it('ignores interests while interest targeting is off', async () => {
+  it('reaches no one while interest targeting is off and the campaign lists interests (review L3)', async () => {
     const { estimate } = await reachSetUp();
     await setBusiness({ interestTargetingEnabled: false });
-    expect((await estimate(['travel'])).impressionsPerDay).toEqual({ low: 700, high: 1_300 });
+    // Such campaigns do not serve at all while it is off (S7).
+    const off = await estimate(['travel']);
+    expect(off.impressionsPerDay).toEqual({ low: 0, high: 0 });
+    expect(off.peoplePerDay).toEqual({ low: 0, high: 0 });
+    expect(off.expected).toBeNull();
+    expect(off.notes.join(' ')).toMatch(/Interest targeting is switched off/);
+    // A campaign without interests is not affected.
+    expect((await estimate([])).impressionsPerDay.high).toBeGreaterThan(0);
   });
 });
 
@@ -574,6 +645,9 @@ describe.skipIf(!redisUp)('the interestTargetingEnabled switch (S7)', () => {
     expect((await serve(setup, CRICKET)).answer).toMatchObject({ fill: false });
 
     const token = (await startSession(setup.sports.advertiser, systemCtx)).accessToken;
+    // The wizard reads the switch from the limits.
+    const limits = () => request(app).get('/api/v1/advertiser/campaigns/limits').set(bearer(token));
+    expect((await limits()).body.data).toMatchObject({ interestTargetingEnabled: false });
     const patch = (interests: string[]) =>
       request(app)
         .patch(`/api/v1/advertiser/campaigns/${sportsId}`)
@@ -588,6 +662,7 @@ describe.skipIf(!redisUp)('the interestTargetingEnabled switch (S7)', () => {
     expect((await patch(['sports'])).status).toBe(400);
 
     await setBusiness({ interestTargetingEnabled: true });
+    expect((await limits()).body.data).toMatchObject({ interestTargetingEnabled: true });
     const saved = await patch(['sports', 'travel']);
     expect(saved.status).toBe(200);
     expect(saved.body.data.targeting.interests).toEqual(['sports', 'travel']);
@@ -597,6 +672,78 @@ describe.skipIf(!redisUp)('the interestTargetingEnabled switch (S7)', () => {
 });
 
 describe.skipIf(!redisUp)('site, unit and campaign APIs (I7, I8)', () => {
+  it('marks a site for admin review when its hand-set interests miss its topics (review L7)', async () => {
+    const setup = await createPublisherSite();
+    await CategoryModel.create({ slug: 'news', name: 'News', sensitive: false, active: true });
+    const token = (await startSession(setup.publisher, systemCtx)).accessToken;
+    // Admins need two-factor set up (a fake test secret).
+    const admin = await createUser({
+      role: Role.Admin,
+      status: AccountStatus.Active,
+      twoFactorSecret: 'JBSWY3DPEHPK3PXP', // gitleaks:allow
+    });
+    const adminToken = (await startSession(admin, systemCtx)).accessToken;
+    const siteUrl = `/api/v1/publisher/sites/${setup.site._id.toString()}`;
+    const reviewSince = async () => {
+      const list = await request(app).get('/api/v1/admin/sites').set(bearer(adminToken));
+      expect(list.status).toBe(200);
+      return (list.body.data as { id: string; interestsReviewSince: string | null }[]).find(
+        (item) => item.id === setup.site._id.toString(),
+      )?.interestsReviewSince;
+    };
+    expect(await reviewSince()).toBeNull();
+
+    // A news site claiming only Finance: stored, but marked for a look.
+    const finance = await request(app)
+      .patch(siteUrl)
+      .set(bearer(token))
+      .send({ interests: ['finance'] });
+    expect(finance.status).toBe(200);
+    expect(finance.body.data.interests).toEqual(['finance']);
+    expect(await reviewSince()).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    // One shared interest (the category's) clears it.
+    await request(app)
+      .patch(siteUrl)
+      .set(bearer(token))
+      .send({ interests: ['news', 'finance'] });
+    expect(await reviewSince()).toBeNull();
+
+    // A unit's own list counts too.
+    const unitBody = {
+      name: 'Sidebar',
+      format: 'banner',
+      sizes: ['300x250'],
+      placement: 'sidebar',
+    };
+    await request(app)
+      .put(`/api/v1/publisher/units/${setup.unit._id.toString()}`)
+      .set(bearer(token))
+      .send({ ...unitBody, interests: ['gaming'] });
+    expect(await reviewSince()).not.toBeNull();
+
+    // Pages of the site that showed ads about Gaming (at least 5% of its impressions) count.
+    const yesterday = istDayKey(new Date(Date.now() - 86_400_000));
+    const live = await createLiveCampaign();
+    const row = (interest: InterestSlug | 'none', impressions: number) => ({
+      date: yesterday,
+      advertiserId: live.advertiser._id,
+      campaignId: live.campaign._id,
+      adId: live.ad._id,
+      publisherId: setup.publisher._id,
+      siteId: setup.site._id,
+      adUnitId: setup.unit._id,
+      interest,
+      impressions,
+    });
+    await StatsInterestDailyModel.create([row('none', 900), row('gaming', 100)]);
+    await request(app)
+      .put(`/api/v1/publisher/units/${setup.unit._id.toString()}`)
+      .set(bearer(token))
+      .send({ ...unitBody, interests: ['gaming'] });
+    expect(await reviewSince()).toBeNull();
+  });
+
   it('publishers set interests on sites and units; saves are audited', async () => {
     const setup = await createPublisherSite();
     await CategoryModel.create({ slug: 'news', name: 'News', sensitive: false, active: true });

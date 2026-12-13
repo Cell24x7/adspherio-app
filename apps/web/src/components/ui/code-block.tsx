@@ -27,10 +27,13 @@ export function CodeBlock({
   code,
   label,
   className,
+  copyLabel = 'Copy code',
 }: {
   code: string;
   label?: string;
   className?: string;
+  /** Name of the copy button for screen readers, when a page has several blocks. */
+  copyLabel?: string;
 }) {
   const { copied, copy } = useCopy();
   return (
@@ -43,7 +46,7 @@ export function CodeBlock({
           variant="ghost"
           className="h-7 text-white hover:bg-white/10"
           onClick={() => void copy(code)}
-          aria-label={copied ? 'Copied' : 'Copy code'}
+          aria-label={copied ? 'Copied' : copyLabel}
         >
           {copied ? <Check /> : <Copy />}
           {copied ? 'Copied' : 'Copy'}

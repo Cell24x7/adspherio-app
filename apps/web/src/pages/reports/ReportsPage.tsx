@@ -53,6 +53,7 @@ import {
   percentOf,
   previousRange,
   roasOf,
+  rowLabel,
   rupeesOf,
   shortDay,
   useReport,
@@ -195,7 +196,7 @@ function columnsFor(role: Role, groupBy: ReportGroupBy): Column<ReportRow>[] {
   const first: Column<ReportRow> = {
     key: 'label',
     header: GROUP_LABELS[groupBy],
-    cell: (row) => <span className="font-medium text-brand-navy">{row.label}</span>,
+    cell: (row) => <span className="font-medium text-brand-navy">{rowLabel(groupBy, row)}</span>,
     sortKey: 'key',
   };
   const common = [
@@ -694,6 +695,20 @@ export function ReportsPage({ role }: { role: Role }) {
             Pincodes are approximate: they are worked out from the visitor’s network, not their
             address. Areas with fewer than {PINCODE_MIN_IMPRESSIONS} impressions are grouped as
             “Other (small areas)”.
+          </p>
+        ) : null}
+        {groupBy === 'interest' ? (
+          <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
+            <Info className="mt-px size-3.5 shrink-0" />
+            The interest of the page the ad showed on, from the page’s topic and the website’s
+            topics, never from the person. “Not matched” means the page matched no interest.
+          </p>
+        ) : null}
+        {groupBy === 'unitType' ? (
+          <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
+            <Info className="mt-px size-3.5 shrink-0" />
+            For video in the player (in-stream), viewable means viewable (played 2 s): the ad played
+            for 2 seconds. Other units count viewable when half the ad is on screen.
           </p>
         ) : null}
         <div className="mt-3">

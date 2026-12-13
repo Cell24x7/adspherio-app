@@ -39,6 +39,24 @@ export const vastErrorsTotal = new client.Counter({
   registers: [registry],
 });
 
+/**
+ * Empty VAST answers by reason (plan 14 review L5: the reason is no longer sent to callers). The
+ * reasons are a fixed list in the code, so the label values stay few.
+ */
+export const vastEmptyTotal = new client.Counter({
+  name: 'vast_empty_total',
+  help: 'Empty VAST answers, by reason',
+  labelNames: ['reason'] as const,
+  registers: [registry],
+});
+
+/** `/ad/v1/vast` requests that failed with an error and got an empty VAST (plan 14 review L6). */
+export const vastRequestFailuresTotal = new client.Counter({
+  name: 'vast_request_failures_total',
+  help: 'VAST requests answered with an empty VAST because of an error',
+  registers: [registry],
+});
+
 export const queueJobsWaiting = new client.Gauge({
   name: 'queue_jobs_waiting',
   help: 'Jobs waiting in each queue',

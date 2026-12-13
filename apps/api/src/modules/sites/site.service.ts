@@ -27,6 +27,7 @@ import { CategoryModel } from '@/modules/categories/category.model';
 import { notify, notifyAdmins } from '@/modules/notifications/notification.service';
 
 import { AdUnitModel } from './adUnit.model';
+import { refreshInterestReview } from './interestReview';
 import { SiteModel, type Site } from './site.model';
 
 const META_NAME = 'adspherio-site-verification';
@@ -385,6 +386,13 @@ export async function updateSite(
     },
     after: set,
   });
+  // Hand-set interests far from the site's topics are marked for admin review (review L7).
+  if (
+    input.interests !== undefined ||
+    input.primaryCategory !== undefined ||
+    input.secondaryCategory !== undefined
+  )
+    await refreshInterestReview(site._id);
   return toSiteInfo(await ownSite(publisherId, siteId));
 }
 

@@ -89,6 +89,18 @@ const FIELDS: Record<SettingKey, { title: string; groups: { title: string; field
               suffix: 'per 1,000',
             },
             { key: 'floorCpvPaise', label: 'CPV floor', kind: 'paise', suffix: 'per view' },
+            {
+              key: 'floorNativeCpmPaise',
+              label: 'Native CPM floor',
+              kind: 'paise',
+              suffix: 'per 1,000',
+            },
+            {
+              key: 'floorNativeCpcPaise',
+              label: 'Native CPC floor',
+              kind: 'paise',
+              suffix: 'per click',
+            },
           ],
         },
         {
@@ -122,6 +134,36 @@ const FIELDS: Record<SettingKey, { title: string; groups: { title: string; field
             { key: 'bannerMaxBytes', label: 'Banner file limit', kind: 'kb', suffix: 'KB' },
             { key: 'videoMaxBytes', label: 'Video file limit', kind: 'mb', suffix: 'MB' },
             { key: 'videoMaxDurationSeconds', label: 'Longest video', kind: 'int', suffix: 's' },
+            {
+              key: 'nativeImageMaxBytes',
+              label: 'Native image file limit',
+              kind: 'kb',
+              suffix: 'KB',
+              hint: 'For the main image, square image and logo. At most 500 KB.',
+            },
+          ],
+        },
+        {
+          title: 'New features',
+          fields: [
+            {
+              key: 'nativeAdsEnabled',
+              label: 'Native ads',
+              kind: 'boolean',
+              hint: 'Off: no new native campaigns or native ad units, and native ad spaces show no ads (nothing is billed). Existing ones stay and come back when you turn it on.',
+            },
+            {
+              key: 'interestTargetingEnabled',
+              label: 'Interest targeting',
+              kind: 'boolean',
+              hint: 'Off: advertisers cannot add interests, and campaigns that list interests stop showing until it is back on, so no one pays for pages outside their interests. Reports still show page interests.',
+            },
+            {
+              key: 'instreamVideoEnabled',
+              label: 'Video in publishers’ players (in-stream)',
+              kind: 'boolean',
+              hint: 'Off: no new in-stream units, campaigns cannot newly choose it, and every VAST request gets no ad. Video in pages is not affected.',
+            },
           ],
         },
         {
@@ -350,6 +392,9 @@ function FieldInput({
 }) {
   const id = `setting-${field.key}`;
   const invalid = error ? true : undefined;
+  const describedBy =
+    [field.hint ? `${id}-hint` : null, error ? `${id}-error` : null].filter(Boolean).join(' ') ||
+    undefined;
   let control: React.ReactNode;
   switch (field.kind) {
     case 'paise':
@@ -359,6 +404,7 @@ function FieldInput({
           value={value as number}
           onChange={(paise) => onChange(paise ?? 0)}
           aria-invalid={invalid}
+          aria-describedby={describedBy}
         />
       );
       break;
@@ -369,6 +415,7 @@ function FieldInput({
           id={id}
           inputMode="decimal"
           aria-invalid={invalid}
+          aria-describedby={describedBy}
           defaultValue={
             value === null || value === undefined ? '' : String((value as number) / 100)
           }
@@ -388,6 +435,7 @@ function FieldInput({
           id={id}
           type="number"
           aria-invalid={invalid}
+          aria-describedby={describedBy}
           defaultValue={String(Math.round((value as number) / unit))}
           onChange={(event) => onChange(Math.round(Number(event.target.value) * unit))}
         />
@@ -402,13 +450,21 @@ function FieldInput({
           type="number"
           step={field.kind === 'decimal' ? '0.1' : '1'}
           aria-invalid={invalid}
+          aria-describedby={describedBy}
           defaultValue={typeof value === 'number' ? String(value) : ''}
           onChange={(event) => onChange(Number(event.target.value))}
         />
       );
       break;
     case 'boolean':
-      control = <Switch id={id} checked={value === true} onCheckedChange={onChange} />;
+      control = (
+        <Switch
+          id={id}
+          checked={value === true}
+          onCheckedChange={onChange}
+          aria-describedby={describedBy}
+        />
+      );
       break;
     case 'state':
       control = (
@@ -419,6 +475,7 @@ function FieldInput({
           onChange={(next) => onChange(next ?? null)}
           placeholder="Choose a state"
           aria-invalid={invalid}
+          aria-describedby={describedBy}
         />
       );
       break;
@@ -427,6 +484,7 @@ function FieldInput({
         <Input
           id={id}
           aria-invalid={invalid}
+          aria-describedby={describedBy}
           defaultValue={(value as string | null) ?? ''}
           onChange={(event) =>
             onChange(
@@ -449,9 +507,13 @@ function FieldInput({
         ) : null}
       </Label>
       {control}
-      {field.hint ? <p className="text-xs text-muted-foreground">{field.hint}</p> : null}
+      {field.hint ? (
+        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+          {field.hint}
+        </p>
+      ) : null}
       {error ? (
-        <p role="alert" className="text-xs font-medium text-destructive">
+        <p id={`${id}-error`} role="alert" className="text-xs font-medium text-destructive">
           {error}
         </p>
       ) : null}

@@ -12,6 +12,7 @@ import { capConversionValue } from './20261212-001-cap-conversion-value';
 import { experiments } from './20261212-002-experiments';
 import { partialEventIndexes } from './20261212-003-partial-event-indexes';
 import { interests } from './20261213-001-interests';
+import { nativeCssRecheck } from './20261213-002-native-css-recheck';
 
 export const MIGRATIONS: readonly Migration[] = [
   seedCategories,
@@ -22,4 +23,5 @@ export const MIGRATIONS: readonly Migration[] = [
   experiments,
   partialEventIndexes,
   interests,
+  nativeCssRecheck,
 ];

@@ -21,6 +21,10 @@ export interface ComboboxOption {
   /** Extra words that should match the search (for example a state code). */
   keywords?: string[];
   disabled?: boolean;
+  /** Second line under the label, for example the Hindi name of an interest. */
+  description?: string;
+  /** Language of `description` when it differs from the page (for screen readers), e.g. `hi`. */
+  descriptionLang?: string;
 }
 
 interface BaseProps {
@@ -32,6 +36,20 @@ interface BaseProps {
   id?: string;
   className?: string;
   'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
+}
+
+/** The label of an option, with its second line when it has one. */
+function OptionText({ option }: { option: ComboboxOption }) {
+  if (!option.description) return <>{option.label}</>;
+  return (
+    <span className="flex min-w-0 flex-col">
+      <span>{option.label}</span>
+      <span className="text-xs text-muted-foreground" lang={option.descriptionLang}>
+        {option.description}
+      </span>
+    </span>
+  );
 }
 
 /** Searchable single select (UI-04). */
@@ -59,6 +77,7 @@ export function Combobox({
           role="combobox"
           aria-expanded={open}
           aria-invalid={aria['aria-invalid']}
+          aria-describedby={aria['aria-describedby']}
           disabled={disabled}
           className={cn(
             'h-10 w-full justify-between font-normal aria-invalid:border-destructive',
@@ -93,7 +112,7 @@ export function Combobox({
                       option.value === value ? 'opacity-100' : 'opacity-0',
                     )}
                   />
-                  {option.label}
+                  <OptionText option={option} />
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -126,6 +145,8 @@ export function MultiSelect({
   };
   const labelOf = (optionValue: string) =>
     options.find((option) => option.value === optionValue)?.label ?? optionValue;
+  /** At the maximum, only chosen options can be clicked (to remove them). */
+  const full = Boolean(max && value.length >= max);
   return (
     <div className={cn('space-y-2', className)}>
       <Popover open={open} onOpenChange={setOpen}>
@@ -137,11 +158,14 @@ export function MultiSelect({
             role="combobox"
             aria-expanded={open}
             aria-invalid={aria['aria-invalid']}
+            aria-describedby={aria['aria-describedby']}
             disabled={disabled}
             className="h-10 w-full justify-between font-normal text-muted-foreground aria-invalid:border-destructive"
           >
             <span className="truncate">
-              {value.length ? `${value.length} selected` : placeholder}
+              {value.length
+                ? `${value.length.toString()} selected${max ? ` (at most ${max.toString()})` : ''}`
+                : placeholder}
             </span>
             <ChevronsUpDown className="opacity-50" />
           </Button>
@@ -157,7 +181,7 @@ export function MultiSelect({
                     key={option.value}
                     value={option.value}
                     keywords={[option.label, ...(option.keywords ?? [])]}
-                    disabled={option.disabled}
+                    disabled={option.disabled || (full && !selected.has(option.value))}
                     onSelect={() => toggle(option.value)}
                   >
                     <span
@@ -170,7 +194,7 @@ export function MultiSelect({
                     >
                       {selected.has(option.value) ? <Check className="size-3" /> : null}
                     </span>
-                    {option.label}
+                    <OptionText option={option} />
                   </CommandItem>
                 ))}
               </CommandGroup>

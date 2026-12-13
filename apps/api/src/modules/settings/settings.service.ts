@@ -150,6 +150,8 @@ export async function publicConfig(): Promise<PublicConfig> {
     privacyVersion: PRIVACY_VERSION,
     minTopupPaise: business.minTopupPaise,
     gstRateBps: business.gstRateBps,
+    nativeAdsEnabled: business.nativeAdsEnabled,
+    instreamVideoEnabled: business.instreamVideoEnabled,
   };
 }
 

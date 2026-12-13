@@ -18,8 +18,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { env } from '@/config/env';
 import { Migrator } from '@/db/migrator';
 import type { EventsJobData } from '@/jobs/queues';
-import { vastErrorsTotal } from '@/lib/metrics';
+import { vastEmptyTotal, vastErrorsTotal, vastRequestFailuresTotal } from '@/lib/metrics';
 import { closeRedis, getRedis } from '@/lib/redis';
+import * as sentry from '@/lib/sentry';
 import { MIGRATIONS } from '@/migrations';
 import { PublisherProfileModel } from '@/modules/accounts/publisherProfile.model';
 import { AdModel } from '@/modules/ads/ad.model';
@@ -40,7 +41,7 @@ import {
 import { signAdToken, verifyAdToken, type AdTokenPayload } from '@/modules/serving/token';
 import { adServerUrl } from '@/modules/serving/urls';
 import { decideVast, vastPageUrl } from '@/modules/serving/vast';
-import { VAST_EVENTS } from '@/modules/serving/vast.routes';
+import { VAST_EVENTS, reasonHeader } from '@/modules/serving/vast.routes';
 import { emptyVast, vastTime, xmlText, xmlUrl } from '@/modules/serving/vastXml';
 import { getSettingsGroup, updateSettings } from '@/modules/settings/settings.service';
 import { AdUnitModel } from '@/modules/sites/adUnit.model';
@@ -69,6 +70,11 @@ vi.mock('@/modules/serving/counters', async (importOriginal) => {
   const actual = await importOriginal<typeof counters>();
   return { ...actual, countServe: vi.fn(actual.countServe) };
 });
+// Handled errors are reported to Sentry (review L6); here only recorded.
+vi.mock('@/lib/sentry', async (importOriginal) => ({
+  ...(await importOriginal<typeof sentry>()),
+  captureHandledError: vi.fn(),
+}));
 
 const redisUp = await isReachable(env.REDIS_URL, 6379);
 if (!redisUp) warnSkipped('Redis', env.REDIS_URL);
@@ -342,11 +348,21 @@ const job = (events: EventsJobData['events'], ip = '49.36.10.20'): EventsJobData
   receivedAt: Date.now(),
 });
 
-/** Processes every queued batch (as the worker would) and empties the list. */
-async function processQueued(now = Date.now()) {
-  const jobs = queuedEvents.splice(0);
+/**
+ * Processes the queued pings as if the player sent them `playedMs` after the answer (30 s:
+ * views sooner after serving than they can happen are invalid, plan 14 review M3).
+ */
+async function processQueued(now = Date.now(), playedMs = 30_000) {
+  const jobs = queuedEvents.splice(0) as EventsJobData[];
   let billed = 0;
-  for (const data of jobs) billed += (await processEvents(data as never, getRedis(), now)).billed;
+  for (const data of jobs)
+    billed += (
+      await processEvents(
+        { ...data, receivedAt: data.receivedAt + playedMs },
+        getRedis(),
+        now + playedMs,
+      )
+    ).billed;
   return billed;
 }
 
@@ -364,6 +380,18 @@ async function ping(url: string, expectQueued = 1) {
 // ---------------------------------------------------------------------------------------------
 // The writer (V7, V8, S4) and small helpers
 // ---------------------------------------------------------------------------------------------
+
+describe('X-Adspherio-Reason (review L5)', () => {
+  it('shows setup reasons to test requests only, fraud reasons only with AD_DEBUG_REASONS', () => {
+    expect(reasonHeader(null, true, true)).toBeNull();
+    expect(reasonHeader('domain_mismatch', false, false)).toBeNull();
+    expect(reasonHeader('domain_mismatch', true, false)).toBe('domain_mismatch');
+    for (const reason of ['ip_rate_limit', 'bot_user_agent', 'datacenter_ip', 'no_budget'])
+      expect(reasonHeader(reason, true, false)).toBeNull();
+    expect(reasonHeader('ip_rate_limit', false, true)).toBe('ip_rate_limit');
+    expect(env.AD_DEBUG_REASONS).toBe(false);
+  });
+});
 
 describe('VAST XML writer (plan 14 V7, V8, V14, S4)', () => {
   it('escapes text and removes characters XML cannot hold; keeps emoji', () => {
@@ -521,14 +549,23 @@ describe.skipIf(!redisUp)('GET /ad/v1/vast (VST-01)', () => {
 
       const empty = await askVast(pub.unit, { v, url: 'https://copycat.example/video' });
       expect(empty.status).toBe(200);
-      expect(empty.headers['x-adspherio-reason']).toBe('domain_mismatch');
+      // The reason only for a test request (review L5).
+      expect(empty.headers['x-adspherio-reason']).toBeUndefined();
+      const testEmpty = await askVast(pub.unit, {
+        v,
+        url: 'https://copycat.example/video',
+        test: '1',
+      });
+      expect(testEmpty.headers['x-adspherio-reason']).toBe('domain_mismatch');
       expect(empty.body).toBe(emptyVast(version));
       expect(vastProblems(empty.body as string, version)).toEqual([]);
     }
     // A bad request is an empty VAST too (V14), never a 4xx the player would retry.
     const bad = await request(app).get('/ad/v1/vast').buffer(true).parse(asText);
     expect(bad.status).toBe(200);
-    expect(bad.headers['x-adspherio-reason']).toBe('bad_request');
+    expect(bad.headers['x-adspherio-reason']).toBeUndefined();
+    const badTest = await request(app).get('/ad/v1/vast?test=1').buffer(true).parse(asText);
+    expect(badTest.headers['x-adspherio-reason']).toBe('bad_request');
     expect(vastProblems(bad.body as string, '4.2')).toEqual([]);
   });
 
@@ -559,7 +596,7 @@ describe.skipIf(!redisUp)('GET /ad/v1/vast (VST-01)', () => {
     expect(redirect.headers.location).toContain('https://shop.example/new-collection');
   });
 
-  it('escapes a hostile ad name (S4)', async () => {
+  it('never shows the ad name, even a hostile one (S4, review L4)', async () => {
     const pub = await publisherWithUnit();
     const hostile = 'Sale <script>alert(1)</script> & "more" ]]> \u0001\u0008 😀 दिवाली';
     await videoCampaign({ ads: [{ name: hostile }] });
@@ -569,9 +606,9 @@ describe.skipIf(!redisUp)('GET /ad/v1/vast (VST-01)', () => {
       expect(xml).not.toContain('<script>');
       expect(xml).not.toContain('\u0001');
       expect(vastProblems(xml, v === '4' ? '4.2' : '3.0')).toEqual([]);
-      expect(text(parseXml(xml), 'AdTitle')).toBe(
-        'Sale <script>alert(1)</script> & "more" ]]>  😀 दिवाली',
-      );
+      // The ad's own name is never in the XML (review L4): the title is the landing domain.
+      expect(text(parseXml(xml), 'AdTitle')).toBe('shop.example');
+      expect(xml).not.toContain('Sale');
     }
   });
 
@@ -722,6 +759,77 @@ describe.skipIf(!redisUp)('GET /ad/v1/vast (VST-01)', () => {
     expect(await processQueued()).toBe(1);
   });
 
+  it('/vt tracks only in-stream tokens, never banner or native ones (review M3)', async () => {
+    const pub = await publisherWithUnit();
+    await videoCampaign();
+    await refreshSnapshot();
+    const urls = trackingUrls(parseXml((await askVast(pub.unit)).body as string));
+    const instream = payloadOf(tokenOf(urls.imp!));
+    expect(instream).toMatchObject({ f: 'video', z: 'instream:pre_roll' });
+    for (const other of [
+      { f: 'banner' as const, z: '300x250' },
+      { f: 'native' as const, z: 'native:in_feed' },
+      { f: 'video' as const, z: undefined },
+    ]) {
+      const token = signAdToken({ ...instream, i: `other-${String(other.z)}`, ...other });
+      await ping(`${adServerUrl()}/ad/v1/vt?t=${encodeURIComponent(token)}&y=viewable`, 0);
+      await ping(`${adServerUrl()}/ad/v1/vt?t=${encodeURIComponent(token)}&y=error&code=405`, 0);
+    }
+    await new Promise((done) => setTimeout(done, 50));
+    expect(queuedEvents).toHaveLength(0);
+    expect(await counters.topVastErrors(7, new Date())).toEqual([]);
+  });
+
+  it('in-stream views need the impression, 2 s for viewable and the view time (review M3)', async () => {
+    const pub = await publisherWithUnit();
+    await videoCampaign({ pricingModel: 'cpm', bidPaise: 3_000 });
+    await refreshSnapshot();
+    // Viewable 1 s after the answer: too soon for 2 s of play.
+    const quick = trackingUrls(parseXml((await askVast(pub.unit)).body as string));
+    await ping(quick.imp!);
+    await ping(quick.viewable!);
+    expect(await processQueued(Date.now(), 1_000)).toBe(0);
+    expect(await EventModel.findOne({ type: 'viewable' }).lean()).toMatchObject({
+      invalidReason: 'event_too_fast',
+      billable: false,
+    });
+    // Viewable without the impression ping: waits once, then invalid.
+    const noImp = trackingUrls(parseXml((await askVast(pub.unit)).body as string));
+    await ping(noImp.viewable!);
+    const [waiting] = queuedEvents.splice(0) as EventsJobData[];
+    const first = await processEvents(
+      { ...waiting!, receivedAt: waiting!.receivedAt + 30_000 },
+      getRedis(),
+      Date.now() + 30_000,
+    );
+    expect(first.later).not.toBeNull();
+    await processEvents(first.later!, getRedis(), Date.now() + 35_000);
+    expect(
+      await EventModel.findOne({
+        type: 'viewable',
+        impressionId: payloadOf(tokenOf(noImp.imp!)).i,
+      }).lean(),
+    ).toMatchObject({ invalidReason: 'view_without_impression', billable: false });
+
+    // CPV at 10 s: a view 5 s after the answer is too soon; a short video's view at its end is fine.
+    await CampaignModel.updateMany({}, { $set: { status: 'paused' } });
+    await videoCampaign({ pricingModel: 'cpv', bidPaise: 80 });
+    await refreshSnapshot();
+    const cpv = trackingUrls(parseXml((await askVast(pub.unit)).body as string));
+    await ping(cpv.imp!);
+    await ping(cpv.view!);
+    expect(await processQueued(Date.now(), 5_000)).toBe(0);
+    expect(await EventModel.findOne({ type: 'video_view' }).lean()).toMatchObject({
+      invalidReason: 'event_too_fast',
+    });
+    // The ad is 15 s long; with the view time at 20 s its view counts at complete, after 15 s.
+    await setGroup('business', { cpvViewSeconds: 20 });
+    const short = trackingUrls(parseXml((await askVast(pub.unit)).body as string));
+    await ping(short.imp!);
+    await ping(short.complete!);
+    expect(await processQueued(Date.now(), 16_000)).toBe(1);
+  });
+
   it('tracking tokens live 60 minutes (mid-rolls), banner tokens the fraud TTL', async () => {
     const pub = await publisherWithUnit();
     await videoCampaign();
@@ -809,8 +917,16 @@ describe.skipIf(!redisUp)('GET /ad/v1/vast (VST-01)', () => {
     await askVast(pub.unit);
     await askVast(pub.unit);
     const limited = await askVast(pub.unit);
-    expect(limited.headers['x-adspherio-reason']).toBe('ip_rate_limit');
     expect(limited.body).toBe(emptyVast('4.2'));
+    // A fraud reason is never sent, not even to a test request (review L5); it is counted.
+    expect(limited.headers['x-adspherio-reason']).toBeUndefined();
+    const limitedTest = await askVast(pub.unit, { test: '1' });
+    expect(limitedTest.body).toBe(emptyVast('4.2'));
+    expect(limitedTest.headers['x-adspherio-reason']).toBeUndefined();
+    expect(
+      (await vastEmptyTotal.get()).values.find((row) => row.labels.reason === 'ip_rate_limit')
+        ?.value,
+    ).toBeGreaterThanOrEqual(2);
   });
 
   it('serves only in-stream units; /request refuses them (V1)', async () => {
@@ -927,7 +1043,7 @@ describe.skipIf(!redisUp)('GET /ad/v1/vast (VST-01)', () => {
       .parse(asText);
     expect(findAll(parseXml(withReferer.body as string), 'Ad')).toHaveLength(1);
     const ima = await request(app)
-      .get(`/ad/v1/vast?unit=${pub.unit.publicId}`)
+      .get(`/ad/v1/vast?unit=${pub.unit.publicId}&test=1`)
       .set('User-Agent', DESKTOP_UA)
       .set('Referer', 'https://imasdk.googleapis.com/js/core/bridge3.html')
       .buffer(true)
@@ -940,10 +1056,17 @@ describe.skipIf(!redisUp)('GET /ad/v1/vast (VST-01)', () => {
     await videoCampaign();
     await refreshSnapshot();
     vi.mocked(counters.countServe).mockRejectedValueOnce(new Error('Redis down'));
-    const res = await askVast(pub.unit, { v: '3' });
+    const failures = async () => (await vastRequestFailuresTotal.get()).values[0]?.value ?? 0;
+    const before = await failures();
+    const capture = vi.mocked(sentry.captureHandledError);
+    capture.mockClear();
+    const res = await askVast(pub.unit, { v: '3', test: '1' });
     expect(res.status).toBe(200);
     expect(res.headers['x-adspherio-reason']).toBe('error');
     expect(res.body).toBe(emptyVast('3.0'));
+    // Counted in Prometheus and reported to Sentry like other handled errors (review L6).
+    expect(await failures()).toBe(before + 1);
+    expect(capture).toHaveBeenCalledWith(expect.any(Error), 'vast', expect.anything());
   });
 
   it('CORS: only /vast echoes the Origin with credentials; no response sets a cookie (V15)', async () => {
@@ -1298,7 +1421,8 @@ describe.skipIf(!redisUp)('unitType grouping and the video funnel filter (V21)',
       ...Array.from({ length: 5 }, () => event('video_start', outstream._id)),
       ...Array.from({ length: 4 }, () => event('rendered', banner._id)),
     ]);
-    await rollUpEvents({ at: { $lte: new Date() } });
+    // The pings were processed as if sent 30 s after the answer (processQueued).
+    await rollUpEvents({ at: { $lte: new Date(Date.now() + 60_000) } });
 
     const today = istDayKey(new Date());
     const report = await request(app)

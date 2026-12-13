@@ -4,19 +4,23 @@
  * - GET /ad/v1/vt: tracking pings from the player, answered with a 1×1 GIF at once
  * - GET /ad/v1/test-ad/test-ad.mp4|webm: the 10-second test video
  * `/vast` is the only ad-server path whose CORS echoes the Origin with credentials (app.ts, V15);
- * like every ad-server path it never reads or sets a cookie.
+ * like every ad-server path it never reads or sets a cookie. Empty answers say why in
+ * `X-Adspherio-Reason` only for the setup reasons of test requests, or with AD_DEBUG_REASONS
+ * (review L5): fraud reasons are never shown to a caller. Every reason is counted and logged.
  */
 import type { Request, RequestHandler, Response, Router } from 'express';
 import { z } from 'zod';
 
+import { env } from '@/config/env';
 import { enqueueEvents, type TRACKED_EVENT_TYPES } from '@/jobs/queues';
 import { logger } from '@/lib/logger';
-import { vastErrorsTotal } from '@/lib/metrics';
+import { vastEmptyTotal, vastErrorsTotal, vastRequestFailuresTotal } from '@/lib/metrics';
 import { LIMITS, consume } from '@/lib/rateLimit';
+import { captureHandledError } from '@/lib/sentry';
 
 import { countVastError, vastErrorCode } from './counters';
 import { PIXEL } from './pixel';
-import { verifyAdToken } from './token';
+import { isInstreamToken, verifyAdToken } from './token';
 import {
   TEST_VIDEO,
   VAST_TRACKING_CODES,
@@ -60,18 +64,49 @@ const VAST_TOKEN_MAX_AGE_MS = 60 * 60_000;
 const ip = (req: Request) => req.ip ?? 'unknown';
 const userAgent = (req: Request) => (req.get('user-agent') ?? '').slice(0, 500);
 
-function sendVast(res: Response, xml: string, reason: string | null): void {
+/**
+ * Reasons a publisher testing the set-up may see (with `test=1`). The others (traffic checks,
+ * the per-IP limit, budgets) would tell a bot what to change, so they stay on the server.
+ */
+const SETUP_REASONS: ReadonlySet<string> = new Set([
+  'bad_request',
+  'unknown_unit',
+  'not_instream_unit',
+  'instream_disabled',
+  'domain_mismatch',
+  'site_not_approved',
+  'error',
+]);
+
+/** The `X-Adspherio-Reason` header value, or null to leave it out (review L5). */
+export function reasonHeader(
+  reason: string | null,
+  test: boolean,
+  debug = env.AD_DEBUG_REASONS,
+): string | null {
+  if (!reason) return null;
+  if (debug) return reason;
+  return test && SETUP_REASONS.has(reason) ? reason : null;
+}
+
+function sendVast(res: Response, xml: string, reason: string | null, test: boolean): void {
   res.setHeader('Cache-Control', 'no-store');
-  if (reason) res.setHeader('X-Adspherio-Reason', reason);
+  if (reason) {
+    vastEmptyTotal.inc({ reason });
+    logger.debug({ reason }, 'empty vast');
+  }
+  const header = reasonHeader(reason, test);
+  if (header) res.setHeader('X-Adspherio-Reason', header);
   res.status(200).type('application/xml; charset=utf-8').send(xml);
 }
 
 export function addVastRoutes(router: Router): void {
   router.get('/vast', (async (req: Request, res: Response) => {
     const asked: VastVersion = req.query.v === '3' ? '3.0' : '4.2';
+    const test = req.query.test === '1';
     const parsed = vastQuerySchema.safeParse(req.query);
     if (!parsed.success) {
-      sendVast(res, emptyVast(asked), 'bad_request');
+      sendVast(res, emptyVast(asked), 'bad_request', test);
       return;
     }
     try {
@@ -82,12 +117,16 @@ export function addVastRoutes(router: Router): void {
         referer: req.get('referer'),
         hints: { mobile: req.get('sec-ch-ua-mobile'), platform: req.get('sec-ch-ua-platform') },
       });
-      if (answer.fill) sendVast(res, answer.xml, null);
-      else sendVast(res, emptyVast(answer.version), answer.reason);
+      if (answer.fill) sendVast(res, answer.xml, null, test);
+      else sendVast(res, emptyVast(answer.version), answer.reason, test);
     } catch (error) {
-      // Never a 500 (V14): the player gets an empty VAST and plays the content.
-      logger.error({ err: error }, 'vast request failed');
-      sendVast(res, emptyVast(asked), 'error');
+      // Never a 500 (V14): the player gets an empty VAST and plays the content. Counted and
+      // reported like other handled errors (review L6).
+      const requestId = (res.locals as { requestId?: string }).requestId;
+      logger.error({ err: error, requestId }, 'vast request failed');
+      vastRequestFailuresTotal.inc();
+      captureHandledError(error, 'vast', requestId);
+      sendVast(res, emptyVast(asked), 'error', test);
     }
   }) as RequestHandler);
 
@@ -103,10 +142,18 @@ export function addVastRoutes(router: Router): void {
       if (code === 'error') {
         // Counted only for a token we signed (expired is fine), never stored as events (V13).
         const check = verifyAdToken(token, VAST_TOKEN_MAX_AGE_MS);
-        if (!check.ok && !check.payload) return;
+        if (!check.payload || !isInstreamToken(check.payload)) return;
         const errorCode = vastErrorCode(parsed.data.code);
         vastErrorsTotal.inc({ code: errorCode });
         await countVastError(errorCode, new Date());
+        return;
+      }
+      // Only tokens of in-stream answers (review M3): a banner or native token is never tracked
+      // here, so the player's events cannot stand in for the tag's. Expired ones go on to be
+      // stored as expired.
+      const check = verifyAdToken(token, VAST_TOKEN_MAX_AGE_MS);
+      if (!check.payload || !isInstreamToken(check.payload)) {
+        logger.debug({ code }, 'vast tracking with a token that is not in-stream');
         return;
       }
       await enqueueEvents({

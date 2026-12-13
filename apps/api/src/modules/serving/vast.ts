@@ -349,7 +349,8 @@ export async function decideVast(
     {
       adId: ad.id,
       servingId: base.i,
-      title: ad.name,
+      // Never the advertiser's own ad name (review L4): players may show the title.
+      title: ad.landingDomain || 'Advertisement',
       advertiser: ad.landingDomain || null,
       durationMs: video.durationMs,
       skipAfterSeconds: settings.skipAfterSeconds,

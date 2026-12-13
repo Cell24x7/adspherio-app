@@ -49,6 +49,10 @@ export interface AdTokenPayload {
   l?: number;
 }
 
+/** True for a token answered through VAST (in-stream video, plan 14 V1): `z` = `instream:<position>`. */
+export const isInstreamToken = (payload: Pick<AdTokenPayload, 'f' | 'z'>) =>
+  payload.f === 'video' && typeof payload.z === 'string' && payload.z.startsWith('instream:');
+
 export const newImpressionId = () => randomBytes(12).toString('base64url');
 
 const sign = (body: string, secret: string) =>

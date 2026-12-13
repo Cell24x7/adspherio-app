@@ -36,6 +36,7 @@ import {
   METHOD_LABELS,
   PLACEMENT_LABELS,
   categoryName,
+  unitTypeText,
   useCategories,
 } from '@/lib/sites';
 
@@ -365,9 +366,8 @@ export function AdminSiteDetailPage() {
                 { key: 'name', header: 'Name', cell: (row: AdUnitInfo) => row.name },
                 {
                   key: 'format',
-                  header: 'Format',
-                  cell: (row: AdUnitInfo) =>
-                    row.format === 'video' ? 'Video' : `Banner ${row.sizes.join(', ')}`,
+                  header: 'Unit type',
+                  cell: (row: AdUnitInfo) => unitTypeText(row),
                 },
                 {
                   key: 'placement',

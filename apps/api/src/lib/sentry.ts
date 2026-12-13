@@ -79,6 +79,14 @@ export function captureRequestError(error: unknown, requestId: string | undefine
   Sentry.captureException(error, requestId ? { tags: { requestId } } : undefined);
 }
 
+/**
+ * Reports an error that was handled (the caller answered anyway, as the ad server does), with
+ * a short `where` tag. No-op when Sentry is off.
+ */
+export function captureHandledError(error: unknown, where: string, requestId?: string): void {
+  Sentry.captureException(error, { tags: { where, ...(requestId ? { requestId } : {}) } });
+}
+
 /** Reports a job that failed for the last time. Tags only, never the job data (it can hold emails). */
 export function captureJobFailure(
   error: unknown,

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { startSession } from '@/modules/auth/auth.service';
 import { AuditLogModel } from '@/modules/audit/auditLog.model';
-import { getSettings } from '@/modules/settings/settings.service';
+import { getSettings, getSettingsGroup, updateSettings } from '@/modules/settings/settings.service';
 import { SettingHistoryModel } from '@/modules/settings/settingHistory.model';
 
 import {
@@ -147,5 +147,18 @@ describe('platform settings (ADM-05)', () => {
       supportEmail: 'help@adspherio.com',
       supportPhone: '+91 98765 43210',
     });
+    // The native and in-stream switches (plan 14 S7), for the publisher's unit dialog.
+    expect(after.body.data).toMatchObject({ nativeAdsEnabled: true, instreamVideoEnabled: true });
+    const business = await getSettingsGroup('business');
+    await updateSettings(
+      'business',
+      {
+        version: business.version,
+        values: { ...business.values, nativeAdsEnabled: false, instreamVideoEnabled: false },
+      },
+      ctx,
+    );
+    const off = await request(app).get('/api/v1/public/config');
+    expect(off.body.data).toMatchObject({ nativeAdsEnabled: false, instreamVideoEnabled: false });
   });
 });

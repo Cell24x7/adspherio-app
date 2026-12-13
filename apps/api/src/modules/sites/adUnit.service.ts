@@ -23,6 +23,7 @@ import { vastTagUrl } from '@/modules/serving/urls';
 import { getSettings } from '@/modules/settings/settings.service';
 
 import { AdUnitModel, type AdUnit } from './adUnit.model';
+import { refreshInterestReview } from './interestReview';
 import { ownSite } from './site.service';
 
 /** Sites where units can be created (code can go live before approval; nothing serves until then). */
@@ -231,6 +232,8 @@ export async function createUnit(
       ...(unit.format === AdFormat.Video ? { video: videoOf(unit) } : {}),
     },
   });
+  // Hand-set interests far from the site's topics are marked for admin review (review L7).
+  if (unit.interests.length > 0) await refreshInterestReview(site._id);
   return toInfo(unit.toObject(), site);
 }
 
@@ -286,6 +289,7 @@ export async function updateUnit(
       ...(video ? { video: videoOf({ format: unit.format, video }) } : {}),
     },
   });
+  if (doc.interests) await refreshInterestReview(site._id);
   return toInfo((await AdUnitModel.findById(unit._id).lean<AdUnit & { createdAt: Date }>())!, site);
 }
 

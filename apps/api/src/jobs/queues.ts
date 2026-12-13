@@ -276,16 +276,26 @@ export const eventsJobSchema = z.strictObject({
   headless: z.boolean(),
   /** When the API received them (ms). */
   receivedAt: z.number().int(),
+  /**
+   * True for views that came before their impression was stored and were looked at again a few
+   * seconds later (plan 14 review M3): if the impression is still missing, they are invalid.
+   */
+  waitedForImpression: z.boolean().optional(),
 });
 export type EventsJobData = z.infer<typeof eventsJobSchema>;
+
+/** How long views that came before their impression wait for it (another job may hold it). */
+export const EVENTS_IMPRESSION_WAIT_MS = 5_000;
 
 /** Queues a batch of events. No retries of the HTTP request: the answer is always 204. */
 export async function enqueueEvents(
   data: EventsJobData,
   queue: Queue = getQueue(QUEUE.events),
+  delayMs = 0,
 ): Promise<string> {
   const parsed = eventsJobSchema.parse(data);
   const job = await queue.add(EVENTS_JOB.process, parsed, {
+    ...(delayMs > 0 ? { delay: delayMs } : {}),
     attempts: 3,
     removeOnComplete: { age: 3_600, count: 1_000 },
     removeOnFail: { age: 86_400 },

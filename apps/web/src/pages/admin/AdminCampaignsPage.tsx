@@ -132,10 +132,10 @@ export function AdminCampaignsPage() {
             />
             <Combobox
               className="w-36"
-              options={[
-                { value: 'banner', label: 'Banner' },
-                { value: 'video', label: 'Video' },
-              ]}
+              options={(['banner', 'video', 'native'] as const).map((format) => ({
+                value: format,
+                label: FORMAT_LABELS[format],
+              }))}
               value={query.format}
               onChange={(format) => set({ format })}
               placeholder="All formats"

@@ -52,6 +52,14 @@ export function FunnelBars({ funnel }: { funnel: VideoFunnel }) {
 
 const ALL = 'all';
 
+/** Where the video played (plan 14 V21): every place, in the page, or in the player. */
+const WHERE = [
+  { value: ALL, label: 'In pages and players' },
+  { value: 'video_outstream', label: 'In pages (outstream)' },
+  { value: 'video_instream', label: 'In players (in-stream)' },
+] as const;
+type Where = (typeof WHERE)[number]['value'];
+
 /** Campaign detail: the video funnel with its own date range (default last 30 days). */
 export function VideoFunnelCard({
   campaignId,
@@ -63,10 +71,12 @@ export function VideoFunnelCard({
 }) {
   const [range, setRange] = useState<DayRange>(() => presetRange('last30'));
   const [adId, setAdId] = useState(ALL);
+  const [where, setWhere] = useState<Where>(ALL);
   const funnel = useVideoFunnel({
     ...range,
     campaignId,
     ...(adId === ALL ? {} : { adId }),
+    ...(where === ALL ? {} : { unitType: where }),
   });
   const totals = funnel.data?.totals;
   const stats = totals
@@ -86,9 +96,33 @@ export function VideoFunnelCard({
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1.5">
           <CardTitle>Video funnel</CardTitle>
-          <CardDescription>How far people watched your video.</CardDescription>
+          <CardDescription>
+            How far people watched your video.
+            {where === 'video_outstream' ? null : (
+              <span className="block">
+                In players (in-stream), an ad is viewable (played 2 s) after 2 seconds of play.
+              </span>
+            )}
+          </CardDescription>
         </div>
         <div className="flex flex-wrap items-end gap-2">
+          <div className="w-52 space-y-1.5">
+            <Label htmlFor="funnel-where" className="sr-only">
+              Where the video played
+            </Label>
+            <Select value={where} onValueChange={(value) => setWhere(value as Where)}>
+              <SelectTrigger id="funnel-where">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {WHERE.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           {ads.length > 1 ? (
             <div className="w-48 space-y-1.5">
               <Label htmlFor="funnel-ad" className="sr-only">

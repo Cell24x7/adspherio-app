@@ -299,14 +299,15 @@ async function setBusiness(values: Record<string, unknown>) {
   await refreshSnapshot();
 }
 
-const job = (events: EventsJobData['events']): EventsJobData => ({
+/** `receivedAt`: when the API got them (views sooner after serving are invalid, review M3). */
+const job = (events: EventsJobData['events'], receivedAt = Date.now()): EventsJobData => ({
   events,
   ip: VISITOR_IP,
   userAgent: DESKTOP_UA,
   pageDomain: SITE_DOMAIN,
   webdriver: false,
   headless: false,
-  receivedAt: Date.now(),
+  receivedAt,
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -949,11 +950,14 @@ describe.skipIf(!redisUp)('a token per card and billing per card (plan 14 N10, N
       t0,
     );
     const viewable = await processEvents(
-      job([
-        { token: cpmCard!.token, type: 'viewable' },
-        { token: cpcCard!.token, type: 'viewable' },
-        { token: cpmCard!.token, type: 'viewable' },
-      ]),
+      job(
+        [
+          { token: cpmCard!.token, type: 'viewable' },
+          { token: cpcCard!.token, type: 'viewable' },
+          { token: cpmCard!.token, type: 'viewable' },
+        ],
+        t0 + 1_500,
+      ),
       getRedis(),
       t0 + 1_500,
     );

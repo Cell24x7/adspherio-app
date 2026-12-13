@@ -181,14 +181,15 @@ async function serve(setup: SetUp, fp: string, ip = VISITOR_IP) {
   return { answer, payload: check.ok ? check.payload : null };
 }
 
-const eventsJob = (events: EventsJobData['events']): EventsJobData => ({
+/** `receivedAt`: when the API got them (views sooner after serving are invalid, review M3). */
+const eventsJob = (events: EventsJobData['events'], receivedAt = Date.now()): EventsJobData => ({
   events,
   ip: VISITOR_IP,
   userAgent: DESKTOP_UA,
   pageDomain: 'news.example',
   webdriver: false,
   headless: false,
-  receivedAt: Date.now(),
+  receivedAt,
 });
 
 /** Known numbers for the current epoch, as the rollup would write them. */
@@ -682,7 +683,11 @@ describe.skipIf(!redisUp)('events, conversions and the rollup (D7, D8)', () => {
     const token = answer.fill ? answer.token! : '';
     const t0 = Date.now();
     await processEvents(eventsJob([{ token, type: 'rendered' }]), getRedis(), t0);
-    await processEvents(eventsJob([{ token, type: 'viewable' }]), getRedis(), t0 + 1_500);
+    await processEvents(
+      eventsJob([{ token, type: 'viewable' }], t0 + 1_500),
+      getRedis(),
+      t0 + 1_500,
+    );
     const clickId = clickIdForImpression(payload!.i);
     await processEvents(eventsJob([{ token, type: 'click', clickId }]), getRedis(), t0 + 3_000);
     const stored = await EventModel.find({ impressionId: payload!.i }).lean();

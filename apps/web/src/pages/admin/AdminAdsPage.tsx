@@ -19,7 +19,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { PageHeader } from '@/layouts/PanelLayout';
 import { apiList, apiRequest } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
-import { REJECTION_OPTIONS, adminCampaignKeys } from '@/lib/campaigns';
+import { FORMAT_LABELS, REJECTION_OPTIONS, adminCampaignKeys } from '@/lib/campaigns';
 import { adStatusKey } from '@/lib/experiments';
 import { formatDateTime, timeAgo } from '@/lib/format';
 import { categoryName, useCategories } from '@/lib/sites';
@@ -110,9 +110,9 @@ export function AdminAdsPage() {
       header: 'Ad',
       cell: (row) => (
         <div className="flex items-center gap-3">
-          {row.banners[0] || row.video?.posterUrl ? (
+          {row.banners[0] || row.video?.posterUrl || row.native ? (
             <img
-              src={row.banners[0]?.url ?? row.video?.posterUrl ?? ''}
+              src={row.banners[0]?.url ?? row.video?.posterUrl ?? row.native?.image.smallUrl ?? ''}
               alt=""
               className="h-10 w-16 rounded border object-contain"
             />
@@ -120,7 +120,9 @@ export function AdminAdsPage() {
           <div>
             <p className="font-medium text-brand-navy">{row.name}</p>
             <p className="text-xs text-muted-foreground">
-              {row.format === 'banner' ? `${row.banners.length.toString()} size(s)` : 'Video'}
+              {row.format === 'banner'
+                ? `${row.banners.length.toString()} size(s)`
+                : FORMAT_LABELS[row.format]}
               {row.isChange ? ' · change to an approved ad' : ''}
             </p>
           </div>
@@ -212,10 +214,10 @@ export function AdminAdsPage() {
             ) : null}
             <Combobox
               className="w-36"
-              options={[
-                { value: 'banner', label: 'Banner' },
-                { value: 'video', label: 'Video' },
-              ]}
+              options={(['banner', 'video', 'native'] as const).map((format) => ({
+                value: format,
+                label: FORMAT_LABELS[format],
+              }))}
               value={query.format}
               onChange={(format) => set({ format })}
               placeholder="All formats"

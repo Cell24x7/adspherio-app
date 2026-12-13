@@ -1,4 +1,5 @@
 import {
+  MAX_CAMPAIGN_INTERESTS,
   DAY_NAMES,
   DAY_PART_PRESETS,
   dayPartsFromGrid,
@@ -19,6 +20,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { MultiSelect } from '@/components/ui/combobox';
 import { Alert } from '@/components/ui/feedback';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { MapPicker, type RadiusPin } from '@/components/ui/map-picker';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -31,7 +33,9 @@ import {
   OS_OPTIONS,
   TARGET_LANGUAGE_OPTIONS,
   describeGeo,
+  useCampaignLimits,
 } from '@/lib/campaigns';
+import { INTEREST_OPTIONS, interestNames, interestTargetingOn } from '@/lib/interests';
 import { cn } from '@/lib/utils';
 
 export interface TargetingValue {
@@ -42,6 +46,8 @@ export interface TargetingValue {
   languages: string[];
   dayParts: DayPart[];
   frequencyCap: { count: number; periodHours: 24 | 168 } | null;
+  /** Page interests, include only (INT-02); empty = every page. */
+  interests: string[];
 }
 
 export const EMPTY_TARGETING: TargetingValue = {
@@ -52,6 +58,7 @@ export const EMPTY_TARGETING: TargetingValue = {
   languages: [],
   dayParts: [],
   frequencyCap: null,
+  interests: [],
 };
 
 interface GeoOption {
@@ -471,7 +478,73 @@ export function DayPartEditor({
   );
 }
 
-/** All targeting choices of step 5 (GEO-03, TGT-01..04). */
+/**
+ * Interests of the page (INT-02, plan 14 I8): include only, up to 10, optional. While interest
+ * targeting is switched off (S7) nothing can be added, and a saved list can be removed.
+ */
+export function InterestsField({
+  value,
+  onChange,
+}: {
+  value: string[];
+  onChange: (value: string[]) => void;
+}) {
+  const limits = useCampaignLimits();
+  const on = interestTargetingOn(limits.data);
+  return (
+    <section className="space-y-2" aria-labelledby="targeting-interests-label">
+      <h3 className="text-base">
+        <Label
+          id="targeting-interests-label"
+          htmlFor={on ? 'targeting-interests' : undefined}
+          className="text-base font-semibold"
+        >
+          Interests <span className="font-normal text-muted-foreground">(optional)</span>
+        </Label>
+      </h3>
+      <p id="targeting-interests-hint" className="text-xs text-muted-foreground">
+        Show the ads only on pages about these topics. We read the topic from the page and the
+        website, never from the person. Empty = pages about any topic. Up to{' '}
+        {MAX_CAMPAIGN_INTERESTS.toString()}.
+      </p>
+      {on ? (
+        <MultiSelect
+          id="targeting-interests"
+          aria-describedby="targeting-interests-hint"
+          options={INTEREST_OPTIONS}
+          value={value}
+          onChange={onChange}
+          max={MAX_CAMPAIGN_INTERESTS}
+          placeholder="Pages about any topic"
+          searchPlaceholder="Search interests (English or Hindi)"
+        />
+      ) : value.length ? (
+        <Alert tone="warning" title="Interest targeting is switched off for now">
+          <p>
+            Campaigns that list interests ({interestNames(value)}) do not show until it is back on.
+            Remove them to show the ads on pages about any topic.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="mt-2"
+            aria-describedby="targeting-interests-hint"
+            onClick={() => onChange([])}
+          >
+            Remove interests
+          </Button>
+        </Alert>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          Interest targeting is switched off for now. The ads show on pages about any topic.
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** All targeting choices of step 5 (GEO-03, TGT-01..04, INT-02). */
 export function TargetingEditor({
   value,
   onChange,
@@ -534,6 +607,7 @@ export function TargetingEditor({
         />
         <p className="text-xs text-muted-foreground">From the visitor’s browser language.</p>
       </section>
+      <InterestsField value={value.interests} onChange={(interests) => set({ interests })} />
       <section className="space-y-2">
         <h3 className="text-base">Days and hours</h3>
         <DayPartEditor value={value.dayParts} onChange={(dayParts) => set({ dayParts })} />

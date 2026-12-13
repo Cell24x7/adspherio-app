@@ -14,6 +14,7 @@ import {
   interestsOfCategories,
   isInterestSlug,
   nativeCtaLabel,
+  sanitiseNativeCss,
   type AdFormat,
   type BusinessSettings,
   type DayPart,
@@ -40,6 +41,17 @@ import { UserModel } from '@/modules/users/user.model';
 import { onServingChanged } from './changes';
 import { compileGeo, type CompiledGeo } from './geoMatch';
 import { IpRangeSet } from './ipRanges';
+
+/**
+ * A native unit's stored CSS, checked again with today's sanitiser (security review H1, M1): CSS
+ * saved under older, looser rules is not served (the unit shows with its default look) until the
+ * publisher saves CSS that passes. Its re-written form is served.
+ */
+export function servedCss(css: string | null | undefined): string | null {
+  if (!css) return null;
+  const checked = sanitiseNativeCss(css);
+  return checked.errors.length === 0 && checked.css ? checked.css : null;
+}
 
 export interface SnapSite {
   id: string;
@@ -387,7 +399,7 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
             count: unit.native.count,
             label: unit.native.label,
             title: unit.native.title ?? null,
-            css: unit.native.css ?? null,
+            css: servedCss(unit.native.css),
           }
         : null,
       video:

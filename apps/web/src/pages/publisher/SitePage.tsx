@@ -1,4 +1,5 @@
 import {
+  MAX_SITE_INTERESTS,
   SITE_REJECTION_REASON_LABELS,
   updateSiteRequestSchema,
   type AdUnitInfo,
@@ -42,9 +43,10 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { PageHeader } from '@/layouts/PanelLayout';
-import { apiRequest } from '@/lib/api/client';
+import { ApiError, apiRequest } from '@/lib/api/client';
 import { applyFieldErrors, errorMessage } from '@/lib/api/errors';
 import { formatDate, formatDateTime } from '@/lib/format';
+import { INTEREST_OPTIONS, automaticInterestNames, interestNames } from '@/lib/interests';
 import {
   LANGUAGE_OPTIONS,
   METHOD_LABELS,
@@ -53,6 +55,7 @@ import {
   categoryName,
   siteKeys,
   tagHealth,
+  unitTypeText,
   useCategories,
 } from '@/lib/sites';
 import { cn } from '@/lib/utils';
@@ -236,8 +239,96 @@ function Overview({ site }: { site: SiteInfo }) {
           </Button>
         </CardContent>
       </Card>
+      <SiteInterests site={site} />
       <EditSiteDialog site={site} open={editing} onOpenChange={setEditing} />
     </div>
+  );
+}
+
+/**
+ * The site's interests (INT-01, plan 14 I4, I7): empty = automatic (each page's topic plus the
+ * site's topics); a hand-set list of up to 5 is used for every page instead.
+ */
+function SiteInterests({ site }: { site: SiteInfo }) {
+  const update = useSiteUpdate(site.id);
+  const [value, setValue] = useState<string[]>(site.interests);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const automatic = automaticInterestNames(site);
+  const changed =
+    value.length !== site.interests.length ||
+    value.some((interest, index) => interest !== site.interests[index]);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await apiRequest<SiteInfo>(`/publisher/sites/${site.id}`, {
+        method: 'PATCH',
+        body: { interests: value },
+      });
+      await update(next);
+      setValue(next.interests);
+      toast.success(next.interests.length ? 'Interests saved' : 'Interests set to automatic');
+    } catch (caught) {
+      const field =
+        caught instanceof ApiError
+          ? caught.details.find((detail) => detail.path.startsWith('interests'))
+          : undefined;
+      setError(field?.message ?? errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card className="lg:col-span-3">
+      <CardHeader>
+        <CardTitle>Interests</CardTitle>
+        <CardDescription>
+          Advertisers can choose to show ads only on pages about certain topics, such as Sports or
+          Food. This decides which of those ads fit your pages.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="space-y-1.5">
+          <Label htmlFor="site-interests">Interests of this website</Label>
+          <MultiSelect
+            id="site-interests"
+            aria-describedby={`site-interests-hint${error ? ' site-interests-error' : ''}`}
+            aria-invalid={error ? true : undefined}
+            options={INTEREST_OPTIONS}
+            value={value}
+            onChange={setValue}
+            max={MAX_SITE_INTERESTS}
+            placeholder="Automatic"
+            searchPlaceholder="Search interests (English or Hindi)"
+            disabled={site.status === 'blocked'}
+          />
+          <p id="site-interests-hint" className="text-xs text-muted-foreground">
+            <strong className="font-medium text-foreground">Automatic (empty):</strong> we work out
+            each page’s topic from its title, description and keywords, and add your website’s
+            topics{automatic ? ` (${automatic})` : ''}. Choose up to {MAX_SITE_INTERESTS.toString()}{' '}
+            only if every page is about the same things: your list is then used for every page
+            instead. Ad units can have their own list.
+          </p>
+          {error ? (
+            <p id="site-interests-error" role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            disabled={busy || !changed || site.status === 'blocked'}
+            onClick={() => void save()}
+          >
+            {busy ? 'Saving…' : 'Save interests'}
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            Now: {interestNames(site.interests, 'automatic')}
+          </span>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -584,14 +675,7 @@ function AdUnits({ site }: { site: SiteInfo }) {
         </div>
       ),
     },
-    {
-      key: 'format',
-      header: 'Format and size',
-      cell: (row) =>
-        row.format === 'video'
-          ? 'Video'
-          : `Banner ${row.sizes.map((size) => size.replace('x', '×')).join(', ')}`,
-    },
+    { key: 'format', header: 'Unit type', cell: (row) => unitTypeText(row) },
     { key: 'placement', header: 'Placement', cell: (row) => PLACEMENT_LABELS[row.placement] },
     { key: 'status', header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
     {
@@ -610,7 +694,7 @@ function AdUnits({ site }: { site: SiteInfo }) {
       cell: (row) =>
         row.status === 'archived' ? null : (
           <Button size="sm" variant="ghost" onClick={() => setCode(row)}>
-            <Code2 /> Get code
+            <Code2 /> {row.code.vastUrl ? 'Get VAST tag' : 'Get code'}
           </Button>
         ),
     },

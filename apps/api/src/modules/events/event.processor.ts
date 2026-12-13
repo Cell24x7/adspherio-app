@@ -2,7 +2,9 @@
  * Ad event processor (TRK-02, plan 07 G10, G13). For each event from the tag or a click redirect:
  * 1. check the token signature and age
  * 2. drop duplicates (one of each type per impression, Redis SET NX + the unique dedupeKey)
- * 3. run the fraud checks; invalid events are stored with a reason and never billed
+ * 3. run the fraud checks; invalid events are stored with a reason and never billed. A viewable
+ *    or video view needs its impression (`rendered`) first and some time since serving; one sent
+ *    from another IP than the ad was served to is stored but never billed (plan 14 review M3)
  * 4. charge the billable ones (CPM viewable, CPC click, CPV video_view), capped at the daily and
  *    total budgets and the wallet (Lua script)
  * 5. store the raw events (IP and user agent hashed), update the expected rates, the frequency
@@ -30,7 +32,8 @@ import { onBudgetFinished, onDailyBudgetReached } from '@/modules/campaigns/camp
 import { charge, countPerf } from '@/modules/serving/counters';
 import { domainMatches, trafficBlock } from '@/modules/serving/eligibility';
 import { getSnapshot, type ServingSnapshot } from '@/modules/serving/snapshot';
-import { verifyAdToken, type AdTokenPayload } from '@/modules/serving/token';
+import { isInstreamToken, verifyAdToken, type AdTokenPayload } from '@/modules/serving/token';
+import { INSTREAM_VIEWABLE_MS } from '@/modules/serving/vast';
 import { AdUnitModel } from '@/modules/sites/adUnit.model';
 import { SiteModel } from '@/modules/sites/site.model';
 import { recordCapImpression } from '@/modules/targeting/frequencyCap';
@@ -59,6 +62,39 @@ export function tokenMaxAgeMs(
 }
 const DEDUPE_TTL_SECONDS = 2 * 3_600;
 const TAG_HEALTH_EVERY_SECONDS = 60;
+
+/** Events that count as a view: they need their impression first (plan 14 review M3). */
+const VIEW_TYPES: ReadonlySet<EventType> = new Set([EventType.Viewable, EventType.VideoView]);
+
+/** Batches are handled impression first, so a view in the same batch finds it. */
+const impressionFirst = (type: string) => (type === EventType.Rendered ? 0 : 1);
+
+/** Viewable rule of the tag's formats (decide.ts `VIEWABLE_MS`): the earliest a viewable can be. */
+const TAG_VIEWABLE_MS = { banner: 1_000, native: 1_000, video: 2_000 } as const;
+/** The tag sends a video view up to 0.25 s before the view time (render.ts). */
+const TAG_VIEW_EARLY_MS = 250;
+
+/**
+ * The least time between serving (the token's `t`) and a viewable or video view (review M3):
+ * - in-stream (VAST): 2 s for viewable (impression + 2 s of play, V11) and the view time for a
+ *   video view (`cpvViewSeconds`, or the video's length when it is shorter: its view is counted
+ *   at `complete`)
+ * - the tag's formats: the viewable rule (1 s for banners and native, 2 s for outstream video),
+ *   and the view time less the 0.25 s the tag allows
+ */
+export function minViewDelayMs(
+  payload: Pick<AdTokenPayload, 'f' | 'z'>,
+  type: EventType,
+  cpvViewSeconds: number,
+  videoDurationMs: number | null,
+): number {
+  const instream = isInstreamToken(payload);
+  if (type === EventType.Viewable)
+    return instream ? INSTREAM_VIEWABLE_MS : (TAG_VIEWABLE_MS[payload.f] ?? TAG_VIEWABLE_MS.banner);
+  let viewMs = cpvViewSeconds * 1_000;
+  if (videoDurationMs !== null && videoDurationMs > 0) viewMs = Math.min(viewMs, videoDurationMs);
+  return Math.max(0, instream ? viewMs : viewMs - TAG_VIEW_EARLY_MS);
+}
 
 /** Which event a pricing model pays for. */
 export const BILLABLE: Record<'cpm' | 'cpc' | 'cpv', EventType> = {
@@ -113,6 +149,21 @@ async function fraudReason(
     return InvalidTrafficReason.DomainMismatch;
   if (payload.o === 1 || snapshot.publisherIpHashes.get(payload.p)?.has(ctx.ipHash))
     return InvalidTrafficReason.PublisherSelfTraffic;
+  if (VIEW_TYPES.has(type)) {
+    // No view without its impression, and none sooner than it can happen (review M3).
+    if (!(await redis.get(keys.seen(payload.i, EventType.Rendered))))
+      return InvalidTrafficReason.ViewWithoutImpression;
+    const campaign = snapshot.campaignsById.get(payload.c);
+    const durationMs = campaign?.ads.find((ad) => ad.id === payload.a)?.video?.durationMs ?? null;
+    // When the API received it, not when it is processed: a queue backlog must not help.
+    const sentAt = Math.min(job.receivedAt, ctx.now);
+    if (
+      sentAt - payload.t <
+      minViewDelayMs(payload, type, snapshot.business.cpvViewSeconds, durationMs)
+    )
+      return InvalidTrafficReason.EventTooFast;
+    return null;
+  }
   if (type !== EventType.Click) return null;
 
   const renderedAt = await redis.get(keys.seen(payload.i, EventType.Rendered));
@@ -171,6 +222,13 @@ export interface ProcessResult {
   billed: number;
   invalid: number;
   dropped: number;
+  /** Events sent from another IP than the ad was served to: stored, never billed (review M3). */
+  ipMismatch: number;
+  /**
+   * Views whose impression is not stored yet, to process again a few seconds later (another job
+   * may hold the impression), or null. Their second time they are processed whatever happens.
+   */
+  later: EventsJobData | null;
 }
 
 /** Processes one queued batch of events. Safe to run twice: duplicates are dropped. */
@@ -189,13 +247,23 @@ export async function processEvents(
     userAgent: job.userAgent,
     job,
   };
-  const result: ProcessResult = { stored: 0, billed: 0, invalid: 0, dropped: 0 };
+  const result: ProcessResult = {
+    stored: 0,
+    billed: 0,
+    invalid: 0,
+    dropped: 0,
+    ipMismatch: 0,
+    later: null,
+  };
+  const later: EventsJobData['events'] = [];
   const rows: Record<string, unknown>[] = [];
   let location: Awaited<ReturnType<typeof lookupIp>> | undefined;
   const device = parseDevice(job.userAgent);
   const retentionMs = snapshot.business.rawEventRetentionDays * 86_400_000;
 
-  for (const event of job.events) {
+  // Stable: the tag's order is kept otherwise.
+  const events = [...job.events].sort((a, b) => impressionFirst(a.type) - impressionFirst(b.type));
+  for (const event of events) {
     const type = event.type as EventType;
     // The signature is checked first; a valid token's own lifetime (VAST) then sets its age limit.
     const signed = verifyAdToken(event.token, MAX_TOKEN_AGE_MS, now);
@@ -212,6 +280,18 @@ export async function processEvents(
     if (payload.k !== 'paid') {
       logger.debug({ kind: payload.k, type }, 'test or house ad event');
       result.dropped += 1;
+      continue;
+    }
+
+    // A view before its impression: the impression may be in a job running at the same time, so
+    // the view waits once (its dedupe key is not taken yet) before it counts as invalid (M3).
+    if (
+      check.ok &&
+      VIEW_TYPES.has(type) &&
+      !job.waitedForImpression &&
+      !(await redis.exists(keys.seen(payload.i, EventType.Rendered)))
+    ) {
+      later.push(event);
       continue;
     }
 
@@ -232,10 +312,16 @@ export async function processEvents(
       ? await fraudReason(ctx, payload, type)
       : InvalidTrafficReason.ExpiredToken;
 
+    // The token holds the first 12 characters of the IP hash it was served to. Another IP is
+    // not proof of fraud (phones change networks, browsers switch between IPv6 and IPv4), so the
+    // event is kept as valid but flagged and never billed (review M3).
+    const ipMismatch = !invalidReason && payload.h !== ctx.ipHash.slice(0, 12);
+    if (ipMismatch) result.ipMismatch += 1;
+
     const campaign = snapshot.campaignsById.get(payload.c);
     const billableType = BILLABLE[payload.m] === type;
     let costMicros = 0;
-    if (billableType && !invalidReason) {
+    if (billableType && !invalidReason && !ipMismatch) {
       // A campaign missing from the snapshot was paused, stopped or ran out of money after the
       // ad was served: the event is kept but not billed.
       if (campaign) {
@@ -285,6 +371,7 @@ export async function processEvents(
       billable,
       costMicros,
       ...(invalidReason ? { invalidReason } : {}),
+      ...(ipMismatch ? { ipMismatch: true } : {}),
       geo: {
         ...(location.countryCode ? { countryCode: location.countryCode } : {}),
         ...(location.stateCode ? { stateCode: location.stateCode } : {}),
@@ -316,5 +403,6 @@ export async function processEvents(
     }
   }
   result.stored = rows.length;
+  if (later.length > 0) result.later = { ...job, events: later, waitedForImpression: true };
   return result;
 }

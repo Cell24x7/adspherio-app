@@ -43,6 +43,8 @@ export function ReachEstimatePanel({
       os: targeting.os as ReachEstimateRequest['targeting']['os'],
       languages: targeting.languages,
       dayParts: targeting.dayParts,
+      // Plan 14 I12: the estimate is scaled by the share of pages with these interests.
+      interests: targeting.interests as ReachEstimateRequest['targeting']['interests'],
     },
   };
   const request = useDebounced(body);

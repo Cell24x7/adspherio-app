@@ -3,10 +3,11 @@
  * (a plain div with prefixed classes where shadow DOM is missing), so the page's CSS cannot reach
  * them and theirs cannot reach the page. Font and text colour are inherited from the page; the
  * link colour is read from a temporary link. Advertiser text goes in only through `textContent`.
- * Every card shows "Sponsored" or "Ad" with the info link, and the label rule comes last with
- * `!important`, after the publisher's (already sanitised) CSS. Each card has its own token:
+ * Every card shows "Sponsored" or "Ad" with the info link. The label has its own fixed style
+ * (colour, background, font and size, nothing inherited), in its own style element after the
+ * publisher's (already sanitised) CSS (security review H1, L2). Each card has its own token:
  * `rendered` when its image loads (a card whose image fails is removed without events),
- * `viewable` after the banner rule, and its own click URL.
+ * `viewable` after the banner rule while its label is on screen (L1), and its own click URL.
  */
 import type { Answer } from './render';
 import { track, viewableAfter } from './track';
@@ -39,7 +40,7 @@ const BASE =
   '.adsp-list{display:grid;gap:16px}' +
   '.adsp-content_recommendation .adsp-list{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}' +
   '.adsp-card{display:block;min-width:0}' +
-  '.adsp-link{display:block;color:inherit;text-decoration:none}' +
+  '.adsp-link{display:block;position:relative;z-index:1;color:inherit;text-decoration:none}' +
   '.adsp-img{display:block;width:100%;height:auto;aspect-ratio:1200/628;object-fit:cover;border:0;border-radius:4px}' +
   '.adsp-side_card .adsp-link{display:flex;gap:10px;align-items:flex-start}' +
   '.adsp-side_card .adsp-img{width:96px;height:96px;aspect-ratio:1;flex:none}' +
@@ -51,13 +52,21 @@ const BASE =
   '.adsp-cta{display:inline-block;padding:3px 10px;border:1px solid;border-radius:4px;font-size:.85em;font-weight:600;color:var(--adsp-link,inherit)}' +
   '.adsp-content_recommendation .adsp-body,.adsp-content_recommendation .adsp-cta{display:none}';
 
-/** Always last (N12): visible, at least 11 px, the inherited colour at 75%. */
+/**
+ * The label's own style element, always after the publisher's (N12, security review H1):
+ * `all:initial` first, so it inherits nothing from the card (colour, font, decorations, spacing),
+ * then a fixed grey on white at 11 px. As an inline block, the card's text decorations do not
+ * reach it, and it sits above the card's content.
+ */
 const LABEL =
-  '.adsp-label{display:block!important;visibility:visible!important;opacity:.75!important;position:static!important;' +
-  'font-size:11px!important;line-height:1.4!important;font-style:normal!important;font-weight:400!important;' +
-  'color:inherit!important;letter-spacing:normal!important;text-transform:none!important;text-indent:0!important;' +
-  'margin:0 0 4px!important;width:auto!important;height:auto!important;clip:auto!important;transform:none!important}' +
-  '.adsp-label a{color:inherit!important;text-decoration:none!important;visibility:visible!important}';
+  '.adsp-label{all:initial!important;display:inline-block!important;position:relative!important;' +
+  'z-index:2!important;visibility:visible!important;opacity:1!important;transform:none!important;' +
+  'filter:none!important;box-sizing:border-box!important;margin:0 0 4px!important;' +
+  'padding:1px 6px!important;border-radius:3px!important;background:#fff!important;' +
+  'color:#5f6368!important;font:400 11px/16px system-ui,sans-serif!important;' +
+  'text-decoration:none!important;white-space:nowrap!important}' +
+  '.adsp-label a{all:initial!important;color:#5f6368!important;font:inherit!important;' +
+  'text-decoration:none!important;cursor:pointer!important;visibility:visible!important}';
 
 /** Only http(s) URLs (they always come from our storage or ad server). */
 const httpUrl = (url: string | null | undefined): string =>
@@ -131,6 +140,43 @@ function card(ad: NativeCard, answer: NativeAnswer, wide: boolean): HTMLElement 
   return box;
 }
 
+/**
+ * True when the label is drawn and on screen (security review L1): a size, inside the window,
+ * visible, and neither it nor a parent faded out. Where shadow DOM is missing the page's own CSS
+ * can reach the label, so this is checked before `viewable` is sent.
+ */
+export function labelShown(label: Element): boolean {
+  const box = label.getBoundingClientRect();
+  if (box.width < 1 || box.height < 1) return false;
+  if (box.bottom <= 0 || box.right <= 0) return false;
+  if (box.top >= window.innerHeight || box.left >= window.innerWidth) return false;
+  let opacity = 1;
+  // Up to the page's root, through the shadow host.
+  for (
+    let el: Element | null = label;
+    el;
+    el = el.parentElement || (el.getRootNode() as ShadowRoot).host || null
+  ) {
+    const style = window.getComputedStyle(el);
+    if (el === label && (style.visibility === 'hidden' || style.visibility === 'collapse'))
+      return false;
+    if (style.display === 'none') return false;
+    opacity *= Number(style.opacity || 1);
+  }
+  return opacity >= 0.5;
+}
+
+/** At most this many checks of the label per card (one per viewable period). */
+const LABEL_CHECKS = 30;
+
+/** `viewable` after the banner rule, once the card's label is shown too (L1). */
+function whenSeen(box: HTMLElement, ms: number, token: string, tries = LABEL_CHECKS): void {
+  viewableAfter(box, ms, () => {
+    if (labelShown(box.querySelector('.adsp-label')!)) track(token, 'viewable');
+    else if (tries > 1) whenSeen(box, ms, token, tries - 1);
+  });
+}
+
 /** Shows a native answer: one to four cards, each tracked on its own (N13). */
 export function showNative(el: HTMLElement, answer: Answer, native: NativeAnswer): void {
   el.innerHTML = '';
@@ -140,9 +186,12 @@ export function showNative(el: HTMLElement, answer: Answer, native: NativeAnswer
   el.appendChild(host);
   const root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
   const style = document.createElement('style');
-  // Publisher CSS was checked and re-written by the server (N8); the label rule wins after it.
-  style.textContent = BASE + (native.css || '') + '\n' + LABEL;
+  // Publisher CSS was checked and re-written by the server (N8); the label's own style comes after.
+  style.textContent = BASE + (native.css || '');
   root.appendChild(style);
+  const labelStyle = document.createElement('style');
+  labelStyle.textContent = LABEL;
+  root.appendChild(labelStyle);
   const unit = node('div', `adsp-unit adsp-${native.layout}`);
   if (colour) unit.style.setProperty('--adsp-link', colour);
   if (native.title) unit.appendChild(node('div', 'adsp-heading', native.title));
@@ -166,7 +215,7 @@ export function showNative(el: HTMLElement, answer: Answer, native: NativeAnswer
       'load',
       safe(() => {
         track(ad.token, 'rendered');
-        viewableAfter(box, viewableMs, () => track(ad.token, 'viewable'));
+        whenSeen(box, viewableMs, ad.token);
       }),
       { once: true },
     );

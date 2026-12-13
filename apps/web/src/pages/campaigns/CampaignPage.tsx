@@ -472,7 +472,12 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
         description="Changes apply at once and need no review."
         onSave={() => patch({ placement })}
       >
-        <PlacementFields value={placement} onChange={setPlacement} />
+        <PlacementFields
+          value={placement}
+          onChange={setPlacement}
+          format={campaign.format}
+          saved={campaign.placement}
+        />
       </EditDialog>
       <EditDialog
         open={dialog === 'targeting'}

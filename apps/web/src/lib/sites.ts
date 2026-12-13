@@ -1,8 +1,13 @@
 import {
   AD_SIZES,
   TARGETING_LANGUAGES,
+  UNIT_TYPE_LABELS,
+  unitTypeOf,
   type AdUnitInfo,
   type CategoryInfo,
+  type InstreamPosition,
+  type NativeLabel,
+  type NativeLayout,
   type SiteInfo,
 } from '@adspherio/shared';
 import { useQuery } from '@tanstack/react-query';
@@ -53,6 +58,52 @@ export const NO_FILL_LABELS: Record<AdUnitInfo['noFill']['behavior'], string> = 
   blank: 'Keep the space empty',
   fallback_html: 'Show my own HTML',
 };
+
+/** Native unit layouts (NAT-02, plan 14 N7). */
+export const NATIVE_LAYOUT_LABELS: Record<NativeLayout, { label: string; description: string }> = {
+  in_feed: {
+    label: 'In the feed',
+    description: 'One ad between your articles or posts, with a large image.',
+  },
+  content_recommendation: {
+    label: 'Recommended ads row',
+    description: 'A row of small ads, often under an article.',
+  },
+  side_card: {
+    label: 'Side card',
+    description: 'A small square image beside the text, for sidebars.',
+  },
+};
+
+export const NATIVE_LABEL_TEXT: Record<NativeLabel, string> = { sponsored: 'Sponsored', ad: 'Ad' };
+
+export const INSTREAM_POSITION_LABELS: Record<InstreamPosition, string> = {
+  pre_roll: 'Before the video (pre-roll)',
+  mid_roll: 'During the video (mid-roll)',
+};
+
+/**
+ * What kind of unit it is, in words, for unit lists (plan 14 V21): "Banner 300×250",
+ * "Native · In the feed · 1 ad", "Video in the player (in-stream) · pre-roll".
+ */
+export function unitTypeText(
+  unit: Pick<AdUnitInfo, 'format' | 'sizes' | 'native' | 'video'>,
+): string {
+  const type = unitTypeOf(unit.format, unit.video?.placement);
+  if (type === 'banner')
+    return `Banner ${unit.sizes.map((size) => size.replace('x', '×')).join(', ')}`;
+  if (type === 'native') {
+    if (!unit.native) return UNIT_TYPE_LABELS.native;
+    const count = unit.native.count;
+    return `Native · ${NATIVE_LAYOUT_LABELS[unit.native.layout].label} · ${count.toString()} ad${count === 1 ? '' : 's'}`;
+  }
+  if (type === 'video_instream')
+    return unit.video?.position === 'mid_roll'
+      ? `${UNIT_TYPE_LABELS.video_instream} · mid-roll`
+      : `${UNIT_TYPE_LABELS.video_instream} · pre-roll`;
+  if (type === 'video_outstream') return UNIT_TYPE_LABELS.video_outstream;
+  return unit.format;
+}
 
 export const METHOD_LABELS = {
   meta_tag: 'Meta tag',

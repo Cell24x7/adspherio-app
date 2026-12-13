@@ -28,8 +28,9 @@ export function mockEmailQueue(actual: typeof Queues): typeof Queues {
       queuedMedia.push(data);
       return Promise.resolve(`video-${data.adId}`);
     },
-    enqueueEvents: (data: Record<string, unknown>) => {
-      queuedEvents.push(data);
+    enqueueEvents: (data: Record<string, unknown>, _queue?: unknown, delayMs?: number) => {
+      // A delayed batch (views waiting for their impression) records its delay.
+      queuedEvents.push(delayMs ? { ...data, delayMs } : data);
       return Promise.resolve(`events-${queuedEvents.length}`);
     },
     enqueueConversion: (data: Record<string, unknown>) => {

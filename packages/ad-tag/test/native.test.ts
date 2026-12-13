@@ -86,7 +86,29 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
+
+/** The event types sent for card `n`. */
+const typesOf = (sent: { y: string; t: string }[], n: number) =>
+  sent.filter((event) => event.t.startsWith(`native-token-${String(n)}-`)).map((event) => event.y);
+
+/** happy-dom draws nothing; this gives every element a box (by default on screen). */
+function showLabels(at: { top?: number; bottom?: number } = {}): void {
+  const top = at.top ?? 10;
+  const bottom = at.bottom ?? 26;
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+    x: 10,
+    y: top,
+    top,
+    bottom,
+    left: 10,
+    right: 90,
+    width: 80,
+    height: bottom - top,
+    toJSON: () => ({}),
+  });
+}
 
 describe('native ads in the tag', () => {
   it('draws each card in a shadow root, with its own click URL and the label', async () => {
@@ -146,28 +168,63 @@ describe('native ads in the tag', () => {
     expect((window as { pwned?: number }).pwned).toBeUndefined();
   });
 
-  it('keeps the label rule last and !important, after the publisher CSS', async () => {
-    // Even CSS that reached the tag unsanitised could not hide the label: the rule comes after it.
+  it('gives the label its own style element, after the publisher CSS, that inherits nothing', async () => {
+    // Even CSS that reached the tag unsanitised could not hide the label: its own style comes
+    // after it, starts from `all:initial` and sets a fixed colour on a fixed background.
     answers = [
       NATIVE([card(1)], { css: '.adsp-label{display:none!important;opacity:0!important}' }),
     ];
     const root = await boot();
-    const css = root.querySelector('style')!.textContent;
-    const publisher = css.indexOf('.adsp-label{display:none');
-    const label = css.lastIndexOf('.adsp-label{display:block!important');
-    expect(publisher).toBeGreaterThan(-1);
-    expect(label).toBeGreaterThan(publisher);
+    const styles = Array.from(root.querySelectorAll('style'));
+    expect(styles).toHaveLength(2);
+    expect(styles[0]!.textContent).toContain('.adsp-label{display:none');
+    const label = styles[1]!.textContent;
+    expect(label.startsWith('.adsp-label{all:initial!important')).toBe(true);
     for (const rule of [
+      'display:inline-block!important',
+      'position:relative!important',
+      'z-index:2!important',
       'visibility:visible!important',
-      'opacity:.75!important',
-      'font-size:11px!important',
+      'opacity:1!important',
+      'transform:none!important',
+      'background:#fff!important',
+      'color:#5f6368!important',
+      'font:400 11px/16px system-ui,sans-serif!important',
+      'text-decoration:none!important',
     ])
-      expect(css.slice(label)).toContain(rule);
+      expect(label).toContain(rule);
+    // Nothing in the label's own style comes from the card.
+    expect(label).not.toMatch(/inherit(?!!important;text-decoration)/);
     const shown = window.getComputedStyle(root.querySelector('.adsp-label')!);
     if (shown.display) expect(shown.display).not.toBe('none');
   });
 
+  it('keeps the label readable against white-on-white and line-through card CSS (review H1)', async () => {
+    // The two attacks from the security review, as if the CSS reached the tag unsanitised.
+    answers = [
+      NATIVE([card(1)], {
+        css: '.adsp-card{color:#fff;background-color:#fff}.adsp-card{text-decoration:line-through 30px #fff}',
+      }),
+    ];
+    const root = await boot();
+    const [publisher, own] = Array.from(root.querySelectorAll('style'));
+    expect(publisher!.textContent).toContain('line-through');
+    // The label's style is a later style element, so equal !important rules there win, and it
+    // sets its own colour and background rather than inheriting the card's.
+    expect(own!.compareDocumentPosition(publisher!) & Node.DOCUMENT_POSITION_PRECEDING).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING,
+    );
+    expect(own!.textContent).not.toContain('color:inherit');
+    expect(own!.textContent).toContain('display:inline-block!important');
+    const label = root.querySelector('.adsp-label')!;
+    const shown = window.getComputedStyle(label);
+    if (shown.color) expect(shown.color.replace(/\s/g, '')).toMatch(/^(#5f6368|rgb\(95,99,104\))$/);
+    if (shown.backgroundColor)
+      expect(shown.backgroundColor.replace(/\s/g, '')).toMatch(/^(#fff|rgb\(255,255,255\))$/);
+  });
+
   it('sends rendered when each image loads and one viewable per card', async () => {
+    showLabels();
     answers = [NATIVE([card(1), card(2), card(3)])];
     const root = await boot();
     const [first, second] = images(root);
@@ -184,6 +241,61 @@ describe('native ads in the tag', () => {
     expect(of(2)).toEqual(['rendered', 'viewable']);
     // The third image has not loaded: nothing for it yet.
     expect(of(3)).toEqual([]);
+  });
+
+  it('sends no viewable while the label is not drawn or not on screen (review L1)', async () => {
+    // Own tokens: tag instances loaded by earlier tests still watch the page and remember theirs.
+    answers = [NATIVE([card(4), card(5)])];
+    const root = await boot();
+    const [first, second] = images(root);
+    // happy-dom draws nothing: every box has no size, as a hidden label would.
+    first!.dispatchEvent(new Event('load'));
+    await settle(80);
+    // The second card's label is drawn, but above the window.
+    showLabels({ top: -40, bottom: -24 });
+    second!.dispatchEvent(new Event('load'));
+    await settle(80);
+    const sent = await flushed();
+    expect(typesOf(sent, 4)).toEqual(['rendered']);
+    expect(typesOf(sent, 5)).toEqual(['rendered']);
+  });
+
+  it('sends viewable once the label comes on screen, checking again after each period', async () => {
+    answers = [NATIVE([card(6)])];
+    const root = await boot();
+    images(root)[0]!.dispatchEvent(new Event('load'));
+    await settle(50);
+    showLabels();
+    await settle(80);
+    expect(typesOf(await flushed(), 6)).toEqual(['rendered', 'viewable']);
+  });
+
+  it('sends no viewable when a parent of the label is faded out (no shadow DOM)', async () => {
+    showLabels();
+    const proto = HTMLElement.prototype as { attachShadow?: unknown };
+    const attach = proto.attachShadow;
+    // Shadow DOM missing: the cards are drawn in the page itself.
+    proto.attachShadow = undefined;
+    try {
+      answers = [NATIVE([card(7)])];
+      window.history.replaceState(null, '', '/article');
+      document.body.innerHTML = '<div class="adspherio-unit" data-unit="NATIVE1"></div>';
+      const script = document.createElement('script');
+      script.type = 'text/x-test';
+      script.src = 'https://cdn.adspherio.com/tag.js';
+      script.setAttribute('data-site', 'SITE123');
+      document.head.appendChild(script);
+      vi.resetModules();
+      await import('../src/index');
+      await settle();
+      expect(unit().querySelector('.adsp-label')).not.toBeNull();
+      unit().style.opacity = '0.1';
+      unit().querySelector<HTMLImageElement>('img.adsp-img')!.dispatchEvent(new Event('load'));
+      await settle(80);
+      expect(typesOf(await flushed(), 7)).toEqual(['rendered']);
+    } finally {
+      proto.attachShadow = attach;
+    }
   });
 
   it('removes a card whose image fails, without events, and collapses when none is left', async () => {

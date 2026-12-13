@@ -2,6 +2,7 @@
  * Reports in the web app (RPT-01..06): the query hook, formatters and labels shared by the report
  * pages, dashboards and campaign detail. Reports refresh every 60 seconds (RPT-05).
  */
+import { UNIT_TYPE_LABELS, interestLabel } from '@adspherio/shared';
 import type {
   ReportGroupBy,
   ReportQuery,
@@ -163,6 +164,17 @@ export const GROUP_LABELS: Record<ReportGroupBy, string> = {
   format: 'Ad format',
   pricingModel: 'Pricing',
 };
+
+/**
+ * The name of a report row. Interest and unit type rows are named here from their key, so
+ * `none` always reads "Not matched" (plan 14 I11, V21); other rows use the API's label.
+ */
+export function rowLabel(groupBy: ReportGroupBy, row: { key: string; label: string }): string {
+  if (groupBy === 'interest') return interestLabel(row.key);
+  if (groupBy === 'unitType')
+    return UNIT_TYPE_LABELS[row.key as keyof typeof UNIT_TYPE_LABELS] ?? row.label;
+  return row.label;
+}
 
 /** "Updated 10:32 am · data can be 1–2 minutes behind" (RPT-05). */
 export function lastUpdatedText(iso: string | null | undefined): string {

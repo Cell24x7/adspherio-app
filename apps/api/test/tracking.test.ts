@@ -1,10 +1,13 @@
 /** Plan 07 batch 2: events, fraud checks, charges, billing batches, wallets and reversals. */
-import { MICROS_PER_PAISE, Role } from '@adspherio/shared';
+import { MICROS_PER_PAISE, Role, type EventType } from '@adspherio/shared';
+import type { Job } from 'bullmq';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { env } from '@/config/env';
-import type { EventsJobData } from '@/jobs/queues';
+import { EVENTS_IMPRESSION_WAIT_MS, type EventsJobData } from '@/jobs/queues';
+import { processEventsJob } from '@/jobs/processors/events.processor';
+import { hashIp } from '@/lib/crypto';
 import { closeRedis, getRedis } from '@/lib/redis';
 import { PublisherProfileModel } from '@/modules/accounts/publisherProfile.model';
 import { AuditLogModel } from '@/modules/audit/auditLog.model';
@@ -35,6 +38,7 @@ import {
   createPublisherSite,
   type CampaignInput,
 } from './helpers/serving';
+import { queuedEvents } from './helpers/emailQueueMock';
 import { isReachable, warnSkipped } from './helpers/services';
 import { createUser, resetTestDb, startTestDb, stopTestDb, testApp } from './helpers/testApp';
 
@@ -48,6 +52,10 @@ if (!redisUp) warnSkipped('Redis', env.REDIS_URL);
 const app = testApp();
 const ctx = { actorRole: 'system' as const, ip: '127.0.0.1', ipHash: 'x', userAgent: 'test' };
 const VISITOR_IP = '49.36.10.20';
+/** The token's IP field for a visitor IP (plan 14 review M3: other IPs are never billed). */
+const hOf = (ip: string) => hashIp(ip).slice(0, 12);
+/** Served this long before the events, so the views are not too soon after serving (M3). */
+const SERVED_AGO_MS = 60_000;
 
 beforeAll(startTestDb, 120_000);
 afterAll(async () => {
@@ -75,8 +83,8 @@ async function setUp(input: CampaignInput = {}) {
       v: live.advertiser._id.toString(),
       m: live.campaign.pricingModel,
       b: live.campaign.bidPaise ?? 0,
-      t: Date.now(),
-      h: 'hash',
+      t: Date.now() - SERVED_AGO_MS,
+      h: hOf(VISITOR_IP),
       f: 'banner',
       k: 'paid',
       q: 'person-1',
@@ -142,6 +150,7 @@ describe.skipIf(!redisUp)('charges (TRK-02, G10)', () => {
     const t = cpv.token({ f: 'video' });
     await processEvents(
       job([
+        { token: t, type: 'rendered' },
         { token: t, type: 'video_start' },
         { token: t, type: 'video_view', watched: 10 },
       ]),
@@ -160,9 +169,12 @@ describe.skipIf(!redisUp)('charges (TRK-02, G10)', () => {
     });
     // Different visitors, so no click counts as a repeat.
     for (let i = 0; i < 3; i += 1)
-      await renderThen(token({ q: `p${i.toString()}` }), 'click', Date.now() + i * 10, {
-        ip: `49.36.10.${(30 + i).toString()}`,
-      });
+      await renderThen(
+        token({ q: `p${i.toString()}`, h: hOf(`49.36.10.${(30 + i).toString()}`) }),
+        'click',
+        Date.now() + i * 10,
+        { ip: `49.36.10.${(30 + i).toString()}` },
+      );
     const clicks = await EventModel.find({ type: 'click' }).sort({ costMicros: -1 }).lean();
     // ₹4 + ₹4 + only ₹2 left of the ₹10 daily budget.
     expect(clicks.map((event) => event.costMicros)).toEqual(
@@ -192,10 +204,14 @@ describe.skipIf(!redisUp)('charges (TRK-02, G10)', () => {
       bidPaise: 600,
       dailyBudgetPaise: 1_000,
     });
-    await renderThen(token({ q: 'a' }), 'click', Date.now(), { ip: '49.36.11.1' });
+    await renderThen(token({ q: 'a', h: hOf('49.36.11.1') }), 'click', Date.now(), {
+      ip: '49.36.11.1',
+    });
     // Redis loses the counter (restart, eviction): the next charge reads the events instead.
     await getRedis().del(counterKeys.day(campaign._id.toString(), new Date()));
-    await renderThen(token({ q: 'b' }), 'click', Date.now() + 10, { ip: '49.36.11.2' });
+    await renderThen(token({ q: 'b', h: hOf('49.36.11.2') }), 'click', Date.now() + 10, {
+      ip: '49.36.11.2',
+    });
     const costs = (await EventModel.find({ type: 'click' }).lean()).map(
       (event) => event.costMicros,
     );
@@ -216,21 +232,21 @@ describe.skipIf(!redisUp)('charges (TRK-02, G10)', () => {
   });
 });
 
+/** The impression and its viewable, in one batch (a viewable needs its impression, M3). */
+const seen = (token: string): EventsJobData['events'] => [
+  { token, type: 'rendered' },
+  { token, type: 'viewable' },
+];
+
 describe.skipIf(!redisUp)('invalid traffic (FRD-01..04)', () => {
   const reasonOf = async (type: 'viewable' | 'click') =>
     (await EventModel.findOne({ type }).sort({ _id: -1 }).lean())?.invalidReason;
 
   it('marks bots, headless browsers, data-centre and blocked IPs, never billed', async () => {
     const { token } = await setUp();
-    await processEvents(
-      job([{ token: token(), type: 'viewable' }], { userAgent: 'Googlebot/2.1' }),
-      getRedis(),
-    );
+    await processEvents(job(seen(token()), { userAgent: 'Googlebot/2.1' }), getRedis());
     expect(await reasonOf('viewable')).toBe('bot_user_agent');
-    await processEvents(
-      job([{ token: token(), type: 'viewable' }], { headless: true }),
-      getRedis(),
-    );
+    await processEvents(job(seen(token()), { headless: true }), getRedis());
     expect(await reasonOf('viewable')).toBe('headless_browser');
 
     await BlocklistModel.create([
@@ -238,35 +254,29 @@ describe.skipIf(!redisUp)('invalid traffic (FRD-01..04)', () => {
       { type: 'ip', value: '49.36.99.1/32', reason: 'manual', active: true },
     ] as never);
     await refreshSnapshot();
-    await processEvents(job([{ token: token(), type: 'viewable' }], { ip: '3.1.2.3' }), getRedis());
+    await processEvents(job(seen(token()), { ip: '3.1.2.3' }), getRedis());
     expect(await reasonOf('viewable')).toBe('datacenter_ip');
-    await processEvents(
-      job([{ token: token(), type: 'viewable' }], { ip: '49.36.99.1' }),
-      getRedis(),
-    );
+    await processEvents(job(seen(token()), { ip: '49.36.99.1' }), getRedis());
     expect(await reasonOf('viewable')).toBe('blocked_ip');
     expect(await EventModel.countDocuments({ billable: true })).toBe(0);
   });
 
   it('marks other domains, expired tokens and the publisher’s own visits', async () => {
     const { token, publisher } = await setUp();
-    await processEvents(
-      job([{ token: token(), type: 'viewable' }], { pageDomain: 'copycat.example' }),
-      getRedis(),
-    );
+    await processEvents(job(seen(token()), { pageDomain: 'copycat.example' }), getRedis());
     expect(await reasonOf('viewable')).toBe('domain_mismatch');
     await processEvents(
       job([{ token: token({ t: Date.now() - 60 * 60_000 }), type: 'viewable' }]),
       getRedis(),
     );
     expect(await reasonOf('viewable')).toBe('expired_token');
-    await processEvents(job([{ token: token({ o: 1 }), type: 'viewable' }]), getRedis());
+    await processEvents(job(seen(token({ o: 1 }))), getRedis());
     expect(await reasonOf('viewable')).toBe('publisher_self_traffic');
     // An IP the publisher logged in from, seen in their sessions.
     const { hashIp } = await import('@/lib/crypto');
     await startSession(publisher, { ...ctx, ip: VISITOR_IP, ipHash: hashIp(VISITOR_IP) });
     await refreshSnapshot();
-    await processEvents(job([{ token: token(), type: 'viewable' }]), getRedis());
+    await processEvents(job(seen(token())), getRedis());
     expect(await reasonOf('viewable')).toBe('publisher_self_traffic');
   });
 
@@ -299,6 +309,149 @@ describe.skipIf(!redisUp)('invalid traffic (FRD-01..04)', () => {
     expect(await reasonOf('click')).toBe('ip_rate_limit');
   });
 });
+
+describe.skipIf(!redisUp)(
+  'views need their impression, time and the same IP (plan 14 review M3)',
+  () => {
+    const only = async (type: EventType) => EventModel.findOne({ type }).sort({ _id: -1 }).lean();
+
+    it('a viewable before its impression waits once, then is invalid and never billed', async () => {
+      const { token } = await setUp({ bidPaise: 2_000 });
+      const t = token();
+      const first = await processEvents(job([{ token: t, type: 'viewable' }]), getRedis());
+      // Not stored yet and its dedupe key not taken: the impression may be in another job.
+      expect(first).toMatchObject({ stored: 0 });
+      expect(first.later).toMatchObject({
+        events: [{ token: t, type: 'viewable' }],
+        waitedForImpression: true,
+      });
+      const second = await processEvents(first.later!, getRedis());
+      expect(second).toMatchObject({ stored: 1, billed: 0, invalid: 1, later: null });
+      expect(await only('viewable')).toMatchObject({
+        invalidReason: 'view_without_impression',
+        billable: false,
+        costMicros: 0,
+      });
+    });
+
+    it('the events job queues the waiting views once more, 5 seconds later', async () => {
+      const { token } = await setUp({ bidPaise: 2_000 });
+      const t = token();
+      queuedEvents.length = 0;
+      const data = job([{ token: t, type: 'viewable' }]);
+      const result = await processEventsJob({ data } as Job);
+      expect(result).toMatchObject({ stored: 0, later: 1 });
+      expect(queuedEvents).toEqual([
+        {
+          ...data,
+          events: [{ token: t, type: 'viewable' }],
+          waitedForImpression: true,
+          delayMs: EVENTS_IMPRESSION_WAIT_MS,
+        },
+      ]);
+      // The second time nothing is queued again.
+      const { delayMs: _delay, ...again } = queuedEvents[0]!;
+      await processEventsJob({ data: again } as unknown as Job);
+      expect(queuedEvents).toHaveLength(1);
+    });
+
+    it('a viewable whose impression arrives while it waits is billed', async () => {
+      const { token } = await setUp({ bidPaise: 2_000 });
+      const t = token();
+      const first = await processEvents(job([{ token: t, type: 'viewable' }]), getRedis());
+      await processEvents(job([{ token: t, type: 'rendered' }]), getRedis());
+      expect(await processEvents(first.later!, getRedis())).toMatchObject({ billed: 1 });
+    });
+
+    it('handles the impression first inside one batch, whatever the order', async () => {
+      const { token } = await setUp({ bidPaise: 2_000 });
+      const t = token();
+      const result = await processEvents(
+        job([
+          { token: t, type: 'viewable' },
+          { token: t, type: 'rendered' },
+        ]),
+        getRedis(),
+      );
+      expect(result).toMatchObject({ stored: 2, billed: 1, later: null });
+    });
+
+    it('a video view and the CPV charge need the impression too', async () => {
+      const cpv = await setUp({ pricingModel: 'cpv', bidPaise: 75 });
+      const t = cpv.token({ f: 'video' });
+      const first = await processEvents(
+        job([{ token: t, type: 'video_view', watched: 10 }]),
+        getRedis(),
+      );
+      await processEvents(first.later!, getRedis());
+      expect(await only('video_view')).toMatchObject({
+        invalidReason: 'view_without_impression',
+        billable: false,
+      });
+    });
+
+    it('refuses views sooner after serving than they can happen, by the time they were received', async () => {
+      const { token } = await setUp({ bidPaise: 2_000 });
+      const now = Date.now();
+      // A banner viewable needs 1 s; processing late (a queue backlog) does not help.
+      const quick = token({ t: now - 400 });
+      await processEvents(job(seen(quick), { receivedAt: now }), getRedis(), now + 30_000);
+      expect(await only('viewable')).toMatchObject({
+        invalidReason: 'event_too_fast',
+        billable: false,
+      });
+      const fine = token({ t: now - 1_200 });
+      expect(
+        await processEvents(job(seen(fine), { receivedAt: now }), getRedis(), now),
+      ).toMatchObject({ billed: 1 });
+
+      // Outstream video: viewable after 2 s; a video view after the view time (10 s) less 0.25 s.
+      const cpv = await setUp({ pricingModel: 'cpv', bidPaise: 75 });
+      const early = cpv.token({ f: 'video', t: now - 5_000 });
+      await processEvents(
+        job(
+          [
+            { token: early, type: 'rendered' },
+            { token: early, type: 'video_view', watched: 10 },
+          ],
+          { receivedAt: now },
+        ),
+        getRedis(),
+        now,
+      );
+      expect(await only('video_view')).toMatchObject({ invalidReason: 'event_too_fast' });
+      const watched = cpv.token({ f: 'video', t: now - 9_800 });
+      expect(
+        await processEvents(
+          job(
+            [
+              { token: watched, type: 'rendered' },
+              { token: watched, type: 'video_view', watched: 10 },
+            ],
+            { receivedAt: now },
+          ),
+          getRedis(),
+          now,
+        ),
+      ).toMatchObject({ billed: 1 });
+    });
+
+    it('stores events from another IP than the ad was served to, valid but never billed', async () => {
+      const { token } = await setUp({ bidPaise: 2_000 });
+      const t = token({ h: hOf('49.36.200.7') });
+      const result = await processEvents(job(seen(t)), getRedis());
+      expect(result).toMatchObject({ stored: 2, billed: 0, invalid: 0, ipMismatch: 2 });
+      const viewable = await only('viewable');
+      expect(viewable).toMatchObject({ ipMismatch: true, billable: false, costMicros: 0 });
+      expect(viewable?.invalidReason).toBeUndefined();
+
+      // A CPC click from another IP: not billed either.
+      const cpc = await setUp({ pricingModel: 'cpc', bidPaise: 500 });
+      await renderThen(cpc.token({ h: hOf('2401:4900::1') }), 'click');
+      expect(await only('click')).toMatchObject({ ipMismatch: true, billable: false });
+    });
+  },
+);
 
 describe.skipIf(!redisUp)('billing batches (TRK-03) and wallets (WAL-05)', () => {
   it('moves charges to the wallet and earnings once, carrying micros', async () => {

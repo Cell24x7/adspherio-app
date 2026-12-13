@@ -12,6 +12,7 @@ import {
   type CampaignLimits,
   type GeoRule,
   type PricingModel,
+  type VideoPlacement,
 } from '@adspherio/shared';
 import { useQuery } from '@tanstack/react-query';
 
@@ -98,6 +99,66 @@ export function floorFor(
   }
   if (pricing === 'cpc') return limits.floors.bannerCpcPaise;
   return format === 'video' ? limits.floors.videoCpmPaise : limits.floors.bannerCpmPaise;
+}
+
+/** One line under each format in the format choice. */
+export const FORMAT_DESCRIPTIONS: Record<AdFormat, string> = {
+  banner: 'Images in standard sizes on publisher pages',
+  video: 'A short video in the page or in the publisher’s video player',
+  native: 'Headline, text, image and logo in the look of the publisher’s page',
+};
+
+/**
+ * Formats a campaign can choose. Native is left out while it is switched off (plan 14 S7), unless
+ * the campaign already is native (it can still be edited).
+ */
+export function offeredFormats(
+  limits: CampaignLimits | undefined,
+  current?: AdFormat,
+): readonly AdFormat[] {
+  if (limits?.nativeAdsEnabled === false && current !== 'native') return ['banner', 'video'];
+  return ['banner', 'video', 'native'];
+}
+
+/** Where a video campaign plays (plan 14 V2): one radio choice for the one-or-both list. */
+export type VideoPlacementChoice = 'outstream' | 'instream' | 'both';
+
+export const VIDEO_PLACEMENT_CHOICES: {
+  value: VideoPlacementChoice;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: 'both',
+    label: 'Both',
+    description: 'In pages and in video players. Reaches the most people.',
+  },
+  {
+    value: 'outstream',
+    label: 'In pages',
+    description: 'Plays in an ad space on the page (outstream).',
+  },
+  {
+    value: 'instream',
+    label: 'Before or during videos',
+    description: 'Plays in the publisher’s own video player (in-stream).',
+  },
+];
+
+export function videoPlacementChoice(list: readonly VideoPlacement[]): VideoPlacementChoice {
+  if (list.includes('outstream') && list.includes('instream')) return 'both';
+  return list.includes('instream') ? 'instream' : 'outstream';
+}
+
+export function videoPlacementsOf(choice: VideoPlacementChoice): VideoPlacement[] {
+  return choice === 'both' ? ['outstream', 'instream'] : [choice];
+}
+
+/** "In pages and before or during videos". */
+export function describeVideoPlacements(list: readonly VideoPlacement[]): string {
+  const choice = videoPlacementChoice(list);
+  if (choice === 'both') return 'In pages and before or during videos';
+  return choice === 'instream' ? 'Before or during videos (in-stream)' : 'In pages (outstream)';
 }
 
 export const rupees = (value: number | null | undefined) =>

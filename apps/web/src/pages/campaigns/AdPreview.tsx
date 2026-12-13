@@ -1,13 +1,17 @@
 import {
+  NATIVE_IMAGE_RULES,
   getAdSize,
   type AdBannerInfo,
   type AdCreativeInfo,
+  type AdNativeInfo,
   type AdVideoInfo,
 } from '@adspherio/shared';
 import { ExternalLink } from 'lucide-react';
 
 import { Alert } from '@/components/ui/feedback';
 import { cn } from '@/lib/utils';
+
+import { NativePreview } from './NativePreview';
 
 /** One banner at its real size, scrollable on small screens (CRE-01 "preview at real size"). */
 export function BannerPreview({ banner, className }: { banner: AdBannerInfo; className?: string }) {
@@ -77,7 +81,76 @@ export function VideoPreview({ video }: { video: AdVideoInfo }) {
   );
 }
 
-/** Every creative of an ad: banners at real size or the video, plus the landing page. */
+/**
+ * A native ad (NAT-01, plan 14 N6): the three layouts, the exact texts, and each image with its
+ * size, for the advertiser and the review team.
+ */
+export function NativeAdPreview({ native }: { native: AdNativeInfo }) {
+  const images = [
+    { kind: 'image', image: native.image },
+    { kind: 'squareImage', image: native.squareImage },
+    { kind: 'logo', image: native.logo },
+  ] as const;
+  return (
+    <div className="min-w-0 space-y-4">
+      <NativePreview
+        ad={{
+          headline: native.headline,
+          body: native.body,
+          brandName: native.brandName,
+          ctaLabel: native.ctaLabel,
+          imageUrl: native.image.url,
+          squareUrl: native.squareImage?.url ?? null,
+          logoUrl: native.logo.url,
+        }}
+      />
+      <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[120px_1fr]">
+        <dt className="text-muted-foreground">Headline</dt>
+        <dd className="break-words">{native.headline}</dd>
+        <dt className="text-muted-foreground">Text</dt>
+        <dd className="break-words">{native.body}</dd>
+        <dt className="text-muted-foreground">Brand</dt>
+        <dd className="break-words">{native.brandName}</dd>
+        <dt className="text-muted-foreground">Button</dt>
+        <dd>{native.ctaLabel}</dd>
+      </dl>
+      <ul className="flex flex-wrap gap-4">
+        {images.map(({ kind, image }) =>
+          image ? (
+            <li key={kind}>
+              <figure className="space-y-1">
+                <img
+                  src={image.url}
+                  alt=""
+                  className="h-20 w-auto max-w-40 rounded-control border bg-muted/40 object-contain"
+                />
+                <figcaption className="text-xs text-muted-foreground">
+                  {NATIVE_IMAGE_RULES[kind].label}: {image.width}×{image.height} ·{' '}
+                  {Math.ceil(image.bytes / 1024)} KB ·{' '}
+                  <a
+                    href={image.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary underline"
+                  >
+                    open
+                    <span className="sr-only"> {NATIVE_IMAGE_RULES[kind].label.toLowerCase()}</span>
+                  </a>
+                </figcaption>
+              </figure>
+            </li>
+          ) : (
+            <li key={kind} className="text-xs text-muted-foreground">
+              {NATIVE_IMAGE_RULES[kind].label}: none
+            </li>
+          ),
+        )}
+      </ul>
+    </div>
+  );
+}
+
+/** Every creative of an ad: banners at real size, the video or the native ad, plus the landing page. */
 export function CreativePreview({ creative }: { creative: AdCreativeInfo }) {
   return (
     <div className="min-w-0 space-y-4">
@@ -89,6 +162,7 @@ export function CreativePreview({ creative }: { creative: AdCreativeInfo }) {
         </div>
       ) : null}
       {creative.video ? <VideoPreview video={creative.video} /> : null}
+      {creative.native ? <NativeAdPreview native={creative.native} /> : null}
       <p className="flex min-w-0 items-center gap-1 text-sm">
         <span className="shrink-0 text-muted-foreground">Landing page:</span>
         <a

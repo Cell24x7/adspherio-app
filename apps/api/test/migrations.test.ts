@@ -19,6 +19,7 @@ import { capConversionValue } from '@/migrations/20261212-001-cap-conversion-val
 import { experiments } from '@/migrations/20261212-002-experiments';
 import { partialEventIndexes } from '@/migrations/20261212-003-partial-event-indexes';
 import { interests } from '@/migrations/20261213-001-interests';
+import { nativeCssRecheck } from '@/migrations/20261213-002-native-css-recheck';
 import { AuditLogModel } from '@/modules/audit/auditLog.model';
 import { CategoryModel } from '@/modules/categories/category.model';
 import { EventModel } from '@/modules/events/event.model';
@@ -270,6 +271,35 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
     await interests.up(context());
   });
 
+  it('re-checks stored native CSS: keeps what passes, removes what no longer does (plan 14 review)', async () => {
+    const units = db().collection('adUnits');
+    const [kept, removed, plain] = await Promise.all([
+      units.insertOne({
+        publicId: 'mig-css-1',
+        native: { layout: 'in_feed', css: '.adsp-card{padding: 8px}' },
+      }),
+      units.insertOne({
+        publicId: 'mig-css-2',
+        native: { layout: 'in_feed', css: '.adsp-card{box-shadow:0 0 0 400px #fff}' },
+      }),
+      units.insertOne({ publicId: 'mig-css-3', native: { layout: 'in_feed' } }),
+    ]);
+    const context = {
+      db: db(),
+      client: mongoose.connection.getClient(),
+      session: mongoose.connection.getClient().startSession(),
+    };
+    await nativeCssRecheck.up(context);
+    await nativeCssRecheck.up(context);
+    const css = async (id: unknown) =>
+      ((await units.findOne({ _id: id as never })) as { native?: { css?: string } } | null)?.native
+        ?.css;
+    expect(await css(kept.insertedId)).toBe('.adsp-card{padding:8px}');
+    expect(await css(removed.insertedId)).toBeUndefined();
+    expect(await css(plain.insertedId)).toBeUndefined();
+    await units.deleteMany({ _id: { $in: [kept, removed, plain].map((r) => r.insertedId) } });
+  });
+
   it('the lock stops a parallel run, and a crashed lock is reported', async () => {
     await db()
       .collection('migrationLocks')
@@ -279,7 +309,8 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
   });
 
   it('down rolls back the last migration, and up runs it again', async () => {
-    expect(await createMigrator().down(6)).toEqual([
+    expect(await createMigrator().down(7)).toEqual([
+      '20261213-002-native-css-recheck',
       '20261213-001-interests',
       '20261212-003-partial-event-indexes',
       '20261212-002-experiments',
@@ -295,6 +326,7 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
       '20261212-002-experiments',
       '20261212-003-partial-event-indexes',
       '20261213-001-interests',
+      '20261213-002-native-css-recheck',
     ]);
     expect(await GeoCountryModel.countDocuments()).toBe(249);
   });

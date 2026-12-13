@@ -73,6 +73,11 @@ const siteSchema = new Schema(
     blockedAdvertiserDomains: { type: [String], default: [] },
     /** Hand-set interests (INT-01, plan 14 I7): win over the automatic match. Empty = automatic. */
     interests: { type: [{ type: String, enum: INTEREST_SLUGS }], default: [] },
+    /**
+     * Set when the site's or a unit's hand-set interests share none with the site's categories or
+     * recent pages (security review L7): shown to admins for a look. See interestReview.ts.
+     */
+    interestsReviewAt: { type: Date },
     rejection: {
       type: new Schema(
         {

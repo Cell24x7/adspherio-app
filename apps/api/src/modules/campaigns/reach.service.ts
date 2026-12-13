@@ -171,6 +171,19 @@ async function interestShare(
 
 export async function estimateReach(input: Input, now = new Date()): Promise<ReachEstimate> {
   const notes: string[] = [];
+  const business = await getSettings('business');
+  // Interest targeting switched off (S7): campaigns that list interests do not serve at all, so
+  // they reach no one until it is back on (security review L3).
+  if (input.targeting.interests.length > 0 && !business.interestTargetingEnabled)
+    return {
+      enoughData: true,
+      impressionsPerDay: range(0),
+      peoplePerDay: range(0),
+      expected: null,
+      notes: [
+        'Interest targeting is switched off for now, so campaigns that choose interests do not show. Remove the interests to reach people now.',
+      ],
+    };
   const from = istDate(new Date(now.getTime() - DAYS * 86_400_000));
   const base: Record<string, unknown> = { date: { $gte: from } };
 
@@ -250,9 +263,8 @@ export async function estimateReach(input: Input, now = new Date()): Promise<Rea
     if (item) impressions -= (await sum({ ...base, ...item.clause })).impressions * item.share;
   }
   impressions = Math.max(0, impressions) * dayPartShare(input.targeting.dayParts);
-  const business = await getSettings('business');
-  // Interests (plan 14 I12); ignored while the ad server ignores them (S7).
-  if (input.targeting.interests.length > 0 && business.interestTargetingEnabled) {
+  // Interests (plan 14 I12).
+  if (input.targeting.interests.length > 0) {
     impressions *= await interestShare(input.targeting.interests, units, sites, base, from);
     notes.push('Interests are estimated from the topics of pages that showed ads before.');
   }

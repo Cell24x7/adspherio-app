@@ -337,6 +337,12 @@ export interface CampaignLimits {
   nativeAdsEnabled: boolean;
   /** False while in-stream video is switched off (plan 14 S7): campaigns cannot add `instream`. */
   instreamVideoEnabled: boolean;
+  /**
+   * False while interest targeting is switched off (plan 14 S7): campaigns cannot save a new
+   * interest list, and campaigns that list interests do not serve. The API always sends it;
+   * optional only for clients written before it (missing = on).
+   */
+  interestTargetingEnabled?: boolean;
   skipAfterSeconds: number;
   cpvViewSeconds: number;
   adPolicyVersion: string;

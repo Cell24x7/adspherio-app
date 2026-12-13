@@ -85,6 +85,11 @@ const baseSchema = z.object({
   JWT_ACCESS_SECRET: z.string().min(32, 'must be at least 32 characters (pnpm gen:secret)'),
   // SRV-05: HMAC key of the signed ad tokens (impressions, clicks, video events)
   AD_TOKEN_SECRET: z.string().min(32, 'must be at least 32 characters (pnpm gen:secret)'),
+  /**
+   * Plan 14 review L5: VAST answers say why they are empty (`X-Adspherio-Reason`) for every
+   * request, not only for the setup reasons of test requests. For local debugging only.
+   */
+  AD_DEBUG_REASONS: booleanString.default(false),
   /** Secure flag on the refresh cookie. Only `false` locally over http; forced on in staging/production. */
   AUTH_COOKIE_SECURE: booleanString.default(true),
 

@@ -32,6 +32,7 @@ import { PageHeader } from '@/layouts/PanelLayout';
 import { apiRequest } from '@/lib/api/client';
 import { REFRESH_MS, countOf, lastUpdatedText, percentOf, rupeesOf, shortDay } from '@/lib/reports';
 import { cn } from '@/lib/utils';
+import { vastErrorLabel } from '@/lib/vast';
 
 function useDashboard<T>(path: string) {
   return useQuery({
@@ -527,6 +528,50 @@ function TopList({
 
 // --- ADM-01 ---------------------------------------------------------------------------------
 
+/**
+ * The most frequent VAST error codes players reported in the last 7 days (plan 14 V13). Shown at
+ * the bottom of the dashboard and only when there are any, so nothing above it moves.
+ */
+function VastErrors({ errors }: { errors: AdminDashboard['vastErrors7'] | undefined }) {
+  if (!errors?.length) return null;
+  return (
+    <Card className="mt-6">
+      <CardHeader>
+        <CardTitle>Video player errors (7 days)</CardTitle>
+        <CardDescription>
+          Error codes that publishers’ video players sent for in-stream ads, most frequent first.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b text-left text-xs text-muted-foreground">
+              <th scope="col" className="py-2 pr-3 font-medium">
+                Code
+              </th>
+              <th scope="col" className="py-2 pr-3 font-medium">
+                What it means
+              </th>
+              <th scope="col" className="py-2 text-right font-medium">
+                Times
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {errors.map((row) => (
+              <tr key={row.code} className="border-b last:border-0">
+                <td className="py-2 pr-3 font-mono">{row.code === 'other' ? 'Other' : row.code}</td>
+                <td className="py-2 pr-3">{vastErrorLabel(row.code)}</td>
+                <td className="py-2 text-right tabular-nums">{countOf(row.count)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function AdminHome() {
   const dash = useDashboard<AdminDashboard>('/admin/dashboard');
   const data = dash.data;
@@ -654,6 +699,7 @@ export function AdminHome() {
           </CardContent>
         </Card>
       </div>
+      <VastErrors errors={data?.vastErrors7} />
     </>
   );
 }

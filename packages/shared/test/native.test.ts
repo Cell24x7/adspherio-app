@@ -52,8 +52,11 @@ describe('sanitiseNativeCss: what is kept (N8)', () => {
       'text-transform': 'uppercase',
       'text-align': 'left',
       'text-decoration': 'none',
-      'box-shadow': '0 1px 2px rgb(0, 0, 0)',
       color: 'hsl(210, 40%, 20%)',
+      'background-color': '#ffffff',
+      'border-color': 'navy',
+      'border-style': 'solid',
+      'letter-spacing': '1px',
       'line-height': '1.4',
     };
     for (const property of NATIVE_CSS_PROPERTIES) {
@@ -187,6 +190,83 @@ describe('sanitiseNativeCss: what is refused (N8)', () => {
     );
     expect(result.css).toBe('');
     expect(result.errors).toHaveLength(5);
+  });
+});
+
+describe('sanitiseNativeCss: the label and covering cards (security review H1, M1)', () => {
+  it('refuses white-on-white and other unreadable text, on the rule or the nearest background', () => {
+    // The review's attack: the label inherited the card colour, the card text vanished too.
+    expect(refused('.adsp-card{color:#fff;background-color:#fff}')).toMatch(
+      /too close to the background #ffffff \(contrast 1\.0:1/,
+    );
+    expect(refused('.adsp-card{color:#fafafa;background-color:white}')).toMatch(/too close/);
+    expect(refused('.adsp-card{background-color:#000}.adsp-title{color:rgb(20, 20, 20)}')).toMatch(
+      /too close/,
+    );
+    expect(refused('.adsp-unit{background-color:navy}.adsp-body{color:#000033}')).toMatch(
+      /too close/,
+    );
+    expect(refused('.adsp-card:hover{background-color:#eee}.adsp-title{color:#fff}')).toMatch(
+      /too close/,
+    );
+    expect(refused('.adsp-card{color:hsl(0, 0%, 100%);background-color:#fff}')).toMatch(
+      /too close/,
+    );
+    // Readable pairs, and a nearer background that hides a farther one.
+    ok('.adsp-card{color:#fff;background-color:#0B1F3A}');
+    ok('.adsp-card{color:#5f6368;background-color:#fff}');
+    ok('.adsp-unit{background-color:#fff}.adsp-card{background-color:#000}.adsp-title{color:#fff}');
+    ok('.adsp-cta{color:#fff;background-color:#c2410c}.adsp-card{background-color:#fff}');
+    // The brand orange with white text is 2.6:1: refused.
+    expect(refused('.adsp-cta{color:#fff;background-color:#ff7a1a}')).toMatch(/2.6:1/);
+    ok('.adsp-card{background-color:transparent;color:#333}');
+  });
+
+  it('refuses colours it cannot read, CSS-wide keywords and system colours in every value', () => {
+    expect(refused('.adsp-card{color:rebeccapurple}')).toMatch(/not a colour/);
+    expect(refused('.adsp-card{background-color:papayawhip}')).toMatch(/not a colour/);
+    expect(refused('.adsp-card{color:constructor}')).toMatch(/not a colour/);
+    expect(refused('.adsp-card{border:1px solid hotpink}')).toMatch(/not a colour/);
+    for (const keyword of ['inherit', 'initial', 'unset', 'revert', 'revert-layer'])
+      for (const property of ['color', 'font-family', 'padding', 'text-transform'])
+        expect(refused(`.adsp-card{${property}:${keyword}}`)).toMatch(/is not allowed/);
+    for (const colour of ['Canvas', 'CanvasText', 'ButtonFace', 'Highlight', 'WindowText'])
+      expect(refused(`.adsp-card{color:${colour}}`)).toMatch(/system colour/);
+    expect(refused('.adsp-card{border:1px solid GrayText}')).toMatch(/system colour/);
+    expect(refused('.adsp-card{font-family:Mark, serif}')).toMatch(/in quotes/);
+    ok('.adsp-card{font-family:"Mark Pro", serif}');
+    ok('.adsp-card{color:INDIGO;border-color:#ccc navy}');
+  });
+
+  it('allows text-decoration none or underline only', () => {
+    ok('.adsp-title{text-decoration:none}.adsp-cta:hover{text-decoration:underline}');
+    for (const value of ['line-through 30px #fff', 'line-through', 'overline', 'underline wavy'])
+      expect(refused(`.adsp-card{text-decoration:${value}}`)).toMatch(/none or underline/);
+  });
+
+  it('has no box-shadow, and caps spacing, borders and letter-spacing', () => {
+    expect(NATIVE_CSS_PROPERTIES).not.toContain('box-shadow');
+    expect(refused('.adsp-card{box-shadow:0 0 0 400px #fff}')).toMatch(/not allowed/);
+    ok(
+      '.adsp-card{padding:48px;margin:0 auto 48px;border:8px solid #ccc;border-width:thin 8px;gap:48px;letter-spacing:4px}',
+    );
+    ok('.adsp-title{letter-spacing:0.25em}');
+    for (const declaration of [
+      'padding:49px',
+      'padding-left:400px',
+      'padding:3em',
+      'padding:10%',
+      'margin:0 0 100px',
+      'margin-top:5vh',
+      'gap:64px',
+      'border:9px solid #000',
+      'border-top:thick solid #000 20px',
+      'border-width:12px',
+      'letter-spacing:5px',
+      'letter-spacing:1em',
+      'border-style:solid hidden-ish',
+    ])
+      expect(refused(`.adsp-card{${declaration}}`)).toMatch(/at most|border style/);
   });
 });
 

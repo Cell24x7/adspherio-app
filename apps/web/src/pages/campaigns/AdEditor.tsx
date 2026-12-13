@@ -31,9 +31,11 @@ import { Switch } from '@/components/ui/switch';
 import { ApiError, apiRequest } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
 import { AD_SIZE_OPTIONS, campaignKeys, useCampaignLimits } from '@/lib/campaigns';
+import { nativeDraftErrors, nativeDraftFrom, nativeDraftInput } from '@/lib/native';
 import { useCategories } from '@/lib/sites';
 
 import { BannerPreview, VideoPreview } from './AdPreview';
+import { NativeAdFields } from './NativeAdFields';
 
 interface FileChoice {
   key: string;
@@ -220,6 +222,7 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved }: AdEdito
       ? { key: companionSource.key, url: companionSource.url, bytes: companionSource.bytes }
       : undefined,
   );
+  const [native, setNative] = useState(() => nativeDraftFrom(source?.native));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -241,6 +244,8 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved }: AdEdito
       if (altText.trim().length < 2) next.altText = 'Describe the image';
       if (sizes.length === 0) next.banners = 'Choose at least one size';
       for (const size of sizes) if (!banners[size]) next.banners = `Upload the ${size} image`;
+    } else if (format === 'native') {
+      Object.assign(next, nativeDraftErrors(native));
     } else {
       if (!video) next.videoKey = 'Upload a video';
       if (companionSize && !companion)
@@ -265,17 +270,19 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved }: AdEdito
             altText: altText.trim(),
             banners: sizes.map((size) => ({ size, fileKey: banners[size]!.key })),
           }
-        : {
-            format: 'video',
-            ...common,
-            ...(altText.trim() ? { altText: altText.trim() } : {}),
-            videoKey: video!.key,
-            skippable,
-            ...(ctaText.trim() ? { ctaText: ctaText.trim() } : {}),
-            ...(companionSize && companion
-              ? { companionBanner: { size: companionSize, fileKey: companion.key } }
-              : {}),
-          };
+        : format === 'native'
+          ? { format: 'native', ...common, native: nativeDraftInput(native) }
+          : {
+              format: 'video',
+              ...common,
+              ...(altText.trim() ? { altText: altText.trim() } : {}),
+              videoKey: video!.key,
+              skippable,
+              ...(ctaText.trim() ? { ctaText: ctaText.trim() } : {}),
+              ...(companionSize && companion
+                ? { companionBanner: { size: companionSize, fileKey: companion.key } }
+                : {}),
+            };
     setSaving(true);
     try {
       const saved = ad
@@ -302,7 +309,10 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved }: AdEdito
         setErrors(
           Object.fromEntries(
             error.details.map((detail) => [
-              detail.path.split('.')[0] ?? detail.path,
+              // Native fields keep their full path (`native.headline`); the rest use the first part.
+              detail.path.startsWith('native.')
+                ? detail.path
+                : (detail.path.split('.')[0] ?? detail.path),
               detail.message,
             ]),
           ),
@@ -327,9 +337,9 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved }: AdEdito
       </DialogHeader>
       {approved ? (
         <Alert tone="info">
-          Changes to the images, video, landing page or category are reviewed again. The approved
-          version keeps running until the change is approved. The name, description, skip setting
-          and button text change at once.
+          Changes to the images, video, texts of a native ad, landing page or category are reviewed
+          again. The approved version keeps running until the change is approved. The name,
+          description, skip setting and video button text change at once.
         </Alert>
       ) : null}
       {ad?.status === 'rejected' && ad.review ? (
@@ -401,7 +411,9 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved }: AdEdito
           </div>
         </div>
 
-        {format === 'banner' ? (
+        {format === 'native' ? (
+          <NativeAdFields value={native} onChange={setNative} errors={errors} limits={limits} />
+        ) : format === 'banner' ? (
           <div className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="adeditor-sizes">Sizes</Label>
@@ -518,19 +530,21 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved }: AdEdito
           </div>
         )}
 
-        <div className="space-y-1.5">
-          <OptionalLabel htmlFor="ad-alt" optional={format === 'video'}>
-            {format === 'banner' ? 'Image description' : 'Description'}
-          </OptionalLabel>
-          <Input
-            id="ad-alt"
-            value={altText}
-            onChange={(e) => setAltText(e.target.value)}
-            maxLength={150}
-            placeholder="Read out by screen readers, for example “Diwali sale: 40% off”"
-          />
-          {err('altText')}
-        </div>
+        {format === 'native' ? null : (
+          <div className="space-y-1.5">
+            <OptionalLabel htmlFor="ad-alt" optional={format === 'video'}>
+              {format === 'banner' ? 'Image description' : 'Description'}
+            </OptionalLabel>
+            <Input
+              id="ad-alt"
+              value={altText}
+              onChange={(e) => setAltText(e.target.value)}
+              maxLength={150}
+              placeholder="Read out by screen readers, for example “Diwali sale: 40% off”"
+            />
+            {err('altText')}
+          </div>
+        )}
 
         <label className="flex items-start gap-2 text-sm">
           <Checkbox
