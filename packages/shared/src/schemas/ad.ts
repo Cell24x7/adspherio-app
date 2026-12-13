@@ -70,9 +70,10 @@ export const videoAdRequestSchema = z.strictObject({
  * The zero-width joiner and non-joiner (U+200D, U+200C) are allowed: Hindi spellings and emoji
  * need them. Tabs and line breaks are white space: they are collapsed, not refused.
  */
-// eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
+/* eslint-disable no-control-regex -- control characters are exactly what is refused */
 const NATIVE_TEXT_REFUSED =
   /[<>\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]|(?![\u200C\u200D])\p{Cf}/u;
+/* eslint-enable no-control-regex */
 
 /** Trimmed, inner white space collapsed to one space; length in characters (not UTF-16 units). */
 export const nativeTextSchema = (field: keyof typeof NATIVE_TEXT_LIMITS) => {
