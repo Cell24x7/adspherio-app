@@ -21,6 +21,13 @@ export interface BuiltNotification {
   };
 }
 
+/**
+ * The publisher's page of a website or an app (plan 15 P11): for apps `domain` holds the app's
+ * name and platform, for example "Cricket Live (Android)".
+ */
+const sitePage = (data: { siteId: string; kind?: 'web' | 'app' }) =>
+  data.kind === 'app' ? `/publisher/apps/${data.siteId}` : `/publisher/sites/${data.siteId}`;
+
 interface TypeDefinition<D> {
   label: string;
   category: NotificationCategory;
@@ -259,7 +266,7 @@ export const NOTIFICATION_TYPES = {
       },
     }),
   }),
-  'publishing.site_approved': define<{ domain: string; siteId: string }>({
+  'publishing.site_approved': define<{ domain: string; siteId: string; kind?: 'web' | 'app' }>({
     label: 'Website approved',
     category: 'publishing',
     emailRequired: true,
@@ -267,7 +274,7 @@ export const NOTIFICATION_TYPES = {
     build: (data) => ({
       title: `${data.domain} is approved`,
       body: 'Create ad units and add the tag code to start earning.',
-      link: `/publisher/sites/${data.siteId}`,
+      link: sitePage(data),
       level: 'success',
       email: {
         paragraphs: [
@@ -281,6 +288,7 @@ export const NOTIFICATION_TYPES = {
   'publishing.site_rejected': define<{
     domain: string;
     siteId: string;
+    kind?: 'web' | 'app';
     reason: string;
     note?: string;
   }>({
@@ -291,7 +299,7 @@ export const NOTIFICATION_TYPES = {
     build: (data) => ({
       title: `${data.domain} was not approved`,
       body: data.note ? `${data.reason}: ${data.note}` : data.reason,
-      link: `/publisher/sites/${data.siteId}`,
+      link: sitePage(data),
       level: 'error',
       email: {
         paragraphs: [
@@ -305,7 +313,12 @@ export const NOTIFICATION_TYPES = {
       },
     }),
   }),
-  'publishing.site_blocked': define<{ domain: string; siteId: string; reason: string }>({
+  'publishing.site_blocked': define<{
+    domain: string;
+    siteId: string;
+    kind?: 'web' | 'app';
+    reason: string;
+  }>({
     label: 'Website blocked',
     category: 'publishing',
     emailRequired: true,
@@ -313,7 +326,7 @@ export const NOTIFICATION_TYPES = {
     build: (data) => ({
       title: `${data.domain} is blocked`,
       body: data.reason,
-      link: `/publisher/sites/${data.siteId}`,
+      link: sitePage(data),
       level: 'error',
       email: {
         paragraphs: [`Ads have stopped on ${data.domain}.`],
@@ -322,7 +335,7 @@ export const NOTIFICATION_TYPES = {
       },
     }),
   }),
-  'publishing.site_unblocked': define<{ domain: string; siteId: string }>({
+  'publishing.site_unblocked': define<{ domain: string; siteId: string; kind?: 'web' | 'app' }>({
     label: 'Website unblocked',
     category: 'publishing',
     emailRequired: true,
@@ -330,12 +343,17 @@ export const NOTIFICATION_TYPES = {
     build: (data) => ({
       title: `${data.domain} is unblocked`,
       body: 'Ads can show on it again.',
-      link: `/publisher/sites/${data.siteId}`,
+      link: sitePage(data),
       level: 'success',
       email: { paragraphs: [`${data.domain} is no longer blocked.`], ctaLabel: 'Open the site' },
     }),
   }),
-  'publishing.verification_lost': define<{ domain: string; siteId: string; method: string }>({
+  'publishing.verification_lost': define<{
+    domain: string;
+    siteId: string;
+    kind?: 'web' | 'app';
+    method: string;
+  }>({
     label: 'Website verification lost',
     category: 'publishing',
     emailRequired: true,
@@ -343,7 +361,7 @@ export const NOTIFICATION_TYPES = {
     build: (data) => ({
       title: `We could not verify ${data.domain}`,
       body: `The ${data.method} check failed. Put it back so ads keep running.`,
-      link: `/publisher/sites/${data.siteId}`,
+      link: sitePage(data),
       level: 'warning',
       email: {
         paragraphs: [
@@ -354,7 +372,7 @@ export const NOTIFICATION_TYPES = {
       },
     }),
   }),
-  'admin.site_review_needed': define<{ domain: string; siteId: string }>({
+  'admin.site_review_needed': define<{ domain: string; siteId: string; kind?: 'web' | 'app' }>({
     label: 'Website waiting for approval',
     category: 'publishing',
     emailRequired: false,
@@ -367,6 +385,43 @@ export const NOTIFICATION_TYPES = {
       email: {
         paragraphs: [`${data.domain} is verified and waiting for approval.`],
         ctaLabel: 'Review site',
+      },
+    }),
+  }),
+  'publishing.app_store_missing': define<{ domain: string; siteId: string }>({
+    label: 'App no longer in its store',
+    category: 'publishing',
+    emailRequired: true,
+    audience: ['publisher'],
+    build: (data) => ({
+      title: `${data.domain} is no longer in its store`,
+      body: 'Our weekly check could not find it. Ads keep running; check the store listing.',
+      link: `/publisher/apps/${data.siteId}`,
+      level: 'warning',
+      email: {
+        paragraphs: [
+          `Our weekly check could not find ${data.domain} in its app store.`,
+          'If you removed it on purpose, you can archive its ad units. If not, check the store listing and press "Refresh" on the app page.',
+        ],
+        ctaLabel: 'Open the app',
+      },
+    }),
+  }),
+  'admin.app_store_missing': define<{ domain: string; siteId: string }>({
+    label: 'App no longer in its store',
+    category: 'publishing',
+    emailRequired: false,
+    audience: ['admin'],
+    build: (data) => ({
+      title: 'App no longer in its store',
+      body: data.domain,
+      link: `/admin/sites/${data.siteId}`,
+      level: 'warning',
+      email: {
+        paragraphs: [
+          `${data.domain} could not be found in its store. It is not blocked automatically.`,
+        ],
+        ctaLabel: 'Review the app',
       },
     }),
   }),
@@ -646,7 +701,7 @@ export const NOTIFICATION_TYPES = {
       },
     }),
   }),
-  'publishing.site_verified': define<{ domain: string; siteId: string }>({
+  'publishing.site_verified': define<{ domain: string; siteId: string; kind?: 'web' | 'app' }>({
     label: 'Website verified',
     category: 'publishing',
     emailRequired: false,
@@ -654,7 +709,7 @@ export const NOTIFICATION_TYPES = {
     build: (data) => ({
       title: `${data.domain} is verified`,
       body: 'We are reviewing it now, usually within a working day.',
-      link: `/publisher/sites/${data.siteId}`,
+      link: sitePage(data),
       level: 'success',
       email: {
         paragraphs: [

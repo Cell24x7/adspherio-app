@@ -1,0 +1,8 @@
+# gitleaks: the default rules, plus the generated SDK contract test vectors (fake ad tokens and a
+# deliberately weak test key; JSON cannot hold a gitleaks:allow comment).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "SDK contract test vectors"
+paths = ['''sdks/contract/v1/vectors/.*\.json''']

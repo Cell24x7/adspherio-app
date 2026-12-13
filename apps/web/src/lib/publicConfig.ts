@@ -13,6 +13,8 @@ const FALLBACK: PublicConfig = {
   gstRateBps: 1_800,
   // Plan 14 S7 switches: on until the API says otherwise (the API refuses what is switched off).
   nativeAdsEnabled: true,
+  // Apps (plan 15 P15): off until the API says otherwise.
+  appsEnabled: false,
   instreamVideoEnabled: true,
 };
 

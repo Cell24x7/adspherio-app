@@ -57,6 +57,25 @@ export const vastRequestFailuresTotal = new client.Counter({
   registers: [registry],
 });
 
+/**
+ * SDK calls by platform, endpoint and reason (plan 15 R22): `filled`/`ok`, or why not. The
+ * reasons are a fixed list in the code, so the label values stay few.
+ */
+export const appRequestsTotal = new client.Counter({
+  name: 'app_requests_total',
+  help: 'SDK init and ad requests, by platform, endpoint and reason',
+  labelNames: ['platform', 'endpoint', 'reason'] as const,
+  registers: [registry],
+});
+
+/** SDK event batches dropped before queueing (plan 15 R14): bad signature, limits, errors. */
+export const appEventsDroppedTotal = new client.Counter({
+  name: 'app_events_dropped_total',
+  help: 'SDK event batches dropped before queueing, by reason',
+  labelNames: ['reason'] as const,
+  registers: [registry],
+});
+
 export const queueJobsWaiting = new client.Gauge({
   name: 'queue_jobs_waiting',
   help: 'Jobs waiting in each queue',

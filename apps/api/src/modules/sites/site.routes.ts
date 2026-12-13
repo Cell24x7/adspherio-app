@@ -6,6 +6,7 @@ import {
   blockSiteRequestSchema,
   changeSiteCategoryRequestSchema,
   createSiteRequestSchema,
+  developerDomainRequestSchema,
   objectIdSchema,
   rejectSiteRequestSchema,
   siteCategoryRulesRequestSchema,
@@ -161,6 +162,7 @@ const listSchemas = { query: adminSiteListQuerySchema };
 const rejectSchemas = { ...idParams, body: rejectSiteRequestSchema };
 const blockSchemas = { ...idParams, body: blockSiteRequestSchema };
 const categorySchemas = { ...idParams, body: changeSiteCategoryRequestSchema };
+const developerDomainSchemas = { ...idParams, body: developerDomainRequestSchema };
 const done: RequestHandler = (_req, res) => {
   res.status(204).end();
 };
@@ -213,6 +215,16 @@ adminSitesRouter.post(
   validate(idParams),
   h(async (req, res, next) => {
     await admin.unblockSite(valid(req, idParams).params.id, requestContext(req));
+    done(req, res, next);
+  }),
+);
+/** Apps (plan 15 P9): the developer domain, set by hand when the store page cannot be read. */
+adminSitesRouter.put(
+  '/:id/developer-domain',
+  validate(developerDomainSchemas),
+  h(async (req, res, next) => {
+    const { params, body } = valid(req, developerDomainSchemas);
+    await admin.setDeveloperDomain(params.id, body, requestContext(req));
     done(req, res, next);
   }),
 );

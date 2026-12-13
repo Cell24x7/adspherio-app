@@ -227,6 +227,8 @@ export async function decideVast(
   const unit = snapshot.units.get(query.unit);
   const site = unit ? snapshot.sitesById.get(unit.siteId) : undefined;
   if (!unit || !site) return none('unknown_unit');
+  // App units are served to the SDK only (plan 15 R5).
+  if (site.kind === 'app') return none('app_unit');
   // Only in-stream units are served through VAST (V1).
   if (unit.format !== 'video' || unitVideoPlacement(unit) !== VideoPlacement.Instream)
     return none('not_instream_unit');

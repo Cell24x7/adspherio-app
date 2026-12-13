@@ -163,6 +163,7 @@ export const GROUP_LABELS: Record<ReportGroupBy, string> = {
   os: 'Operating system',
   format: 'Ad format',
   pricingModel: 'Pricing',
+  channel: 'Websites / apps',
 };
 
 /**

@@ -1,4 +1,5 @@
 import {
+  APP_RULES,
   AdFormat,
   AdUnitStatus,
   INSTREAM_RULES,
@@ -84,6 +85,23 @@ const adUnitSchema = new Schema(
     native: { type: nativeUnitSchema },
     /** Video units only (VST-01); missing = outstream. */
     video: { type: videoUnitSchema },
+    /**
+     * App units only (plan 15 U3): a full-screen unit, at most one every `minIntervalSeconds`.
+     * Banner interstitials list the four app-only sizes; video interstitials have none.
+     */
+    interstitial: {
+      type: new Schema(
+        {
+          minIntervalSeconds: {
+            type: Number,
+            required: true,
+            min: APP_RULES.interstitialMinIntervalSeconds,
+            max: APP_RULES.interstitialMaxIntervalSeconds,
+          },
+        },
+        { _id: false },
+      ),
+    },
     /** Hand-set interests (plan 14 I4, I7): win over the site's list and the page match. */
     interests: { type: [{ type: String, enum: INTEREST_SLUGS }], default: [] },
     status: {

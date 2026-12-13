@@ -1,0 +1,153 @@
+{
+  "banner": {
+    "fill": true,
+    "kind": "paid",
+    "expiresInSeconds": 3300,
+    "serverTime": 1765000000000,
+    "format": "banner",
+    "token": "eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU",
+    "clickUrl": "https://ads.adspherio.com/ad/v1/click?t=eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU",
+    "banner": {
+      "url": "https://cdn.adspherio.com/creatives/a.png",
+      "width": 320,
+      "height": 50,
+      "alt": "Diwali sale"
+    },
+    "rules": {
+      "viewableMs": 1000,
+      "minVisiblePercent": 50,
+      "cpvViewSeconds": 10
+    }
+  },
+  "interstitialImage": {
+    "fill": true,
+    "kind": "paid",
+    "expiresInSeconds": 3300,
+    "serverTime": 1765000000000,
+    "format": "banner",
+    "token": "eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU",
+    "clickUrl": "https://ads.adspherio.com/ad/v1/click?t=eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU",
+    "banner": {
+      "url": "https://cdn.adspherio.com/creatives/b.png",
+      "width": 320,
+      "height": 480,
+      "alt": ""
+    },
+    "rules": {
+      "viewableMs": 1000,
+      "minVisiblePercent": 50,
+      "cpvViewSeconds": 10
+    },
+    "interstitial": {
+      "closeAfterMs": 2000,
+      "minIntervalSeconds": 60
+    }
+  },
+  "interstitialVideo": {
+    "fill": true,
+    "kind": "paid",
+    "expiresInSeconds": 3300,
+    "serverTime": 1765000000000,
+    "format": "video",
+    "token": "eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU",
+    "clickUrl": "https://ads.adspherio.com/ad/v1/click?t=eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU",
+    "video": {
+      "url": "https://cdn.adspherio.com/creatives/c-720p.mp4",
+      "mime": "video/mp4",
+      "width": 1280,
+      "height": 720,
+      "durationMs": 15000,
+      "posterUrl": "https://cdn.adspherio.com/creatives/c.jpg",
+      "skippable": true,
+      "skipAfterSeconds": 5,
+      "ctaText": "Shop now"
+    },
+    "rules": {
+      "viewableMs": 2000,
+      "minVisiblePercent": 50,
+      "cpvViewSeconds": 10
+    },
+    "interstitial": {
+      "closeAfterMs": 5000,
+      "minIntervalSeconds": 60
+    }
+  },
+  "native2": {
+    "fill": true,
+    "kind": "paid",
+    "expiresInSeconds": 3300,
+    "serverTime": 1765000000000,
+    "format": "native",
+    "token": null,
+    "clickUrl": null,
+    "native": {
+      "label": "sponsored",
+      "ads": [
+        {
+          "token": "eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU1",
+          "clickUrl": "https://ads.adspherio.com/ad/v1/click?t=eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU1",
+          "headline": "Headline 1",
+          "body": "Hand-woven sarees, up to 40% off.",
+          "brandName": "Shree Fashion",
+          "ctaLabel": "Shop now",
+          "imageUrl": "https://cdn.adspherio.com/native/1-1200x628.jpg",
+          "imageSmallUrl": "https://cdn.adspherio.com/native/1-600x314.jpg",
+          "squareUrl": null,
+          "logoUrl": "https://cdn.adspherio.com/native/logo-96.png"
+        },
+        {
+          "token": "eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU2",
+          "clickUrl": "https://ads.adspherio.com/ad/v1/click?t=eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU2",
+          "headline": "Headline 2",
+          "body": "Hand-woven sarees, up to 40% off.",
+          "brandName": "Shree Fashion",
+          "ctaLabel": "Shop now",
+          "imageUrl": "https://cdn.adspherio.com/native/2-1200x628.jpg",
+          "imageSmallUrl": "https://cdn.adspherio.com/native/2-600x314.jpg",
+          "squareUrl": null,
+          "logoUrl": "https://cdn.adspherio.com/native/logo-96.png"
+        }
+      ]
+    },
+    "rules": {
+      "viewableMs": 1000,
+      "minVisiblePercent": 50,
+      "cpvViewSeconds": 10
+    }
+  },
+  "video": {
+    "fill": true,
+    "kind": "paid",
+    "expiresInSeconds": 3300,
+    "serverTime": 1765000000000,
+    "format": "video",
+    "token": "eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU",
+    "clickUrl": "https://ads.adspherio.com/ad/v1/click?t=eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU",
+    "video": {
+      "url": "https://cdn.adspherio.com/creatives/d.mp4",
+      "mime": "video/mp4",
+      "width": 640,
+      "height": 360,
+      "durationMs": 10000,
+      "posterUrl": null,
+      "skippable": false,
+      "skipAfterSeconds": 0,
+      "ctaText": null
+    },
+    "rules": {
+      "viewableMs": 2000,
+      "minVisiblePercent": 50,
+      "cpvViewSeconds": 10
+    }
+  },
+  "noFill": {
+    "fill": false,
+    "reason": "no_fill",
+    "serverTime": 1765000000000
+  },
+  "clockSkew": {
+    "fill": false,
+    "reason": "clock_skew",
+    "serverTime": 1765000000000
+  }
+}

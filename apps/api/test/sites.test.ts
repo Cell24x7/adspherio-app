@@ -434,6 +434,7 @@ describe('ad units and tag code (PUB-04)', () => {
       noFill: { behavior: 'collapse' },
     });
     expect(unit.code).toEqual({
+      kind: 'web',
       siteScript: `<script async src="https://cdn.adspherio.com/tag.js" data-site="${sitePublicId}"></script>`,
       unitDiv: `<div class="adspherio-unit" data-unit="${unit.publicId as string}"></div>`,
       testUrl: 'https://cricket.example/?adspherio_test=1',

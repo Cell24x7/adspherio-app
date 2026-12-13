@@ -152,6 +152,7 @@ export async function publicConfig(): Promise<PublicConfig> {
     gstRateBps: business.gstRateBps,
     nativeAdsEnabled: business.nativeAdsEnabled,
     instreamVideoEnabled: business.instreamVideoEnabled,
+    appsEnabled: business.appsEnabled,
   };
 }
 

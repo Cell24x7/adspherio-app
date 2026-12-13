@@ -9,12 +9,10 @@ import { createHash } from 'node:crypto';
 import { VideoPlacement } from '@adspherio/shared';
 import { z } from 'zod';
 
-import { env } from '@/config/env';
 import { hashIp } from '@/lib/crypto';
 import { lookupIp } from '@/lib/geoip';
 import { pageMatches } from '@/modules/interests/pageCache';
 import {
-  eventInterest,
   hasHandSetInterests,
   resolveInterests,
   type PageInterests,
@@ -23,25 +21,37 @@ import { personKey } from '@/modules/targeting/frequencyCap';
 import { parseDevice, type ClientHints } from '@/modules/targeting/device';
 import { parseLanguages } from '@/modules/targeting/language';
 
+import {
+  VIEWABLE_MS,
+  creativeOf,
+  houseAd,
+  nativeCardOf,
+  paidToken,
+  testAd,
+  testNative,
+  type AdResponse,
+  type NativeCard,
+} from './answers';
 import { countIpRequest, countServe, countUnitServe } from './counters';
 import {
   domainMatches,
-  fittingBanners,
   pageDomainOf,
   trafficBlock,
   unitVideoPlacement,
   type Visitor,
 } from './eligibility';
 import { pickAds, type PickedAd } from './pick';
-import {
-  getSnapshot,
-  type SnapAd,
-  type SnapNativeUnit,
-  type SnapSite,
-  type SnapUnit,
-} from './snapshot';
-import { newImpressionId, signAdToken, type AdTokenPayload } from './token';
-import { adServerUrl, clickUrlFor } from './urls';
+import { getSnapshot, type SnapSite, type SnapUnit } from './snapshot';
+import { newImpressionId } from './token';
+import { clickUrlFor } from './urls';
+
+export type {
+  AdResponse,
+  BannerCreative,
+  NativeAnswer,
+  NativeCard,
+  VideoCreative,
+} from './answers';
 
 /**
  * Page title, meta description and meta keywords (plan 14 I6). The tag cuts them to 150, 300 and
@@ -87,96 +97,6 @@ export interface RequestMeta {
   hints?: ClientHints;
 }
 
-export interface BannerCreative {
-  url: string;
-  width: number;
-  height: number;
-  alt: string;
-}
-
-export interface VideoCreative {
-  url: string;
-  posterUrl: string | null;
-  durationMs: number;
-  width: number;
-  height: number;
-  skippable: boolean;
-  skipAfterSeconds: number;
-  ctaText: string | null;
-  companion: BannerCreative | null;
-}
-
-/** One native ad (plan 14 N10): its own impression id, signed token and click URL. */
-export interface NativeCard {
-  token: string;
-  clickUrl: string;
-  headline: string;
-  body: string;
-  brandName: string;
-  ctaLabel: string;
-  /** 1200×628 and its 600×314 copy. */
-  imageUrl: string;
-  imageSmallUrl: string;
-  /** 300×300 copy of the square image, when the ad has one. */
-  squareUrl: string | null;
-  /** 96×96 copy of the logo. */
-  logoUrl: string;
-}
-
-export interface NativeAnswer {
-  layout: SnapNativeUnit['layout'];
-  label: SnapNativeUnit['label'];
-  title: string | null;
-  /** The unit's sanitised CSS (N8); the tag adds it inside the shadow root. */
-  css: string | null;
-  ads: NativeCard[];
-}
-
-/** Viewability and CPV rules for the tag. */
-interface TagRules {
-  viewableMs: number;
-  cpvViewSeconds: number;
-}
-
-/** A banner or video ad (or a house or test banner). */
-interface CreativeAnswer {
-  fill: true;
-  kind: 'paid' | 'test' | 'house';
-  format: 'banner' | 'video';
-  /** Signed token for events (absent for house ads, which are never tracked). */
-  token: string | null;
-  clickUrl: string;
-  banner?: BannerCreative;
-  video?: VideoCreative;
-  /** Viewability and CPV rules for the tag. */
-  rules: TagRules;
-}
-
-/** Native cards (plan 14 N10). The tokens and click URLs are per card, never for the answer. */
-interface NativeAdAnswer {
-  fill: true;
-  kind: 'paid' | 'test';
-  format: 'native';
-  token: null;
-  clickUrl: null;
-  /** One to four cards, each tracked and billed on its own. */
-  native: NativeAnswer;
-  rules: TagRules;
-}
-
-export type AdResponse =
-  | NativeAdAnswer
-  | CreativeAnswer
-  | {
-      fill: false;
-      noFill: { behavior: 'collapse' | 'blank' | 'fallback_html'; html: string | null };
-      /** Why, for `?adspherio_debug=1` (no private data). */
-      reason: string;
-    };
-
-/** Native cards follow the banner rule (plan 14 N13). */
-const VIEWABLE_MS = { banner: 1_000, video: 2_000, native: 1_000 } as const;
-
 const noFill = (unit: SnapUnit | undefined, reason: string, allowFallback = true): AdResponse => ({
   fill: false,
   noFill:
@@ -185,87 +105,6 @@ const noFill = (unit: SnapUnit | undefined, reason: string, allowFallback = true
       : { behavior: 'collapse', html: null },
   reason,
 });
-
-/** House ad (G9): "Advertise with Adspherio" for the unit's biggest size that fits. */
-function houseAd(unit: SnapUnit, slotWidth: number | null): CreativeAnswer | null {
-  if (unit.format !== 'banner') return null;
-  const size = [...unit.sizes]
-    .filter((item) => slotWidth === null || item.width <= slotWidth)
-    .sort((a, b) => b.width * b.height - a.width * a.height)[0];
-  if (!size) return null;
-  return {
-    fill: true,
-    kind: 'house',
-    format: 'banner',
-    token: null,
-    clickUrl: `${env.PUBLIC_SITE_URL}/advertisers?utm_source=house_ad&utm_medium=display`,
-    banner: {
-      url: `${adServerUrl()}/ad/v1/house/${size.width}x${size.height}.svg`,
-      width: size.width,
-      height: size.height,
-      alt: 'Advertise with Adspherio',
-    },
-    rules: { viewableMs: VIEWABLE_MS.banner, cpvViewSeconds: 0 },
-  };
-}
-
-function creativeOf(ad: SnapAd, unit: SnapUnit, slotWidth: number | null) {
-  if (unit.format === 'video' && ad.video) {
-    const { companion, aspectRatio: _ratio, renditions: _files, ...shown } = ad.video;
-    const video: VideoCreative = {
-      ...shown,
-      companion: companion
-        ? {
-            url: companion.url,
-            width: companion.width,
-            height: companion.height,
-            alt: ad.altText ?? '',
-          }
-        : null,
-    };
-    return { video, size: `${ad.video.width}x${ad.video.height}` };
-  }
-  const banner = fittingBanners(ad, unit, slotWidth)[0];
-  if (!banner) return null;
-  return {
-    banner: { url: banner.url, width: banner.width, height: banner.height, alt: ad.altText ?? '' },
-    size: `${banner.width}x${banner.height}`,
-  };
-}
-
-type TokenBase = Omit<AdTokenPayload, 'c' | 'a' | 'v' | 'm' | 'b' | 'k' | 'z' | 'x' | 'e'>;
-
-/** A test creative (TAG-07): the publisher's own install check. Never billed. */
-function testAd(
-  unit: SnapUnit,
-  site: SnapSite,
-  slotWidth: number | null,
-  base: TokenBase,
-): CreativeAnswer | null {
-  const house = houseAd(unit, slotWidth);
-  if (!house?.banner) return null;
-  const token = signAdToken({
-    ...base,
-    c: '',
-    a: '',
-    v: '',
-    m: 'cpm',
-    b: 0,
-    k: 'test',
-    z: `${house.banner.width}x${house.banner.height}`,
-  });
-  return {
-    ...house,
-    kind: 'test',
-    token,
-    clickUrl: clickUrlFor(token),
-    banner: {
-      ...house.banner,
-      url: `${house.banner.url}?test=1`,
-      alt: `Test ad for ${site.domain}`,
-    },
-  };
-}
 
 /**
  * The page's interests (plan 14 I4, I5). Hand-set unit or site lists win and skip the page match;
@@ -296,40 +135,6 @@ async function pageInterestsOf(
 }
 
 /**
- * Test native cards (plan 14 N14): as many as the unit shows, each with its own test token (never
- * billed), pointing at the test image.
- */
-function testNative(site: SnapSite, native: SnapNativeUnit, base: TokenBase): NativeAnswer {
-  const image = `${adServerUrl()}/ad/v1/house/native.svg?test=1`;
-  const ads = Array.from({ length: native.count }, (): NativeCard => {
-    const token = signAdToken({
-      ...base,
-      i: newImpressionId(),
-      c: '',
-      a: '',
-      v: '',
-      m: 'cpm',
-      b: 0,
-      k: 'test',
-      z: `native:${native.layout}`,
-    });
-    return {
-      token,
-      clickUrl: clickUrlFor(token),
-      headline: 'Test ad: your native unit works',
-      body: `Adspherio native ads will show here on ${site.domain}, in your page's own style.`,
-      brandName: 'Adspherio',
-      ctaLabel: 'Learn more',
-      imageUrl: image,
-      imageSmallUrl: image,
-      squareUrl: null,
-      logoUrl: `${adServerUrl()}/ad/v1/house/native-logo.svg?test=1`,
-    };
-  });
-  return { layout: native.layout, label: native.label, title: native.title, css: native.css, ads };
-}
-
-/**
  * Picks the ad (or, for a native unit, up to its count of ads) for one request. `random` is
  * injectable for tests. Every path answers; errors in Redis or the snapshot are left to the
  * caller, which answers "no ad".
@@ -344,6 +149,8 @@ export async function decide(
   const unit = snapshot.units.get(request.u);
   const site = snapshot.sites.get(request.s);
   if (!unit || !site || unit.siteId !== site.id) return noFill(undefined, 'unknown_unit');
+  // App units are served to the SDK only (plan 15 R5).
+  if (site.kind === 'app') return noFill(undefined, 'app_unit');
   // In-stream units are served through VAST only (plan 14 V1).
   if (unit.format === 'video' && unitVideoPlacement(unit) === VideoPlacement.Instream)
     return noFill(undefined, 'instream_unit');
@@ -432,43 +239,13 @@ export async function decide(
   }
 
   /** The signed token of one picked ad; each native card gets its own impression id (N10). */
-  const tokenFor = ({ campaign, ad }: PickedAd, size: string, impressionId: string) => {
-    const experiment = campaign.experiment;
-    return signAdToken({
-      ...base,
-      i: impressionId,
-      c: campaign.id,
-      a: ad.id,
-      v: campaign.advertiserId,
-      m: campaign.pricingModel,
-      b: campaign.bidPaise,
-      k: 'paid',
-      z: size,
-      // The variant's experiment and epoch go on every event of this impression (plan 13 D7).
-      ...(experiment ? { x: experiment.id, e: experiment.epoch } : {}),
-      // The page's interest for reports (plan 14 I10); campaign interests count only while the
-      // interest rule is on.
-      n: eventInterest(interestRule ? campaign.interests : [], page),
-    });
-  };
+  const tokenFor = (pick: PickedAd, size: string, impressionId: string) =>
+    paidToken(base, pick, size, impressionId, page, interestRule);
 
   if (native) {
-    const ads = picks.map((pick): NativeCard => {
-      const card = pick.ad.native!;
-      const token = tokenFor(pick, `native:${native.layout}`, newImpressionId());
-      return {
-        token,
-        clickUrl: clickUrlFor(token),
-        headline: card.headline,
-        body: card.body,
-        brandName: card.brandName,
-        ctaLabel: card.ctaLabel,
-        imageUrl: card.imageUrl,
-        imageSmallUrl: card.imageSmallUrl,
-        squareUrl: card.squareUrl,
-        logoUrl: card.logoUrl,
-      };
-    });
+    const ads = picks.map((pick): NativeCard =>
+      nativeCardOf(pick, tokenFor(pick, `native:${native.layout}`, newImpressionId())),
+    );
     // One answer, however many cards: fill rate counts answers (each card bills on its own).
     await countServe('filled', now);
     await countUnitServe('filled', unitRef, now);

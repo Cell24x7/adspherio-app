@@ -4,7 +4,10 @@
  */
 import {
   GeoLevel,
+  InventoryChannel,
+  LEGACY_CHANNELS,
   PlacementType,
+  SiteKind,
   SiteStatus,
   interestsOfCategories,
   type InterestSlug,
@@ -189,6 +192,10 @@ export async function estimateReach(input: Input, now = new Date()): Promise<Rea
 
   // Placement: which approved sites, and units of the campaign's format.
   const siteFilter: Record<string, unknown> = { status: SiteStatus.Approved };
+  // Websites, apps or both (plan 15 R18); left out = websites only, like a stored campaign.
+  const channels = input.placement.channels ?? LEGACY_CHANNELS;
+  if (!channels.includes(InventoryChannel.App)) siteFilter.kind = trusted({ $ne: SiteKind.App });
+  else if (!channels.includes(InventoryChannel.Web)) siteFilter.kind = SiteKind.App;
   if (input.placement.type === PlacementType.Sites)
     siteFilter._id = trusted({ $in: input.placement.siteIds.map((id) => new Types.ObjectId(id)) });
   if (input.placement.type === PlacementType.Categories)

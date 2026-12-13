@@ -1,0 +1,265 @@
+{
+  "valid": [
+    {
+      "name": "banner",
+      "body": {
+        "v": 1,
+        "app": {
+          "id": "Ab3dEf6hIj9k",
+          "bundle": "com.example.cricket",
+          "version": "4.2.0"
+        },
+        "unit": "Unit12345678",
+        "sdk": {
+          "platform": "android",
+          "version": "1.0.0"
+        },
+        "device": {
+          "os": "android",
+          "osVersion": "14",
+          "type": "phone",
+          "screen": {
+            "w": 411,
+            "h": 914
+          },
+          "orientation": "portrait",
+          "lang": ["en-IN", "hi-IN"],
+          "conn": "wifi",
+          "emu": false,
+          "root": false
+        },
+        "install": "3f1c2a7e-9b4d-4c1e-8f2a-6d5b4c3a2e1f",
+        "slot": {
+          "w": 320,
+          "h": 50
+        }
+      }
+    },
+    {
+      "name": "native with count, location and test mode",
+      "body": {
+        "v": 1,
+        "app": {
+          "id": "Ab3dEf6hIj9k",
+          "bundle": "com.example.cricket",
+          "version": "4.2.0"
+        },
+        "unit": "Unit12345678",
+        "sdk": {
+          "platform": "ios",
+          "version": "1.0.0"
+        },
+        "device": {
+          "os": "ios",
+          "osVersion": "18.2",
+          "type": "tablet",
+          "screen": {
+            "w": 411,
+            "h": 914
+          },
+          "orientation": "landscape",
+          "lang": ["en-IN", "hi-IN"],
+          "conn": "wifi",
+          "emu": false,
+          "root": false
+        },
+        "install": "3f1c2a7e-9b4d-4c1e-8f2a-6d5b4c3a2e1f",
+        "count": 2,
+        "loc": {
+          "lat": 19.08,
+          "lng": 72.88,
+          "ageS": 120
+        },
+        "test": true
+      }
+    },
+    {
+      "name": "public test ids",
+      "body": {
+        "v": 1,
+        "app": {
+          "id": "adsp-test-app",
+          "bundle": "com.example.cricket",
+          "version": "4.2.0"
+        },
+        "unit": "adsp-test-interstitial",
+        "sdk": {
+          "platform": "android",
+          "version": "1.0.0"
+        },
+        "device": {
+          "os": "android",
+          "osVersion": "14",
+          "type": "phone",
+          "screen": {
+            "w": 411,
+            "h": 914
+          },
+          "orientation": "portrait",
+          "lang": ["en-IN", "hi-IN"],
+          "conn": "wifi",
+          "emu": false,
+          "root": false
+        },
+        "install": "3f1c2a7e-9b4d-4c1e-8f2a-6d5b4c3a2e1f"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "wrong contract version",
+      "body": {
+        "v": 2,
+        "app": {
+          "id": "Ab3dEf6hIj9k",
+          "bundle": "com.example.cricket",
+          "version": "4.2.0"
+        },
+        "unit": "Unit12345678",
+        "sdk": {
+          "platform": "android",
+          "version": "1.0.0"
+        },
+        "device": {
+          "os": "android",
+          "osVersion": "14",
+          "type": "phone",
+          "screen": {
+            "w": 411,
+            "h": 914
+          },
+          "orientation": "portrait",
+          "lang": ["en-IN", "hi-IN"],
+          "conn": "wifi",
+          "emu": false,
+          "root": false
+        },
+        "install": "3f1c2a7e-9b4d-4c1e-8f2a-6d5b4c3a2e1f"
+      }
+    },
+    {
+      "name": "install is not a UUID v4",
+      "body": {
+        "v": 1,
+        "app": {
+          "id": "Ab3dEf6hIj9k",
+          "bundle": "com.example.cricket",
+          "version": "4.2.0"
+        },
+        "unit": "Unit12345678",
+        "sdk": {
+          "platform": "android",
+          "version": "1.0.0"
+        },
+        "device": {
+          "os": "android",
+          "osVersion": "14",
+          "type": "phone",
+          "screen": {
+            "w": 411,
+            "h": 914
+          },
+          "orientation": "portrait",
+          "lang": ["en-IN", "hi-IN"],
+          "conn": "wifi",
+          "emu": false,
+          "root": false
+        },
+        "install": "abc"
+      }
+    },
+    {
+      "name": "more than 4 native ads",
+      "body": {
+        "v": 1,
+        "app": {
+          "id": "Ab3dEf6hIj9k",
+          "bundle": "com.example.cricket",
+          "version": "4.2.0"
+        },
+        "unit": "Unit12345678",
+        "sdk": {
+          "platform": "android",
+          "version": "1.0.0"
+        },
+        "device": {
+          "os": "android",
+          "osVersion": "14",
+          "type": "phone",
+          "screen": {
+            "w": 411,
+            "h": 914
+          },
+          "orientation": "portrait",
+          "lang": ["en-IN", "hi-IN"],
+          "conn": "wifi",
+          "emu": false,
+          "root": false
+        },
+        "install": "3f1c2a7e-9b4d-4c1e-8f2a-6d5b4c3a2e1f",
+        "count": 5
+      }
+    },
+    {
+      "name": "device type is not phone or tablet",
+      "body": {
+        "v": 1,
+        "app": {
+          "id": "Ab3dEf6hIj9k",
+          "bundle": "com.example.cricket",
+          "version": "4.2.0"
+        },
+        "unit": "Unit12345678",
+        "sdk": {
+          "platform": "android",
+          "version": "1.0.0"
+        },
+        "device": {
+          "os": "android",
+          "osVersion": "14",
+          "type": "tv",
+          "screen": {
+            "w": 411,
+            "h": 914
+          },
+          "orientation": "portrait",
+          "lang": ["en-IN", "hi-IN"],
+          "conn": "wifi",
+          "emu": false,
+          "root": false
+        },
+        "install": "3f1c2a7e-9b4d-4c1e-8f2a-6d5b4c3a2e1f"
+      }
+    },
+    {
+      "name": "unit missing",
+      "body": {
+        "v": 1,
+        "app": {
+          "id": "Ab3dEf6hIj9k",
+          "bundle": "com.example.cricket",
+          "version": "4.2.0"
+        },
+        "sdk": {
+          "platform": "android",
+          "version": "1.0.0"
+        },
+        "device": {
+          "os": "android",
+          "osVersion": "14",
+          "type": "phone",
+          "screen": {
+            "w": 411,
+            "h": 914
+          },
+          "orientation": "portrait",
+          "lang": ["en-IN", "hi-IN"],
+          "conn": "wifi",
+          "emu": false,
+          "root": false
+        },
+        "install": "3f1c2a7e-9b4d-4c1e-8f2a-6d5b4c3a2e1f"
+      }
+    }
+  ]
+}

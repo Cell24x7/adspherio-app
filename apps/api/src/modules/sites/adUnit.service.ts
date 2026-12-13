@@ -1,12 +1,20 @@
 /** Ad units and their tag code (PUB-04, plan 05 P7–P9). */
 import {
+  APP_BANNER_SIZES,
+  APP_INTERSTITIAL_SIZES,
   AdFormat,
   AdUnitStatus,
+  NativeLayout,
+  NoFillBehavior,
+  SDK_DISTRIBUTION,
+  SDK_VERSIONS,
   SiteStatus,
   VideoPlacement,
   getAdSize,
   sanitiseNativeCss,
   type AdUnitInfo,
+  type AppPlatform,
+  type AppUnitCode,
   type NativeUnitConfig,
   type VideoUnitConfig,
   type adUnitRequestSchema,
@@ -24,7 +32,8 @@ import { getSettings } from '@/modules/settings/settings.service';
 
 import { AdUnitModel, type AdUnit } from './adUnit.model';
 import { refreshInterestReview } from './interestReview';
-import { ownSite } from './site.service';
+import type { Site } from './site.model';
+import { isApp, ownSite } from './site.service';
 
 /** Sites where units can be created (code can go live before approval; nothing serves until then). */
 const UNIT_SITE_STATUSES: readonly SiteStatus[] = [SiteStatus.PendingApproval, SiteStatus.Approved];
@@ -42,10 +51,110 @@ export function tagCode(
   domain: string,
 ): AdUnitInfo['code'] {
   return {
+    kind: 'web',
     siteScript: `<script async src="${env.AD_TAG_URL}" data-site="${sitePublicId}"></script>`,
     unitDiv: `<div class="adspherio-unit" data-unit="${unit.publicId}"></div>`,
     testUrl: `https://${domain}/?adspherio_test=1`,
     vastUrl: isInstream(unit) ? vastTagUrl(unit.publicId) : null,
+  };
+}
+
+/** The banner size constant of the SDKs (K3): `BANNER_320x50` and so on. */
+const sdkSize = (unit: Pick<AdUnit, 'sizes'>) => {
+  const size = unit.sizes[0];
+  return size ? `BANNER_${String(size.width)}x${String(size.height)}` : 'BANNER_320x50';
+};
+
+/**
+ * The SDK snippets of an app unit (plan 15 U8): Gradle and Kotlin for Android, Swift Package
+ * Manager or CocoaPods and Swift for iOS, with the app id and unit id. The app key is not here:
+ * it is on the app page (R4), so `YOUR_APP_KEY` marks where it goes.
+ */
+export function appCode(
+  appPublicId: string,
+  platform: AppPlatform,
+  unit: Pick<AdUnit, 'publicId' | 'format' | 'sizes' | 'interstitial'>,
+): AppUnitCode {
+  const id = unit.publicId;
+  const version = SDK_VERSIONS[platform].latest;
+  const interstitial = Boolean(unit.interstitial);
+  let kotlinUnit: string;
+  let swiftUnit: string;
+  if (interstitial) {
+    kotlinUnit = [
+      `InterstitialAd.load(this, "${id}", object : InterstitialAdListener {`,
+      '    override fun onLoaded(ad: InterstitialAd) {',
+      '        // Show it at a natural break, never as the app opens.',
+      '        ad.show(this@MainActivity)',
+      '    }',
+      '    override fun onFailed(error: AdError) {}',
+      '})',
+    ].join('\n');
+    swiftUnit = [
+      `InterstitialAd.load(unitId: "${id}", delegate: self)`,
+      '',
+      '// AdspherioAdDelegate',
+      'func adLoaded(_ ad: Ad) {',
+      '    // Show it at a natural break, never as the app opens.',
+      '    (ad as? InterstitialAd)?.show(from: self)',
+      '}',
+    ].join('\n');
+  } else if (unit.format === AdFormat.Native) {
+    kotlinUnit = [
+      `NativeAdLoader(this, "${id}").load(1, object : NativeAdListener {`,
+      '    override fun onLoaded(ads: List<NativeAd>) {',
+      '        // Fill your NativeAdView (with its AdLabelView) and call setNativeAd(ad).',
+      '        nativeAdView.setNativeAd(ads.first())',
+      '    }',
+      '    override fun onFailed(error: AdError) {}',
+      '})',
+    ].join('\n');
+    swiftUnit = [
+      `let loader = NativeAdLoader(unitId: "${id}")`,
+      'loader.load(count: 1) { result in',
+      '    // Fill your NativeAdView (with its AdLabelView) and set its nativeAd.',
+      '    if case .success(let ads) = result { nativeAdView.nativeAd = ads.first }',
+      '}',
+    ].join('\n');
+  } else if (unit.format === AdFormat.Video) {
+    kotlinUnit = [
+      `val video = VideoAdView(this, "${id}")`,
+      'container.addView(video)',
+      'video.load()',
+    ].join('\n');
+    swiftUnit = [
+      `let video = VideoAdView(unitId: "${id}")`,
+      'container.addSubview(video)',
+      'video.load()',
+    ].join('\n');
+  } else {
+    kotlinUnit = [
+      `val banner = BannerView(this, "${id}", AdSize.${sdkSize(unit)})`,
+      'container.addView(banner)',
+      'banner.load()',
+    ].join('\n');
+    swiftUnit = [
+      `let banner = BannerView(unitId: "${id}", size: .${sdkSize(unit).replace('BANNER_', 'banner')})`,
+      'container.addSubview(banner)',
+      'banner.load()',
+    ].join('\n');
+  }
+  return {
+    kind: 'app',
+    platform,
+    gradle: `implementation("${SDK_DISTRIBUTION.mavenArtifact}:${version}")`,
+    kotlinInit: [
+      '// In Application.onCreate()',
+      `Adspherio.initialize(this, "${appPublicId}", "YOUR_APP_KEY", AdspherioConfig())`,
+    ].join('\n'),
+    kotlinUnit,
+    spm: `.package(url: "${SDK_DISTRIBUTION.swiftPackageUrl}", from: "${version}")`,
+    podfile: `pod '${SDK_DISTRIBUTION.podName}', :git => '${SDK_DISTRIBUTION.swiftPackageUrl}.git', :tag => '${version}'`,
+    swiftInit: [
+      '// In application(_:didFinishLaunchingWithOptions:)',
+      `Adspherio.initialize(appId: "${appPublicId}", appKey: "YOUR_APP_KEY")`,
+    ].join('\n'),
+    swiftUnit,
   };
 }
 
@@ -93,10 +202,9 @@ export function nativeOf(unit: Pick<AdUnit, 'native'>): AdUnitInfo['native'] {
   };
 }
 
-function toInfo(
-  unit: AdUnit & { createdAt?: Date },
-  site: { publicId: string; domain: string },
-): AdUnitInfo {
+type UnitSite = Pick<Site, 'publicId' | 'domain' | 'kind' | 'app'>;
+
+export function toInfo(unit: AdUnit & { createdAt?: Date }, site: UnitSite): AdUnitInfo {
   return {
     id: unit._id.toString(),
     siteId: unit.siteId.toString(),
@@ -113,9 +221,15 @@ function toInfo(
     interests: unit.interests ?? [],
     native: nativeOf(unit),
     video: videoOf(unit),
+    interstitial: unit.interstitial
+      ? { minIntervalSeconds: unit.interstitial.minIntervalSeconds }
+      : null,
     lastImpressionAt: unit.lastImpressionAt?.toISOString() ?? null,
     createdAt: (unit.createdAt ?? new Date(0)).toISOString(),
-    code: tagCode(site.publicId, unit, site.domain),
+    code:
+      isApp(site) && site.app
+        ? appCode(site.publicId, site.app.platform, unit)
+        : tagCode(site.publicId, unit, site.domain ?? ''),
   };
 }
 
@@ -172,6 +286,72 @@ function toDoc(input: UnitInput) {
 const videoDocOf = (input: UnitInput) =>
   input.format === AdFormat.Video ? videoDoc(input.video) : undefined;
 
+const APP_BANNER_KEYS: ReadonlySet<string> = new Set(APP_BANNER_SIZES);
+const INTERSTITIAL_KEYS: ReadonlySet<string> = new Set(APP_INTERSTITIAL_SIZES);
+
+/**
+ * Units of apps and websites follow different rules (plan 15 U1–U6). Apps: the four app banner
+ * sizes, interstitials (banner with the four app-only sizes, or video), native without CSS or a
+ * heading (stored as in-feed), outstream video only, and no fill is always `collapse`. Websites:
+ * no app-only sizes and no interstitials. Returns the input to store.
+ */
+function unitInputFor(site: UnitSite, input: UnitInput): UnitInput {
+  if (!isApp(site)) {
+    const appOnly = input.sizes.filter((key) => getAdSize(key)?.appOnly);
+    if (appOnly.length > 0)
+      throw badRequest('Interstitial sizes show only in apps', [
+        { path: 'sizes', message: `${appOnly.join(', ')} only shows in apps` },
+      ]);
+    if (input.interstitial)
+      throw badRequest('Interstitials are for apps', [
+        { path: 'interstitial', message: 'Only app units can be interstitials' },
+      ]);
+    return input;
+  }
+  if (input.noFill.behavior !== NoFillBehavior.Collapse)
+    throw badRequest('App units collapse when there is no ad', [
+      { path: 'noFill.behavior', message: 'Only "collapse" in apps' },
+    ]);
+  if (input.format === AdFormat.Video && input.video?.placement === VideoPlacement.Instream)
+    throw badRequest('Video in your own player is not available in apps yet', [
+      { path: 'video.placement', message: 'Choose video in the app (outstream)' },
+    ]);
+  if (input.format === AdFormat.Native) {
+    if (input.native?.css || input.native?.title)
+      throw badRequest('App native ads use your own views', [
+        { path: 'native', message: 'No CSS or heading in apps' },
+      ]);
+    return input.native
+      ? { ...input, native: { ...input.native, layout: NativeLayout.InFeed } }
+      : input;
+  }
+  if (input.interstitial && input.format === AdFormat.Banner) {
+    const wrong = input.sizes.filter((key) => !INTERSTITIAL_KEYS.has(key));
+    if (wrong.length > 0)
+      throw badRequest('Interstitials use the four interstitial sizes', [
+        { path: 'sizes', message: `${wrong.join(', ')} is not an interstitial size` },
+      ]);
+    return { ...input, sizes: [...APP_INTERSTITIAL_SIZES] };
+  }
+  if (input.format === AdFormat.Banner) {
+    const wrong = input.sizes.filter((key) => !APP_BANNER_KEYS.has(key));
+    if (wrong.length > 0)
+      throw badRequest('Choose app banner sizes', [
+        {
+          path: 'sizes',
+          message: `${wrong.join(', ')} cannot be used in apps (${APP_BANNER_SIZES.join(', ')})`,
+        },
+      ]);
+  }
+  return input;
+}
+
+/** The interstitial settings to store (app banner or video units), or undefined. */
+const interstitialDocOf = (input: UnitInput) =>
+  input.interstitial && (input.format === AdFormat.Banner || input.format === AdFormat.Video)
+    ? { minIntervalSeconds: input.interstitial.minIntervalSeconds }
+    : undefined;
+
 export async function listUnits(
   publisherId: string,
   siteId: string,
@@ -190,10 +370,12 @@ export async function listUnits(
 export async function createUnit(
   publisherId: string,
   siteId: string,
-  input: UnitInput,
+  raw: UnitInput,
   ctx: RequestContext,
 ): Promise<AdUnitInfo> {
   const site = await ownSite(publisherId, siteId);
+  const input = unitInputFor(site, raw);
+  const interstitial = interstitialDocOf(input);
   // Native ads switched off (plan 14 S7): no new native units.
   if (input.format === AdFormat.Native && !(await getSettings('business')).nativeAdsEnabled)
     throw badRequest('Native ads are not available right now', [
@@ -208,7 +390,9 @@ export async function createUnit(
   if (!UNIT_SITE_STATUSES.includes(site.status)) {
     throw badRequest(
       site.status === SiteStatus.PendingVerification
-        ? 'Verify the website before creating ad units'
+        ? isApp(site)
+          ? 'Verify the app before creating ad units'
+          : 'Verify the website before creating ad units'
         : 'Ad units cannot be added to this website',
     );
   }
@@ -219,6 +403,7 @@ export async function createUnit(
     status: AdUnitStatus.Active,
     ...toDoc(input),
     ...(video ? { video } : {}),
+    ...(interstitial ? { interstitial } : {}),
   });
   await audit(ctx, {
     action: 'ad_unit.create',
@@ -230,6 +415,7 @@ export async function createUnit(
       interests: [...unit.interests],
       ...(unit.native ? { native: nativeOf(unit) } : {}),
       ...(unit.format === AdFormat.Video ? { video: videoOf(unit) } : {}),
+      ...(interstitial ? { interstitial } : {}),
     },
   });
   // Hand-set interests far from the site's topics are marked for admin review (review L7).
@@ -251,13 +437,24 @@ async function ownUnit(publisherId: string, unitId: string) {
 export async function updateUnit(
   publisherId: string,
   unitId: string,
-  input: UnitInput,
+  raw: UnitInput,
   ctx: RequestContext,
 ): Promise<AdUnitInfo> {
   const { unit, site } = await ownUnit(publisherId, unitId);
   if (unit.status === AdUnitStatus.Archived) throw badRequest('This ad unit is archived');
-  if (input.format !== unit.format)
+  if (raw.format !== unit.format)
     throw badRequest('The format of an ad unit cannot change. Create a new unit instead.');
+  // Full screen or not is fixed, like the format (plan 15 U3). Left out on edit = unchanged.
+  const keepInterstitial =
+    raw.interstitial === undefined && unit.interstitial
+      ? { minIntervalSeconds: unit.interstitial.minIntervalSeconds }
+      : raw.interstitial;
+  if (Boolean(keepInterstitial) !== Boolean(unit.interstitial))
+    throw badRequest('A unit cannot become or stop being an interstitial. Create a new unit.', [
+      { path: 'interstitial', message: 'Fixed after the unit is created' },
+    ]);
+  const input = unitInputFor(site, { ...raw, interstitial: keepInterstitial ?? null });
+  const interstitial = interstitialDocOf(input);
   // Where a video plays is fixed, like the format (plan 14 Answers): a new unit is needed.
   const video = videoDocOf(input);
   const wasInstream = isInstream(unit);
@@ -265,7 +462,11 @@ export async function updateUnit(
     throw badRequest('Where the video plays cannot change. Create a new unit instead.', [
       { path: 'video.placement', message: 'Fixed after the unit is created' },
     ]);
-  const doc = { ...toDoc(input), ...(video ? { video } : {}) };
+  const doc = {
+    ...toDoc(input),
+    ...(video ? { video } : {}),
+    ...(interstitial ? { interstitial } : {}),
+  };
   // `noFill` is set as a whole: it has `fallbackHtml` only for `fallback_html`, so the old HTML goes
   // with any other behaviour. (Unsetting `noFill.fallbackHtml` beside it was a path conflict that
   // made every such edit fail.)

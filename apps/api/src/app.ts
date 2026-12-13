@@ -21,6 +21,7 @@ import {
 import { healthRouter } from '@/modules/health/health.routes';
 import { paymentWebhookRouter } from '@/modules/payments/webhook.routes';
 import { serveLocalConv, serveLocalTag } from '@/modules/serving/localTag';
+import { appAdRouter } from '@/modules/serving/app.routes';
 import { adServerRouter } from '@/modules/serving/serving.routes';
 import { conversionPostbackRouter } from '@/modules/conversions/conversion.routes';
 import { createApiRouter } from '@/routes';
@@ -147,6 +148,8 @@ export function createApp(options: AppOptions = {}): Express {
   if (servesApp) app.use('/api/v1/payments/webhooks', paymentWebhookRouter);
   // Signed conversion postbacks (CNV-02) need the raw body too.
   if (servesAds) app.use(`${AD_SERVER_PATH}/conv/postback`, conversionPostbackRouter);
+  // The SDKs' calls are signed over the exact body bytes (plan 15 R4), so they come before it too.
+  if (servesAds) app.use(`${AD_SERVER_PATH}/app`, appAdRouter);
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 

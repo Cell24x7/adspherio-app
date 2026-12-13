@@ -26,6 +26,17 @@ export const PlacementType = {
 export type PlacementType = (typeof PlacementType)[keyof typeof PlacementType];
 export const PlacementTypeSchema = z.enum(PlacementType);
 
+/**
+ * Where a campaign may show (plan 15 R18): websites, apps or both. A campaign saved without a
+ * choice shows on websites only, so running campaigns never move into apps unasked.
+ */
+export const InventoryChannel = {
+  Web: 'web',
+  App: 'app',
+} as const;
+export type InventoryChannel = (typeof InventoryChannel)[keyof typeof InventoryChannel];
+export const InventoryChannelSchema = z.enum(InventoryChannel);
+
 /** How fast the daily budget is spent. */
 export const DeliveryPacing = {
   Even: 'even',

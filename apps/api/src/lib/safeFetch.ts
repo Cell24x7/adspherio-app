@@ -103,6 +103,8 @@ export interface SafeFetchOptions {
   isAllowedAddress?: (address: string) => boolean;
   /** Allow a non-default port (tests only). */
   allowAnyPort?: boolean;
+  /** The Accept header (default: HTML, then text). */
+  accept?: string;
 }
 
 export interface SafeResponse {
@@ -110,6 +112,8 @@ export interface SafeResponse {
   url: string;
   headers: http.IncomingHttpHeaders;
   body: string;
+  /** The body as bytes (images, plan 15 P5). */
+  bytes?: Buffer;
 }
 
 const USER_AGENT = 'AdspherioBot/1.0 (+https://adspherio.com/bot; site verification)';
@@ -145,6 +149,7 @@ function requestOnce(
   target: { address: string; family: 4 | 6 },
   timeoutMs: number,
   maxBytes: number,
+  accept: string,
 ): Promise<SafeResponse> {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
@@ -155,7 +160,7 @@ function requestOnce(
         port: url.port || undefined,
         path: `${url.pathname}${url.search}`,
         method: 'GET',
-        headers: { 'User-Agent': USER_AGENT, Accept: 'text/html,text/plain;q=0.9,*/*;q=0.5' },
+        headers: { 'User-Agent': USER_AGENT, Accept: accept },
         // Connect to the address we checked, whatever DNS says now.
         lookup: (_hostname, opts, callback) => {
           if ((opts as { all?: boolean }).all)
@@ -177,14 +182,16 @@ function requestOnce(
           }
           chunks.push(chunk);
         });
-        response.on('end', () =>
+        response.on('end', () => {
+          const bytes = Buffer.concat(chunks);
           resolve({
             status: response.statusCode ?? 0,
             url: url.toString(),
             headers: response.headers,
-            body: Buffer.concat(chunks).toString('utf8'),
-          }),
-        );
+            body: bytes.toString('utf8'),
+            bytes,
+          });
+        });
         response.on('error', reject);
       },
     );
@@ -236,7 +243,13 @@ export async function safeFetch(
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new SafeFetchError('The site took too long to answer', 'timeout');
     const target = await resolveSafely(url.hostname.replace(/^\[|\]$/g, ''), settings);
-    const response = await requestOnce(url, target, remaining, settings.maxBytes);
+    const response = await requestOnce(
+      url,
+      target,
+      remaining,
+      settings.maxBytes,
+      options.accept ?? 'text/html,text/plain;q=0.9,*/*;q=0.5',
+    );
     const location = response.headers.location;
     if (response.status >= 300 && response.status < 400 && location) {
       if (hop >= settings.maxRedirects)

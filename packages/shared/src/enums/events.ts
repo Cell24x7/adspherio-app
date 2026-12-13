@@ -44,6 +44,19 @@ export const InvalidTrafficReason = {
   EventTooFast: 'event_too_fast',
   /** Billed, then reversed by an admin after review (FRD-05). */
   AdminReversal: 'admin_reversal',
+  /**
+   * Apps (plan 15 R15): an app's token sent through the web tag's endpoints, a web token sent
+   * through the SDK's, or another bundle or install than the ad was served to.
+   */
+  AppMismatch: 'app_mismatch',
+  /** An emulator, while the fraud setting `blockEmulators` is on (plan 15 F2). */
+  Emulator: 'emulator',
+  /** A rooted or jailbroken phone, only while `blockRootedDevices` is on (plan 15 F4). */
+  RootedDevice: 'rooted_device',
+  /** More clicks from one app install in an hour than `maxClicksPerInstallPerHour` (F3). */
+  InstallRateLimit: 'install_rate_limit',
+  /** An interstitial shown sooner after the last one than the unit allows (plan 15 R13). */
+  InterstitialTooOften: 'interstitial_too_often',
 } as const;
 export type InvalidTrafficReason = (typeof InvalidTrafficReason)[keyof typeof InvalidTrafficReason];
 export const InvalidTrafficReasonSchema = z.enum(InvalidTrafficReason);

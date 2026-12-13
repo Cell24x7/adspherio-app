@@ -3,6 +3,8 @@
  * advertisers see their own campaigns, publishers their own sites, admins everything.
  */
 import {
+  APP_PLATFORM_LABELS,
+  CHANNEL_LABELS,
   GOAL_GROUP_BYS,
   HOURLY_GROUP_BYS,
   MAX_HOURLY_DAYS,
@@ -121,8 +123,39 @@ function groupKey(groupBy: ReportGroupBy): unknown {
     case 'unitType':
       // Grouped by ad unit first; the unit's kind is looked up afterwards.
       return '$adUnitId';
+    case 'channel':
+      // Grouped by site first; the site's kind (website or app) is looked up afterwards.
+      return '$siteId';
   }
 }
+
+/**
+ * Websites or apps (plan 15 R19): regroup the per-site rows by the site's kind. Sites saved before
+ * M13 (no kind) are websites; removed sites are `unknown`, so the rows still add up.
+ */
+const viaSite = (sums: Record<string, unknown>): PipelineStage[] => [
+  {
+    $lookup: {
+      from: 'sites',
+      localField: '_id',
+      foreignField: '_id',
+      pipeline: [{ $project: { kind: 1 } }],
+      as: 'site',
+    },
+  },
+  {
+    $group: {
+      _id: {
+        $cond: [
+          { $eq: [{ $size: '$site' }, 0] },
+          'unknown',
+          { $ifNull: [{ $first: '$site.kind' }, 'web'] },
+        ],
+      },
+      ...Object.fromEntries(Object.keys(sums).map((key) => [key, { $sum: `$${key}` }])),
+    },
+  },
+];
 
 /**
  * Unit kinds live on the ad unit (plan 14 V21): regroup the per-unit rows by banner, native, video
@@ -135,7 +168,7 @@ const viaUnit = (sums: Record<string, unknown>): PipelineStage[] => [
       from: 'adUnits',
       localField: '_id',
       foreignField: '_id',
-      pipeline: [{ $project: { format: 1, placement: '$video.placement' } }],
+      pipeline: [{ $project: { format: 1, placement: '$video.placement', interstitial: 1 } }],
       as: 'unit',
     },
   },
@@ -144,6 +177,11 @@ const viaUnit = (sums: Record<string, unknown>): PipelineStage[] => [
       _id: {
         $switch: {
           branches: [
+            // App interstitials, image or video (plan 15 U7).
+            {
+              case: { $gt: [{ $size: { $ifNull: ['$unit.interstitial', []] } }, 0] },
+              then: UnitType.Interstitial,
+            },
             { case: { $eq: [{ $first: '$unit.format' }, 'banner'] }, then: UnitType.Banner },
             { case: { $eq: [{ $first: '$unit.format' }, 'native'] }, then: UnitType.Native },
             {
@@ -350,10 +388,34 @@ export async function labelsFor(
       );
       break;
     case 'site':
+      // Apps are "Name (Android)" or "Name (iOS)" (plan 15 R19).
       fill(
         await SiteModel.aggregate([
           { $match: { _id: { $in: ids } } },
-          { $project: { label: '$domain' } },
+          {
+            $project: {
+              label: {
+                $cond: [
+                  { $eq: ['$kind', 'app'] },
+                  {
+                    $concat: [
+                      '$name',
+                      ' (',
+                      {
+                        $cond: [
+                          { $eq: ['$app.platform', 'ios'] },
+                          APP_PLATFORM_LABELS.ios,
+                          APP_PLATFORM_LABELS.android,
+                        ],
+                      },
+                      ')',
+                    ],
+                  },
+                  '$domain',
+                ],
+              },
+            },
+          },
         ]),
       );
       break;
@@ -426,6 +488,13 @@ export async function labelsFor(
     case 'unitType':
       for (const key of keys)
         map.set(key, UNIT_TYPE_LABELS[key as keyof typeof UNIT_TYPE_LABELS] ?? 'Removed ad unit');
+      break;
+    case 'channel':
+      for (const key of keys)
+        map.set(
+          key,
+          CHANNEL_LABELS[key as keyof typeof CHANNEL_LABELS] ?? 'Removed website or app',
+        );
       break;
     case 'pricingModel':
       for (const key of keys)
@@ -602,6 +671,7 @@ export async function runReport(
       ? viaCampaign(query.groupBy, sums)
       : []),
     ...(query.groupBy === 'unitType' ? viaUnit(sums) : []),
+    ...(query.groupBy === 'channel' ? viaSite(sums) : []),
     ...(query.groupBy === 'pincode' ? [foldSmallPincodes(sums)] : []),
     ...(await goalOverride(query, match)),
     {

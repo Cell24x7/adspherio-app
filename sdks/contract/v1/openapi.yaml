@@ -1,0 +1,132 @@
+# Adspherio SDK contract v1 (plan 15 C2). Written by hand; the request and response bodies are the
+# JSON Schemas next to this file, generated from packages/shared/src/schemas/sdk.ts
+# (`pnpm --filter @adspherio/shared sdk:contract`). Test vectors are in ./vectors.
+openapi: 3.1.0
+info:
+  title: Adspherio SDK API
+  version: 1.0.0
+  description: >-
+    The calls the Adspherio Android and iOS SDKs make. Every call is signed with the app key
+    (headers below); see vectors/signatures.json. Unknown fields are ignored in both directions.
+    Clicks are not API calls: the SDK opens the ad's `clickUrl` in the browser after a real tap.
+servers:
+  - url: https://ads.adspherio.com
+    description: Production ad server
+  - url: http://localhost:4000
+    description: Local development (Android emulator - http://10.0.2.2:4000)
+components:
+  parameters:
+    App:
+      name: X-Adspherio-App
+      in: header
+      required: false
+      description: The app's public id; when sent it must equal the app id in the body.
+      schema:
+        type: string
+    Timestamp:
+      name: X-Adspherio-Ts
+      in: header
+      required: true
+      description: Milliseconds since 1970, corrected by the offset learned from `serverTime`.
+      schema:
+        type: string
+        pattern: '^\d{10,16}$'
+    Signature:
+      name: X-Adspherio-Sig
+      in: header
+      required: true
+      description: >-
+        base64url (no padding) of HMAC-SHA256(app key as UTF-8 bytes, ts + "\n" + METHOD + "\n" +
+        path + "\n" + lowercase hex SHA-256 of the exact body bytes). Not needed for the public test
+        app `adsp-test-app`.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{43}$'
+paths:
+  /ad/v1/app/init:
+    post:
+      summary: Server time and the app's settings (once per app start and every hour)
+      parameters:
+        - $ref: '#/components/parameters/App'
+        - $ref: '#/components/parameters/Timestamp'
+        - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './init-request.schema.json'
+      responses:
+        '200':
+          description: Settings (`ok` true), or a setup problem (`ok` false)
+          content:
+            application/json:
+              schema:
+                $ref: './init-response.schema.json'
+        '400':
+          description: The body does not match the contract (`bad_request`)
+          content:
+            application/json:
+              schema:
+                $ref: './init-response.schema.json'
+        '401':
+          description: >-
+            `bad_signature`, or `clock_skew`: fix the clock offset from `serverTime` and retry once
+          content:
+            application/json:
+              schema:
+                $ref: './init-response.schema.json'
+        '429':
+          description: Too many init calls from this IP
+  /ad/v1/app/request:
+    post:
+      summary: One ad for a unit
+      parameters:
+        - $ref: '#/components/parameters/App'
+        - $ref: '#/components/parameters/Timestamp'
+        - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './ad-request.schema.json'
+      responses:
+        '200':
+          description: An ad (`fill` true) or no ad (`fill` false with a reason)
+          content:
+            application/json:
+              schema:
+                $ref: './ad-response.schema.json'
+        '400':
+          description: The body does not match the contract (`bad_request`)
+          content:
+            application/json:
+              schema:
+                $ref: './ad-response.schema.json'
+        '401':
+          description: >-
+            `bad_signature`, or `clock_skew`: fix the clock offset from `serverTime` and retry once
+          content:
+            application/json:
+              schema:
+                $ref: './ad-response.schema.json'
+  /ad/v1/app/events:
+    post:
+      summary: Events of shown ads (up to 20 per batch)
+      description: >-
+        Always answered 204 at once. Retry with backoff only on network errors, 5xx and 429; the
+        server drops duplicates, so retries are safe.
+      parameters:
+        - $ref: '#/components/parameters/App'
+        - $ref: '#/components/parameters/Timestamp'
+        - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './events-request.schema.json'
+      responses:
+        '204':
+          description: Received

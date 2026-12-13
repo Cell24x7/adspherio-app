@@ -1,0 +1,55 @@
+{
+  "algorithm": "base64url(HMAC-SHA256(key as UTF-8 bytes, ts + \"\\n\" + METHOD + \"\\n\" + path + \"\\n\" + lowercase hex SHA-256 of the body bytes)), no padding",
+  "headers": {
+    "app": "X-Adspherio-App",
+    "timestamp": "X-Adspherio-Ts",
+    "signature": "X-Adspherio-Sig"
+  },
+  "maxClockSkewMs": 600000,
+  "cases": [
+    {
+      "name": "init",
+      "key": "testkeytestkeytestkeytestkeytestkeytestkey",
+      "timestampMs": "1765000000000",
+      "method": "POST",
+      "path": "/ad/v1/app/init",
+      "body": "{\"v\":1,\"app\":{\"id\":\"Ab3dEf6hIj9k\",\"bundle\":\"com.example.cricket\",\"version\":\"4.2.0\"},\"sdk\":{\"platform\":\"android\",\"version\":\"1.0.0\"},\"device\":{\"os\":\"android\",\"osVersion\":\"14\",\"type\":\"phone\",\"screen\":{\"w\":411,\"h\":914},\"orientation\":\"portrait\",\"lang\":[\"en-IN\",\"hi-IN\"],\"conn\":\"wifi\",\"emu\":false,\"root\":false},\"install\":\"3f1c2a7e-9b4d-4c1e-8f2a-6d5b4c3a2e1f\"}",
+      "bodySha256": "c9fffdfe237a0074b769b32aa9512d6f11bd45432b013b0040b2903d58f6d5c3",
+      "signingString": "1765000000000\nPOST\n/ad/v1/app/init\nc9fffdfe237a0074b769b32aa9512d6f11bd45432b013b0040b2903d58f6d5c3",
+      "signature": "pqU6qTdHJsSKn56y8Yev8lzrGepF0SHV51YeDiqG8JM"
+    },
+    {
+      "name": "request",
+      "key": "testkeytestkeytestkeytestkeytestkeytestkey",
+      "timestampMs": "1765000001234",
+      "method": "POST",
+      "path": "/ad/v1/app/request",
+      "body": "{\"v\":1,\"app\":{\"id\":\"Ab3dEf6hIj9k\",\"bundle\":\"com.example.cricket\",\"version\":\"4.2.0\"},\"unit\":\"Unit12345678\",\"sdk\":{\"platform\":\"android\",\"version\":\"1.0.0\"},\"device\":{\"os\":\"android\",\"osVersion\":\"14\",\"type\":\"phone\",\"screen\":{\"w\":411,\"h\":914},\"orientation\":\"portrait\",\"lang\":[\"en-IN\",\"hi-IN\"],\"conn\":\"wifi\",\"emu\":false,\"root\":false},\"install\":\"3f1c2a7e-9b4d-4c1e-8f2a-6d5b4c3a2e1f\",\"slot\":{\"w\":320,\"h\":50}}",
+      "bodySha256": "6951a8a96a3332ef692f96448cf1a86744b64e9e763925c4277d7974d70b693f",
+      "signingString": "1765000001234\nPOST\n/ad/v1/app/request\n6951a8a96a3332ef692f96448cf1a86744b64e9e763925c4277d7974d70b693f",
+      "signature": "fd-Vk913px3RpCaCZXiQ3yKIc_vAWfnry9-b0unCrMg"
+    },
+    {
+      "name": "events with non-ASCII text",
+      "key": "testkeytestkeytestkeytestkeytestkeytestkey",
+      "timestampMs": "1765000060000",
+      "method": "POST",
+      "path": "/ad/v1/app/events",
+      "body": "{\"v\":1,\"app\":\"Ab3dEf6hIj9k\",\"bundle\":\"com.example.cricket\",\"install\":\"3f1c2a7e-9b4d-4c1e-8f2a-6d5b4c3a2e1f\",\"sdk\":{\"platform\":\"android\",\"version\":\"1.0.0\"},\"emu\":false,\"root\":false,\"e\":[{\"t\":\"eyJpIjoiZXhhbXBsZSJ9.c2lnbmF0dXJlLW9mLWV4YW1wbGU\",\"y\":\"rendered\"}],\"note\":\"ऐप ₹\"}",
+      "bodySha256": "eb19d3b2d61b37625a2c674cb11e8ca22df08bb3b791c229d6fc757fd3e1c744",
+      "signingString": "1765000060000\nPOST\n/ad/v1/app/events\neb19d3b2d61b37625a2c674cb11e8ca22df08bb3b791c229d6fc757fd3e1c744",
+      "signature": "SyGCr2gTDoNHs5LN31Fa_aOw1H0zkxKPojKxlM4DKQw"
+    },
+    {
+      "name": "empty body",
+      "key": "testkeytestkeytestkeytestkeytestkeytestkey",
+      "timestampMs": "1765000000000",
+      "method": "POST",
+      "path": "/ad/v1/app/events",
+      "body": "",
+      "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signingString": "1765000000000\nPOST\n/ad/v1/app/events\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "L6yJg-6Mb-f-8votQbtImcj7JbRht8ookPVqakuaZhs"
+    }
+  ]
+}

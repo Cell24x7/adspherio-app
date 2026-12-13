@@ -694,7 +694,7 @@ function AdUnits({ site }: { site: SiteInfo }) {
       cell: (row) =>
         row.status === 'archived' ? null : (
           <Button size="sm" variant="ghost" onClick={() => setCode(row)}>
-            <Code2 /> {row.code.vastUrl ? 'Get VAST tag' : 'Get code'}
+            <Code2 /> {row.code.kind === 'web' && row.code.vastUrl ? 'Get VAST tag' : 'Get code'}
           </Button>
         ),
     },

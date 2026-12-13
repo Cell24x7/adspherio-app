@@ -95,6 +95,12 @@ export const businessSettingsSchema = z
      * Outstream video is not affected.
      */
     instreamVideoEnabled: z.boolean().default(true),
+    /**
+     * Publisher apps and the SDKs (M13, plan 15 P15). Off (the default until the SDKs can be
+     * downloaded): apps cannot be added and `/ad/v1/app/*` answers `apps_disabled` (the public
+     * test ids still fill). Apps already added stay and can be edited.
+     */
+    appsEnabled: z.boolean().default(false),
   })
   .refine((value) => value.maxTopupPaise >= value.minTopupPaise, {
     path: ['maxTopupPaise'],
@@ -195,6 +201,20 @@ export const fraudSettingsSchema = z.object({
   blockDatacenterIps: z.boolean().default(true),
   ctrAlertPercent: z.number().min(0.1).max(100).default(10),
   ivtAlertPercent: z.number().min(1).max(100).default(20),
+  /** Apps (plan 15 F2): emulators get no paid ad and their events are invalid `emulator`. */
+  blockEmulators: z.boolean().default(true),
+  /** Apps (F4): off = rooted or jailbroken phones are only flagged (common among real users). */
+  blockRootedDevices: z.boolean().default(false),
+  /**
+   * Apps (R16): an app event from another IP than the ad was served to is flagged; while this is
+   * on it is still billed when the install matches (phones move between Wi-Fi and mobile data).
+   */
+  billAppIpMismatch: z.boolean().default(true),
+  /** Apps (F3): ad requests per install per minute and clicks per install per hour. */
+  maxAdRequestsPerInstallPerMinute: count(1, 10_000).default(30),
+  maxClicksPerInstallPerHour: count(1, 1_000).default(10),
+  /** Apps (F3): new install ids per IP per hour; high, as Indian mobile networks share IPs. */
+  maxNewInstallsPerIpPerHour: count(1, 1_000_000).default(100),
 });
 export type FraudSettings = z.output<typeof fraudSettingsSchema>;
 
@@ -235,5 +255,7 @@ export const publicConfigSchema = z.object({
    */
   nativeAdsEnabled: z.boolean(),
   instreamVideoEnabled: z.boolean(),
+  /** Publisher apps (plan 15 P15): the panel shows "Apps" only while it is on. */
+  appsEnabled: z.boolean(),
 });
 export type PublicConfig = z.infer<typeof publicConfigSchema>;

@@ -6,6 +6,7 @@ import {
   DeviceType,
   GeoLevel,
   INTEREST_SLUGS,
+  InventoryChannel,
   OperatingSystem,
   PlacementType,
   PricingModel,
@@ -93,6 +94,14 @@ const campaignSchema = new Schema(
            */
           videoPlacements: {
             type: [{ type: String, enum: Object.values(VideoPlacement) }],
+            default: undefined,
+          },
+          /**
+           * Websites, apps or both (plan 15 R18). Missing (campaigns saved before M13) = websites
+           * only, so running campaigns never move into apps unasked.
+           */
+          channels: {
+            type: [{ type: String, enum: Object.values(InventoryChannel) }],
             default: undefined,
           },
         },

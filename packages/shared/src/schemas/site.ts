@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { AD_SIZES } from '../constants/adSizes';
+import { APP_RULES } from '../constants/apps';
 import { INSTREAM_RULES } from '../constants/creativeRules';
 import { MAX_SITE_INTERESTS } from '../constants/interests';
 import { NATIVE_UNIT_RULES } from '../constants/native';
@@ -20,9 +21,13 @@ import {
 } from '../enums/adUnit';
 import { AdFormatSchema } from '../enums/ad';
 import {
+  AppPlatformSchema,
+  AppStoreStatusSchema,
+  SiteKindSchema,
   SiteRejectionReasonSchema,
   SiteStatusSchema,
   VerificationMethodSchema,
+  WebVerificationMethodSchema,
 } from '../enums/site';
 import { sanitiseNativeCss } from '../native/css';
 import { domainSchema, interestSlugSchema } from './common';
@@ -75,7 +80,8 @@ export const updateSiteRequestSchema = z
   .partial();
 export type UpdateSiteRequest = z.input<typeof updateSiteRequestSchema>;
 
-export const verifySiteRequestSchema = z.strictObject({ method: VerificationMethodSchema });
+/** Websites verify with a meta tag, an HTML file or a DNS record; apps only through app-ads.txt. */
+export const verifySiteRequestSchema = z.strictObject({ method: WebVerificationMethodSchema });
 
 /** PUB-05: brand safety controls of one site. */
 export const siteCategoryRulesRequestSchema = z.strictObject({
@@ -88,9 +94,39 @@ export const siteCategoryRulesRequestSchema = z.strictObject({
 });
 export type SiteCategoryRulesRequest = z.input<typeof siteCategoryRulesRequestSchema>;
 
+/**
+ * The store details of an app (plan 15 P2), for the publisher and admins. The app keys are not
+ * here: only the publisher's own app page has them (`appInfoSchema`).
+ */
+export const appDetailsSchema = z.object({
+  platform: AppPlatformSchema,
+  /** Android: the package name. iOS: the numeric App Store id. */
+  storeId: z.string(),
+  /** Android: the package name. iOS: the bundle id from the store (null until read). */
+  bundleId: z.string().nullable(),
+  storeUrl: z.string(),
+  /** Our copy of the store icon (128×128 PNG), never the store's own URL. */
+  iconUrl: z.string().nullable(),
+  developerName: z.string().nullable(),
+  developerUrl: z.string().nullable(),
+  /** The store's genre as written there. */
+  storeGenre: z.string().nullable(),
+  storeStatus: AppStoreStatusSchema,
+  lastLookupAt: z.string().nullable(),
+  /** Device location for targeting (plan 15 R9), only with the person's consent. */
+  shareLocation: z.boolean(),
+});
+export type AppDetails = z.infer<typeof appDetailsSchema>;
+
 export const siteSchema = z.object({
   id: z.string(),
   publicId: z.string(),
+  /** `web` for websites, `app` for apps (plan 15 P1). */
+  kind: SiteKindSchema,
+  /**
+   * Websites: the domain. Apps: the developer domain from the store listing (where app-ads.txt
+   * is checked), or empty while it is not known (P9).
+   */
   domain: z.string(),
   name: z.string(),
   primaryCategory: z.string(),
@@ -131,6 +167,8 @@ export const siteSchema = z.object({
   approvedAt: z.string().nullable(),
   createdAt: z.string(),
   adUnitCount: z.number(),
+  /** Apps only (null for websites). */
+  app: appDetailsSchema.nullable(),
 });
 export type SiteInfo = z.infer<typeof siteSchema>;
 
@@ -146,6 +184,26 @@ export type VerificationResult = z.infer<typeof verificationResultSchema>;
 // --- PUB-04: ad units ---
 
 const sizeKey = z.enum(AD_SIZES.map((size) => size.key) as [string, ...string[]]);
+
+/**
+ * Interstitial settings of an app unit (plan 15 U3): full screen, at most one every
+ * `minIntervalSeconds`. Banner (the four app-only sizes) or video units only.
+ */
+export const interstitialUnitConfigSchema = z.strictObject({
+  minIntervalSeconds: z
+    .number()
+    .int()
+    .min(
+      APP_RULES.interstitialMinIntervalSeconds,
+      `At least ${String(APP_RULES.interstitialMinIntervalSeconds)} seconds`,
+    )
+    .max(
+      APP_RULES.interstitialMaxIntervalSeconds,
+      `At most ${String(APP_RULES.interstitialMaxIntervalSeconds)} seconds`,
+    )
+    .default(APP_RULES.interstitialDefaultIntervalSeconds),
+});
+export type InterstitialUnitConfig = z.output<typeof interstitialUnitConfigSchema>;
 
 /**
  * Native unit settings (NAT-02, plan 14 N7). The CSS is checked and re-written by
@@ -282,8 +340,17 @@ export const adUnitRequestSchema = z
     native: nativeUnitConfigSchema.optional(),
     /** Video units only (VST-01); left out = outstream. The placement cannot change on edit. */
     video: videoUnitConfigSchema.optional(),
+    /**
+     * App units only (plan 15 U3): full screen. Banner interstitials get the four app-only sizes
+     * (sizes may be left out); video interstitials play full screen. Fixed after creation.
+     */
+    interstitial: interstitialUnitConfigSchema.nullable().optional(),
   })
-  .refine((value) => value.format !== 'banner' || value.sizes.length > 0, {
+  .refine((value) => value.format !== 'native' || !value.interstitial, {
+    path: ['interstitial'],
+    message: 'Native units cannot be interstitials',
+  })
+  .refine((value) => value.format !== 'banner' || value.sizes.length > 0 || !!value.interstitial, {
     path: ['sizes'],
     message: 'Choose at least one size',
   })
@@ -346,25 +413,50 @@ export const adUnitSchema = z.object({
       maxDurationSeconds: z.number().nullable(),
     })
     .nullable(),
+  /** App interstitial units only (plan 15 U3); null for every other unit. */
+  interstitial: z.object({ minIntervalSeconds: z.number() }).nullable(),
   lastImpressionAt: z.string().nullable(),
   createdAt: z.string(),
-  code: z.object({
-    siteScript: z.string(),
-    unitDiv: z.string(),
-    testUrl: z.string(),
-    /**
-     * In-stream units only (VST-02): the VAST tag URL for the player, without the page URL and
-     * cache buster the player adds (`&url=…&cb=…`). Add `&test=1` for the test video.
-     */
-    vastUrl: z.string().nullable(),
-  }),
+  /**
+   * What the publisher copies (plan 15 U8): the tag for websites, or the SDK snippets for apps
+   * (Gradle and Kotlin for Android, Swift Package Manager or CocoaPods and Swift for iOS). The app
+   * key is not in the snippets; it is on the app page.
+   */
+  code: z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('web'),
+      siteScript: z.string(),
+      unitDiv: z.string(),
+      testUrl: z.string(),
+      /**
+       * In-stream units only (VST-02): the VAST tag URL for the player, without the page URL and
+       * cache buster the player adds (`&url=…&cb=…`). Add `&test=1` for the test video.
+       */
+      vastUrl: z.string().nullable(),
+    }),
+    z.object({
+      kind: z.literal('app'),
+      platform: AppPlatformSchema,
+      gradle: z.string(),
+      kotlinInit: z.string(),
+      kotlinUnit: z.string(),
+      spm: z.string(),
+      podfile: z.string(),
+      swiftInit: z.string(),
+      swiftUnit: z.string(),
+    }),
+  ]),
 });
 export type AdUnitInfo = z.infer<typeof adUnitSchema>;
+export type WebUnitCode = Extract<AdUnitInfo['code'], { kind: 'web' }>;
+export type AppUnitCode = Extract<AdUnitInfo['code'], { kind: 'app' }>;
 
 // --- PUB-03 / ADM-03: admin ---
 
 export const adminSiteListQuerySchema = paginationQuerySchema.extend({
   status: SiteStatusSchema.optional(),
+  /** Websites or apps (plan 15 P10); left out = both. */
+  kind: SiteKindSchema.optional(),
   publisherId: z
     .string()
     .regex(/^[a-f\d]{24}$/i)

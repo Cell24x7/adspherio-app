@@ -1,0 +1,19 @@
+{
+  "$id": "https://adspherio.com/sdk/contract/v1/error-codes.schema.json",
+  "title": "Adspherio SDK contract v1: error-codes",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "string",
+  "enum": [
+    "bad_request",
+    "unknown_app",
+    "unknown_unit",
+    "not_app_unit",
+    "app_mismatch",
+    "bad_signature",
+    "clock_skew",
+    "site_not_approved",
+    "apps_disabled",
+    "no_fill",
+    "error"
+  ]
+}

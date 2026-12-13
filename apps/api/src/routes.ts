@@ -28,6 +28,7 @@ import { adminRefundsRouter, advertiserRefundsRouter } from '@/modules/refunds/r
 import { reportLinksRouter, reportsRouter } from '@/modules/reports/reports.routes';
 import { publicSellersRouter } from '@/modules/sellers/sellers.routes';
 import { adminSettingsRouter, publicRouter } from '@/modules/settings/settings.routes';
+import { publisherAppsRouter } from '@/modules/sites/app.routes';
 import {
   adminSitesRouter,
   publisherSitesRouter,
@@ -84,6 +85,7 @@ export function createApiRouter({
   router.use('/admin/fraud', adminFraudRouter);
   router.use('/publisher/sites', publisherSitesRouter);
   router.use('/publisher/units', publisherUnitsRouter);
+  router.use('/publisher/apps', publisherAppsRouter);
   router.use('/categories', categoriesRouter);
   router.use('/geo', geoRouter);
   router.use('/reports', reportsRouter);

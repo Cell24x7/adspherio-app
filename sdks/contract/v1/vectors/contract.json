@@ -1,0 +1,49 @@
+{
+  "contractVersion": 1,
+  "serverReasons": [
+    "bad_request",
+    "unknown_app",
+    "unknown_unit",
+    "not_app_unit",
+    "app_mismatch",
+    "bad_signature",
+    "clock_skew",
+    "site_not_approved",
+    "apps_disabled",
+    "no_fill",
+    "error"
+  ],
+  "adErrors": [
+    "no_fill",
+    "network",
+    "timeout",
+    "invalid_request",
+    "not_initialized",
+    "bad_unit",
+    "app_not_approved",
+    "too_soon",
+    "expired",
+    "app_not_foreground",
+    "internal"
+  ],
+  "eventTypes": [
+    "rendered",
+    "viewable",
+    "video_start",
+    "video_q25",
+    "video_q50",
+    "video_q75",
+    "video_complete",
+    "video_view",
+    "video_skip",
+    "video_mute",
+    "video_unmute",
+    "ad_close"
+  ],
+  "paths": {
+    "init": "/ad/v1/app/init",
+    "request": "/ad/v1/app/request",
+    "events": "/ad/v1/app/events",
+    "click": "/ad/v1/click"
+  }
+}

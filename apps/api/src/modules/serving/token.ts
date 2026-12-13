@@ -47,7 +47,24 @@ export interface AdTokenPayload {
    * capped at one hour when events are checked.
    */
   l?: number;
+  /** `app` for ads served to the SDK (plan 15 R8, R15): their events must come from the SDK. */
+  ch?: 'app';
+  /**
+   * The pincode when the location came from the device (plan 15 R8, R9): events store it with
+   * `geoSource: 'device'`. Never the point itself.
+   */
+  g?: string;
 }
+
+/**
+ * True for an app interstitial (plan 15 R8, R13): `z` = `interstitial:<WxH>` (image) or
+ * `interstitial:video`.
+ */
+export const isInterstitialToken = (payload: Pick<AdTokenPayload, 'z'>) =>
+  typeof payload.z === 'string' && payload.z.startsWith('interstitial:');
+
+/** True for a token of an app ad (plan 15 R15). */
+export const isAppToken = (payload: Pick<AdTokenPayload, 'ch'>) => payload.ch === 'app';
 
 /** True for a token answered through VAST (in-stream video, plan 14 V1): `z` = `instream:<position>`. */
 export const isInstreamToken = (payload: Pick<AdTokenPayload, 'f' | 'z'>) =>

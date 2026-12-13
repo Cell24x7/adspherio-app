@@ -71,6 +71,7 @@ const userAgent = (req: Request) => (req.get('user-agent') ?? '').slice(0, 500);
 const SETUP_REASONS: ReadonlySet<string> = new Set([
   'bad_request',
   'unknown_unit',
+  'app_unit',
   'not_instream_unit',
   'instream_disabled',
   'domain_mismatch',

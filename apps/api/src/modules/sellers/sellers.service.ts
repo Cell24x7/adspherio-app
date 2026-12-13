@@ -54,15 +54,16 @@ async function contactAddress(): Promise<string | undefined> {
 
 /** Builds the document from the database (no cache). */
 export async function buildSellersDocument(): Promise<SellersDocument> {
-  // The first approved site of each publisher, by approval time, is their main domain.
+  // The first approved site or app of each publisher, by approval time, is their main domain.
+  // For apps it is the developer domain from the store (plan 15 P14), where app-ads.txt is.
   const sites = await SiteModel.find({ status: SiteStatus.Approved })
     .sort({ approvedAt: 1, _id: 1 })
     .select('publisherId domain')
-    .lean<{ publisherId: Types.ObjectId; domain: string }[]>();
+    .lean<{ publisherId: Types.ObjectId; domain?: string | null }[]>();
   const domainOf = new Map<string, string>();
   for (const site of sites) {
     const key = site.publisherId.toString();
-    if (!domainOf.has(key)) domainOf.set(key, site.domain);
+    if (site.domain && !domainOf.has(key)) domainOf.set(key, site.domain);
   }
 
   const ids = [...domainOf.keys()];

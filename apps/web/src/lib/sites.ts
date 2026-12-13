@@ -1,7 +1,7 @@
 import {
-  AD_SIZES,
   TARGETING_LANGUAGES,
   UNIT_TYPE_LABELS,
+  WEB_AD_SIZES,
   unitTypeOf,
   type AdUnitInfo,
   type CategoryInfo,
@@ -40,7 +40,8 @@ export const LANGUAGE_OPTIONS = TARGETING_LANGUAGES.map((language) => ({
   label: language.code === 'en' ? language.name : `${language.name} (${language.nativeName})`,
 }));
 
-export const SIZE_OPTIONS = AD_SIZES.map((size) => ({
+/** Website units: the app-only interstitial sizes are left out (plan 15 U3). */
+export const SIZE_OPTIONS = WEB_AD_SIZES.map((size) => ({
   value: size.key,
   label: `${size.width}×${size.height} ${size.name}`,
 }));
@@ -107,6 +108,7 @@ export function unitTypeText(
 
 export const METHOD_LABELS = {
   meta_tag: 'Meta tag',
+  app_ads_txt: 'app-ads.txt',
   html_file: 'HTML file',
   dns_txt: 'DNS TXT record',
 } as const;

@@ -7,7 +7,9 @@ import {
   AdStatus,
   CampaignStatus,
   ConversionGoalStatus,
+  DEFAULT_CHANNELS,
   DEFAULT_VIDEO_PLACEMENTS,
+  LEGACY_CHANNELS,
   ExperimentStopReason,
   GeoLevel,
   PlacementType,
@@ -31,6 +33,7 @@ import {
   type GeoRule,
   type PageMeta,
   type UpdateCampaignRequest,
+  type InventoryChannel,
 } from '@adspherio/shared';
 import { Types, trusted, type Model, type QueryFilter } from 'mongoose';
 import type { z } from 'zod';
@@ -114,6 +117,12 @@ async function adCountsFor(campaignIds: Types.ObjectId[]): Promise<Map<string, A
   return map;
 }
 
+/** Where a campaign may show (plan 15 R18); none stored (before M13) = websites only. */
+export function channelsOf(campaign: Pick<CampaignDoc, 'placement'>): InventoryChannel[] {
+  const stored = (campaign.placement.channels as InventoryChannel[] | undefined) ?? [];
+  return stored.length > 0 ? [...stored] : [...LEGACY_CHANNELS];
+}
+
 /** Where a video campaign may play (plan 14 V2); none stored (before VST-01) = both. */
 export function videoPlacementsOf(campaign: Pick<CampaignDoc, 'placement'>): VideoPlacement[] {
   const stored = (campaign.placement.videoPlacements as VideoPlacement[] | undefined) ?? [];
@@ -143,6 +152,7 @@ export function toCampaignInfo(
       siteIds: campaign.placement.siteIds.map(String),
       excludedCategorySlugs: campaign.placement.excludedCategorySlugs,
       videoPlacements: videoPlacementsOf(campaign),
+      channels: channelsOf(campaign),
     },
     targeting: {
       geoInclude: t.geoInclude.map(geoRuleFromStored),
@@ -491,12 +501,17 @@ const toStoredTargeting = (targeting: Targeting) => ({
   interests: targeting.interests,
 });
 
-const toStoredPlacement = (placement: Placement, videoPlacements: readonly VideoPlacement[]) => ({
+const toStoredPlacement = (
+  placement: Placement,
+  videoPlacements: readonly VideoPlacement[],
+  channels: readonly InventoryChannel[],
+) => ({
   type: placement.type,
   categorySlugs: placement.type === PlacementType.Categories ? placement.categorySlugs : [],
   siteIds: placement.type === PlacementType.Sites ? placement.siteIds.map(oid) : [],
   excludedCategorySlugs: placement.excludedCategorySlugs,
   videoPlacements: [...videoPlacements],
+  channels: [...channels],
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -608,7 +623,12 @@ export async function createCampaign(
     pricingModel: basics.pricingModel,
     bidPaise: basics.bidPaise,
     // Stored for every new campaign, so the in-stream switch (S7) applies to it from the start.
-    placement: { type: PlacementType.All, videoPlacements: await newVideoPlacements() },
+    placement: {
+      type: PlacementType.All,
+      videoPlacements: await newVideoPlacements(),
+      // New campaigns show on websites and apps (plan 15 R18); older ones stay on websites.
+      channels: [...DEFAULT_CHANNELS],
+    },
     wizardStep: 'ads',
     statusHistory: [{ status: CampaignStatus.Draft, at: now, by: oid(advertiserId) }],
   });
@@ -682,7 +702,12 @@ export async function updateCampaign(
     const current = videoPlacementsOf(campaign);
     const videoPlacements = placement.videoPlacements ?? current;
     await assertVideoPlacementsAllowed(videoPlacements, current);
-    set.placement = toStoredPlacement(placement, videoPlacements);
+    // Websites, apps or both (plan 15 R18): left out = unchanged; no new review needed.
+    set.placement = toStoredPlacement(
+      placement,
+      videoPlacements,
+      placement.channels ?? channelsOf(campaign),
+    );
   }
   if (input.targeting) {
     const targeting = campaignTargetingSchema.parse(input.targeting satisfies CampaignTargeting);

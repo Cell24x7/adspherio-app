@@ -54,6 +54,13 @@ const eventSchema = new Schema(
       ),
       default: undefined,
     },
+    /**
+     * Where the location came from (plan 15 R9): `device` when an app shared its rounded location
+     * and the nearest pincode was used; missing = from the IP address.
+     */
+    geoSource: { type: String, enum: ['ip', 'device'] },
+    /** Apps (plan 15 F4): the SDK saw root or jailbreak signals. A flag, not invalid by default. */
+    rooted: { type: Boolean },
     device: { type: String, enum: Object.values(DeviceType) },
     os: { type: String, enum: Object.values(OperatingSystem) },
     language: { type: String, maxlength: 5 },

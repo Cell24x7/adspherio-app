@@ -236,7 +236,7 @@ describe('publisher: in-stream video unit (VST-01, VST-02)', () => {
             skipAfterSeconds: 5,
             maxDurationSeconds: 30,
           },
-          code: { siteScript: 's', unitDiv: 'd', testUrl: 't', vastUrl },
+          code: { kind: 'web', siteScript: 's', unitDiv: 'd', testUrl: 't', vastUrl },
         })}
         onOpenChange={() => undefined}
       />,
@@ -283,7 +283,13 @@ describe('publisher: in-stream video unit (VST-01, VST-02)', () => {
               skipAfterSeconds: null,
               maxDurationSeconds: 30,
             },
-            code: { siteScript: 's', unitDiv: 'd', testUrl: 't', vastUrl: 'https://x/vast' },
+            code: {
+              kind: 'web',
+              siteScript: 's',
+              unitDiv: 'd',
+              testUrl: 't',
+              vastUrl: 'https://x/vast',
+            },
           }),
         ]);
       return null;

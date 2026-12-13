@@ -1,0 +1,254 @@
+{
+  "$id": "https://adspherio.com/sdk/contract/v1/ad-response.schema.json",
+  "title": "Adspherio SDK contract v1: ad-response",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "fill": {
+          "type": "boolean",
+          "const": true
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["paid", "test"]
+        },
+        "format": {
+          "type": "string",
+          "enum": ["banner", "video", "native"]
+        },
+        "token": {
+          "type": ["string", "null"]
+        },
+        "clickUrl": {
+          "type": ["string", "null"]
+        },
+        "banner": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "width": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "height": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "alt": {
+              "type": "string"
+            }
+          },
+          "required": ["url", "width", "height", "alt"]
+        },
+        "video": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "mime": {
+              "type": "string",
+              "const": "video/mp4"
+            },
+            "width": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "height": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "durationMs": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "posterUrl": {
+              "type": ["string", "null"]
+            },
+            "skippable": {
+              "type": "boolean"
+            },
+            "skipAfterSeconds": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "ctaText": {
+              "type": ["string", "null"]
+            }
+          },
+          "required": [
+            "url",
+            "mime",
+            "width",
+            "height",
+            "durationMs",
+            "posterUrl",
+            "skippable",
+            "skipAfterSeconds",
+            "ctaText"
+          ]
+        },
+        "native": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string",
+              "enum": ["sponsored", "ad"]
+            },
+            "ads": {
+              "minItems": 1,
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  },
+                  "clickUrl": {
+                    "type": "string"
+                  },
+                  "headline": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "brandName": {
+                    "type": "string"
+                  },
+                  "ctaLabel": {
+                    "type": "string"
+                  },
+                  "imageUrl": {
+                    "type": "string"
+                  },
+                  "imageSmallUrl": {
+                    "type": "string"
+                  },
+                  "squareUrl": {
+                    "type": ["string", "null"]
+                  },
+                  "logoUrl": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token",
+                  "clickUrl",
+                  "headline",
+                  "body",
+                  "brandName",
+                  "ctaLabel",
+                  "imageUrl",
+                  "imageSmallUrl",
+                  "squareUrl",
+                  "logoUrl"
+                ]
+              }
+            }
+          },
+          "required": ["label", "ads"]
+        },
+        "rules": {
+          "type": "object",
+          "properties": {
+            "viewableMs": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "minVisiblePercent": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "cpvViewSeconds": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": ["viewableMs", "minVisiblePercent", "cpvViewSeconds"]
+        },
+        "interstitial": {
+          "type": "object",
+          "properties": {
+            "closeAfterMs": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "minIntervalSeconds": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": ["closeAfterMs", "minIntervalSeconds"]
+        },
+        "expiresInSeconds": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "serverTime": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "fill",
+        "kind",
+        "format",
+        "token",
+        "clickUrl",
+        "rules",
+        "expiresInSeconds",
+        "serverTime"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "fill": {
+          "type": "boolean",
+          "const": false
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "bad_request",
+            "unknown_app",
+            "unknown_unit",
+            "not_app_unit",
+            "app_mismatch",
+            "bad_signature",
+            "clock_skew",
+            "site_not_approved",
+            "apps_disabled",
+            "no_fill",
+            "error"
+          ]
+        },
+        "serverTime": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": ["fill", "reason", "serverTime"]
+    }
+  ]
+}

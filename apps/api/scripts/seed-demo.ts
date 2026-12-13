@@ -16,6 +16,8 @@ try {
     { logins: Object.values(DEMO_EMAILS), password: DEMO_PASSWORD },
     'demo logins (local only)',
   );
+  // The fixed local keys of the SDK sample apps (plan 15 D9): local demo values, not secrets.
+  for (const app of summary.apps) logger.info(app, 'demo app for the SDK samples (local only)');
   await disconnectDb();
 } catch (error) {
   if (error instanceof SeedRefusedError) logger.warn(error.message);

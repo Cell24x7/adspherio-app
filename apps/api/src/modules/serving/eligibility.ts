@@ -83,6 +83,7 @@ export interface Visitor {
 }
 
 export type CampaignRule =
+  | 'channel'
   | 'format'
   | 'video_placement'
   | 'schedule'
@@ -119,6 +120,8 @@ export function campaignBlock(
   now: Date,
   interestRule = true,
 ): CampaignRule | null {
+  // Websites, apps or both (plan 15 R18): a web-only campaign never shows in an app.
+  if (!campaign.channels.includes(unit.channel)) return 'channel';
   if (campaign.format !== unit.format) return 'format';
   // Video campaigns choose outstream, instream or both (plan 14 V2).
   if (unit.format === 'video' && !campaign.videoPlacements.includes(unitVideoPlacement(unit)))

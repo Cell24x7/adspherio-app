@@ -16,6 +16,8 @@ import {
 import {
   CampaignStatusSchema,
   DeliveryPacingSchema,
+  InventoryChannel,
+  InventoryChannelSchema,
   PlacementType,
   PlacementTypeSchema,
   type CampaignStatus,
@@ -138,6 +140,20 @@ export const DEFAULT_VIDEO_PLACEMENTS: readonly VideoPlacement[] = [
   VideoPlacement.Instream,
 ];
 
+/** Websites, apps or both (plan 15 R18): one or both, each once. */
+export const inventoryChannelsSchema = z
+  .array(InventoryChannelSchema)
+  .min(1, 'Choose where the ads should show')
+  .max(2)
+  .refine(unique, 'Each place once');
+/** What a campaign without a stored choice (saved before M13) shows on: websites only. */
+export const LEGACY_CHANNELS: readonly InventoryChannel[] = [InventoryChannel.Web];
+/** What new campaigns start with: websites and apps. */
+export const DEFAULT_CHANNELS: readonly InventoryChannel[] = [
+  InventoryChannel.Web,
+  InventoryChannel.App,
+];
+
 export const campaignPlacementSchema = z
   .strictObject({
     type: PlacementTypeSchema,
@@ -155,6 +171,11 @@ export const campaignPlacementSchema = z
      * video is switched on). Ignored for banner and native campaigns.
      */
     videoPlacements: videoPlacementsSchema.optional(),
+    /**
+     * Websites, apps or both (plan 15 R18). Left out = unchanged. It can change on a running
+     * campaign without a new review.
+     */
+    channels: inventoryChannelsSchema.optional(),
   })
   .refine((value) => value.type !== PlacementType.Categories || value.categorySlugs.length > 0, {
     path: ['categorySlugs'],
@@ -280,6 +301,8 @@ export interface CampaignInfo {
     excludedCategorySlugs: string[];
     /** Video campaigns: outstream, instream or both (plan 14 V2). */
     videoPlacements: VideoPlacement[];
+    /** Websites, apps or both (plan 15 R18); campaigns saved before M13 show on websites. */
+    channels: InventoryChannel[];
   };
   targeting: {
     geoInclude: GeoRule[];
@@ -405,6 +428,8 @@ export const reachEstimateRequestSchema = z.strictObject({
     excludedCategorySlugs: z.array(categorySlug).max(50).default([]),
     /** Accepted so the wizard can send its placement as it is; not used by the estimate. */
     videoPlacements: videoPlacementsSchema.optional(),
+    /** Websites, apps or both (plan 15 R18); left out = websites only, like a stored campaign. */
+    channels: inventoryChannelsSchema.optional(),
   }),
   targeting: z.strictObject({
     geoInclude: z.array(geoRuleSchema).max(500).default([]),

@@ -281,6 +281,17 @@ export const eventsJobSchema = z.strictObject({
    * seconds later (plan 14 review M3): if the impression is still missing, they are invalid.
    */
   waitedForImpression: z.boolean().optional(),
+  /**
+   * Events from the SDK's `/ad/v1/app/events` (plan 15 R14). The processor checks them against
+   * app tokens (R15): the bundle, and the install (`installKey` = the person key, worked out on
+   * the server from the install id, which is never queued or stored).
+   */
+  channel: z.literal('app').optional(),
+  appBundle: z.string().max(255).optional(),
+  installKey: z.string().max(64).optional(),
+  /** The SDK's emulator (F2) and root or jailbreak (F4) signals. */
+  emulator: z.boolean().optional(),
+  rooted: z.boolean().optional(),
 });
 export type EventsJobData = z.infer<typeof eventsJobSchema>;
 

@@ -9,6 +9,7 @@
  * Requests use text/plain, so browsers send no preflight. No path reads or sets a cookie.
  */
 import express, { Router, type Request, type RequestHandler, type Response } from 'express';
+import sharp from 'sharp';
 import { z } from 'zod';
 
 import { env } from '@/config/env';
@@ -169,6 +170,26 @@ adServerRouter.get('/click', (async (req: Request, res: Response) => {
 addConversionRoutes(adServerRouter);
 // In-stream video through VAST (VST-01).
 addVastRoutes(adServerRouter);
+
+/** PNG copies of the test creatives, made once (the SDKs draw images natively, not SVG). */
+const pngCache = new Map<string, Buffer>();
+adServerRouter.get('/house/:size.png', (async (req: Request, res: Response) => {
+  const size = String(req.params.size);
+  const test = req.query.test === '1';
+  const key = `${size}|${String(test)}`;
+  let png = pngCache.get(key);
+  if (!png) {
+    const svg = houseSvg(size, test);
+    if (!svg) {
+      res.status(404).end();
+      return;
+    }
+    png = await sharp(Buffer.from(svg)).png().toBuffer();
+    if (pngCache.size < 64) pngCache.set(key, png);
+  }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.type('image/png').send(png);
+}) as RequestHandler);
 
 adServerRouter.get('/house/:size.svg', (req: Request, res: Response) => {
   const svg = houseSvg(String(req.params.size), req.query.test === '1');

@@ -14,6 +14,7 @@
 import { createHash } from 'node:crypto';
 
 import {
+  APP_RULES,
   EventType,
   INTEREST_NONE,
   InvalidTrafficReason,
@@ -32,7 +33,14 @@ import { onBudgetFinished, onDailyBudgetReached } from '@/modules/campaigns/camp
 import { charge, countPerf } from '@/modules/serving/counters';
 import { domainMatches, trafficBlock } from '@/modules/serving/eligibility';
 import { getSnapshot, type ServingSnapshot } from '@/modules/serving/snapshot';
-import { isInstreamToken, verifyAdToken, type AdTokenPayload } from '@/modules/serving/token';
+import { pincodePlace } from '@/modules/geo/nearestPincode';
+import {
+  isAppToken,
+  isInstreamToken,
+  isInterstitialToken,
+  verifyAdToken,
+  type AdTokenPayload,
+} from '@/modules/serving/token';
 import { INSTREAM_VIEWABLE_MS } from '@/modules/serving/vast';
 import { AdUnitModel } from '@/modules/sites/adUnit.model';
 import { SiteModel } from '@/modules/sites/site.model';
@@ -115,6 +123,11 @@ const keys = {
     `cph:${ipHash}:${Math.floor(now / 3_600_000).toString()}`,
   tagHealth: (unit: string) => `th:${unit}`,
   invalidToken: () => 'srv:invalid_tokens',
+  /** Clicks of one app install in an hour (plan 15 F3). */
+  clicksPerInstall: (person: string, now: number) =>
+    `cpi:${person}:${Math.floor(now / 3_600_000).toString()}`,
+  /** The last interstitial of an app for a person (plan 15 R13). */
+  interstitial: (siteId: string, person: string) => `isr:${siteId}:${person}`,
 };
 
 export const uaHashOf = (userAgent: string) =>
@@ -128,6 +141,36 @@ interface Context {
   ipHash: string;
   userAgent: string;
   job: EventsJobData;
+}
+
+/**
+ * True when the event's token belongs to an app (plan 15 R15): marked in the token since M13, or
+ * its site is an app.
+ */
+const appTokenOf = (snapshot: ServingSnapshot, payload: AdTokenPayload) =>
+  isAppToken(payload) || snapshot.sitesById.get(payload.s)?.kind === 'app';
+
+/**
+ * App rules (plan 15 R15, F2, F4): an app's token from the web tag's endpoints (clicks excepted:
+ * they arrive from the browser through `/click`), a web token from the SDK's, another bundle or
+ * another install than the ad was served to; then the emulator and rooted-device rules.
+ */
+function appReason(
+  ctx: Context,
+  payload: AdTokenPayload,
+  type: EventType,
+): InvalidTrafficReason | null {
+  const { snapshot, job } = ctx;
+  const fromSdk = job.channel === 'app';
+  const appToken = appTokenOf(snapshot, payload);
+  if (!appToken) return fromSdk ? InvalidTrafficReason.AppMismatch : null;
+  if (!fromSdk) return type === EventType.Click ? null : InvalidTrafficReason.AppMismatch;
+  const site = snapshot.sitesById.get(payload.s);
+  if (site?.app && job.appBundle !== site.app.bundleId) return InvalidTrafficReason.AppMismatch;
+  if (job.installKey !== payload.q) return InvalidTrafficReason.AppMismatch;
+  if (job.emulator && snapshot.fraud.blockEmulators) return InvalidTrafficReason.Emulator;
+  if (job.rooted && snapshot.fraud.blockRootedDevices) return InvalidTrafficReason.RootedDevice;
+  return null;
 }
 
 /** Fraud reason for one event, or null. Order matters: the first reason found is kept. */
@@ -144,8 +187,12 @@ async function fraudReason(
     headless: job.headless,
   });
   if (block) return block;
+  const app = appReason(ctx, payload, type);
+  if (app) return app;
+  const appToken = appTokenOf(snapshot, payload);
   const site = snapshot.sitesById.get(payload.s);
-  if (job.pageDomain && site && !domainMatches(job.pageDomain, site.domain))
+  // Apps have no page: the domain check is the bundle check above.
+  if (!appToken && job.pageDomain && site && !domainMatches(job.pageDomain, site.domain))
     return InvalidTrafficReason.DomainMismatch;
   if (payload.o === 1 || snapshot.publisherIpHashes.get(payload.p)?.has(ctx.ipHash))
     return InvalidTrafficReason.PublisherSelfTraffic;
@@ -163,6 +210,20 @@ async function fraudReason(
     )
       return InvalidTrafficReason.EventTooFast;
     return null;
+  }
+  // An interstitial shown sooner after the last one than the unit allows (plan 15 R13).
+  if (type === EventType.Rendered && appToken && isInterstitialToken(payload)) {
+    const interval =
+      snapshot.unitsById.get(payload.u)?.interstitial?.minIntervalSeconds ??
+      APP_RULES.interstitialMinIntervalSeconds;
+    const first = await redis.set(
+      keys.interstitial(payload.s, payload.q),
+      String(ctx.now),
+      'EX',
+      interval,
+      'NX',
+    );
+    if (first === null) return InvalidTrafficReason.InterstitialTooOften;
   }
   if (type !== EventType.Click) return null;
 
@@ -183,6 +244,17 @@ async function fraudReason(
     [Error | null, number],
   ];
   if (clicks > snapshot.fraud.maxClicksPerIpPerHour) return InvalidTrafficReason.IpRateLimit;
+  // Clicks per app install (plan 15 F3), on the token's person key.
+  if (appToken) {
+    const installKey = keys.clicksPerInstall(payload.q, ctx.now);
+    const [[, installClicks]] = (await redis
+      .multi()
+      .incr(installKey)
+      .expire(installKey, 3_700)
+      .exec()) as [[Error | null, number]];
+    if (installClicks > snapshot.fraud.maxClicksPerInstallPerHour)
+      return InvalidTrafficReason.InstallRateLimit;
+  }
   return null;
 }
 
@@ -314,14 +386,19 @@ export async function processEvents(
 
     // The token holds the first 12 characters of the IP hash it was served to. Another IP is
     // not proof of fraud (phones change networks, browsers switch between IPv6 and IPv4), so the
-    // event is kept as valid but flagged and never billed (review M3).
+    // event is kept as valid but flagged and never billed (review M3). App events whose install
+    // matched (plan 15 R15, checked above) are billed while `billAppIpMismatch` is on (R16).
     const ipMismatch = !invalidReason && payload.h !== ctx.ipHash.slice(0, 12);
     if (ipMismatch) result.ipMismatch += 1;
+    const installMatched =
+      job.channel === 'app' && Boolean(job.installKey) && job.installKey === payload.q;
+    const mismatchBlocksBilling =
+      ipMismatch && !(installMatched && snapshot.fraud.billAppIpMismatch);
 
     const campaign = snapshot.campaignsById.get(payload.c);
     const billableType = BILLABLE[payload.m] === type;
     let costMicros = 0;
-    if (billableType && !invalidReason && !ipMismatch) {
+    if (billableType && !invalidReason && !mismatchBlocksBilling) {
       // A campaign missing from the snapshot was paused, stopped or ran out of money after the
       // ad was served: the event is kept but not billed.
       if (campaign) {
@@ -355,6 +432,22 @@ export async function processEvents(
     }
 
     location ??= await lookupIp(job.ip);
+    // The pincode of the device location the ad was served for (plan 15 R9): stored as
+    // `geoSource: 'device'`, never the point.
+    const devicePlace = payload.g ? await pincodePlace(payload.g) : null;
+    const geo = devicePlace
+      ? {
+          countryCode: 'IN',
+          stateCode: devicePlace.stateCode,
+          ...(devicePlace.cityCode ? { cityCode: devicePlace.cityCode } : {}),
+          pincode: devicePlace.pincode,
+        }
+      : {
+          ...(location.countryCode ? { countryCode: location.countryCode } : {}),
+          ...(location.stateCode ? { stateCode: location.stateCode } : {}),
+          ...(location.cityCode ? { cityCode: location.cityCode } : {}),
+          ...(location.pincode ? { pincode: location.pincode } : {}),
+        };
     const billable = costMicros > 0;
     rows.push({
       type,
@@ -372,12 +465,9 @@ export async function processEvents(
       costMicros,
       ...(invalidReason ? { invalidReason } : {}),
       ...(ipMismatch ? { ipMismatch: true } : {}),
-      geo: {
-        ...(location.countryCode ? { countryCode: location.countryCode } : {}),
-        ...(location.stateCode ? { stateCode: location.stateCode } : {}),
-        ...(location.cityCode ? { cityCode: location.cityCode } : {}),
-        ...(location.pincode ? { pincode: location.pincode } : {}),
-      },
+      geo,
+      ...(devicePlace ? { geoSource: 'device' } : {}),
+      ...(job.channel === 'app' && job.rooted ? { rooted: true } : {}),
       device: device.device,
       os: device.os,
       ipHash: ctx.ipHash,

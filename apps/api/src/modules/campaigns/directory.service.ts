@@ -3,7 +3,16 @@
  * Approximate daily impressions: valid ad requests per day over the last 30 full IST days, from
  * the unit rollups, rounded so they read as an estimate. Empty until a site has a few days of data.
  */
-import { AccountStatus, SiteStatus, buildPageMeta, type PageMeta } from '@adspherio/shared';
+import {
+  AccountStatus,
+  SiteKind,
+  SiteStatus,
+  appLabel,
+  buildPageMeta,
+  type AppPlatform,
+  type InventoryChannel,
+  type PageMeta,
+} from '@adspherio/shared';
 import { Types, trusted, type Model, type QueryFilter } from 'mongoose';
 
 import { SiteModel, type Site } from '@/modules/sites/site.model';
@@ -12,8 +21,14 @@ import { UserModel } from '@/modules/users/user.model';
 
 export interface DirectorySite {
   id: string;
+  /** Websites: the site name. Apps: "Name (Android)" or "Name (iOS)" (plan 15 R18). */
   name: string;
+  /** Websites: the domain. Apps: the developer domain (may be empty). */
   domain: string;
+  kind: 'web' | 'app';
+  /** Apps only, for the platform badge. */
+  platform: AppPlatform | null;
+  iconUrl: string | null;
   primaryCategory: string;
   secondaryCategory: string | null;
   language: string;
@@ -65,6 +80,8 @@ export async function listDirectory(filter: {
   q?: string | undefined;
   category?: string | undefined;
   ids?: string[] | undefined;
+  /** Websites, apps or both (plan 15 R18); left out = both. */
+  channels?: InventoryChannel[] | undefined;
 }): Promise<{ items: DirectorySite[]; meta: PageMeta }> {
   const activePublishers = await UserModel.find({
     role: 'publisher',
@@ -76,6 +93,9 @@ export async function listDirectory(filter: {
   };
   if (filter.ids?.length)
     query._id = trusted({ $in: filter.ids.map((id) => new Types.ObjectId(id)) });
+  const channels = filter.channels ?? [];
+  if (channels.length === 1)
+    query.kind = channels[0] === 'app' ? SiteKind.App : trusted({ $ne: SiteKind.App });
   if (filter.category)
     query.$and = [
       { $or: [{ primaryCategory: filter.category }, { secondaryCategory: filter.category }] },
@@ -89,7 +109,9 @@ export async function listDirectory(filter: {
       .sort({ name: 1 })
       .skip((filter.page - 1) * filter.limit)
       .limit(filter.limit)
-      .select('name domain primaryCategory secondaryCategory language')
+      .select(
+        'name domain primaryCategory secondaryCategory language kind app.platform app.iconUrl',
+      )
       .lean(),
     SiteModel.countDocuments(query),
   ]);
@@ -97,8 +119,11 @@ export async function listDirectory(filter: {
   return {
     items: rows.map((row) => ({
       id: row._id.toString(),
-      name: row.name,
-      domain: row.domain,
+      name: row.kind === SiteKind.App && row.app ? appLabel(row.name, row.app.platform) : row.name,
+      domain: row.domain ?? '',
+      kind: row.kind === SiteKind.App ? SiteKind.App : SiteKind.Web,
+      platform: row.kind === SiteKind.App ? (row.app?.platform ?? null) : null,
+      iconUrl: row.kind === SiteKind.App ? (row.app?.iconUrl ?? null) : null,
       primaryCategory: row.primaryCategory,
       secondaryCategory: row.secondaryCategory ?? null,
       language: row.language,

@@ -56,6 +56,12 @@ export const LIMITS = {
    */
   reportConfirmPerAddress: { name: 'report_confirm_to', points: 3, durationSeconds: 24 * 60 * 60 },
   reportConfirmPerUser: { name: 'report_confirm_user', points: 20, durationSeconds: 24 * 60 * 60 },
+  /** Store lookups when publishers add or refresh apps (plan 15 F10), per publisher. */
+  storeLookupPerUser: { name: 'store_lookup_user', points: 20, durationSeconds: 60 * 60 },
+  /** SDK init calls (plan 15 F10): once per app start and hourly, per IP. */
+  appInitPerIp: { name: 'app_init_ip', points: 60, durationSeconds: 60 },
+  /** SDK event batches per install (F10), on top of `adEventsPerIp`. */
+  appEventsPerInstall: { name: 'app_events_install', points: 300, durationSeconds: 60 },
   /** A/B test changes (start, edit, pause, resume, stop, apply), per user (plan 13, review L7). */
   experimentActionsPerUser: {
     name: 'experiment_action_user',

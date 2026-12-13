@@ -74,4 +74,6 @@ export const UNIT_TYPE_LABELS = {
   native: 'Native',
   video_outstream: 'Video in the page (outstream)',
   video_instream: 'Video in the player (in-stream)',
+  /** App units (plan 15 U7). */
+  interstitial: 'Interstitial',
 } as const;

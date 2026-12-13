@@ -17,7 +17,8 @@ import {
 describe('constants', () => {
   it('ad sizes are unique and found by key', () => {
     expect(new Set(AD_SIZES.map((s) => s.key)).size).toBe(AD_SIZES.length);
-    expect(AD_SIZES).toHaveLength(10);
+    expect(AD_SIZES).toHaveLength(14);
+    expect(AD_SIZES.filter((size) => (size as { appOnly?: boolean }).appOnly)).toHaveLength(4);
     for (const size of AD_SIZES) expect(size.key).toBe(`${size.width}x${size.height}`);
     expect(getAdSize('300x250')?.name).toBe('Medium Rectangle');
     expect(getAdSize('1x1')).toBeUndefined();

@@ -19,6 +19,9 @@ const BANNER_SIZES = [
   { width: 300, height: 250 },
   { width: 728, height: 90 },
   { width: 320, height: 50 },
+  // App interstitials (plan 15 D9): phone and tablet portrait.
+  { width: 320, height: 480 },
+  { width: 768, height: 1024 },
 ] as const;
 
 function bannerSvg(width: number, height: number): string {

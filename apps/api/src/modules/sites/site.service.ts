@@ -5,8 +5,11 @@
 import { resolveTxt as dnsResolveTxt } from 'node:dns/promises';
 
 import {
+  SiteKind,
   SiteStatus,
+  appLabel,
   VerificationMethod,
+  type AppDetails,
   type CreateSiteRequest,
   type SiteCategoryRulesRequest,
   type SiteInfo,
@@ -29,13 +32,29 @@ import { notify, notifyAdmins } from '@/modules/notifications/notification.servi
 import { AdUnitModel } from './adUnit.model';
 import { refreshInterestReview } from './interestReview';
 import { SiteModel, type Site } from './site.model';
+import { appAdsTxtDomains } from './storeLookup';
 
 const META_NAME = 'adspherio-site-verification';
 const METHOD_LABELS = {
   meta_tag: 'meta tag',
   html_file: 'HTML file',
   dns_txt: 'DNS TXT record',
+  app_ads_txt: 'app-ads.txt line',
 } as const;
+
+/** True for apps (plan 15 P1); sites saved before M13 have no kind and are websites. */
+export const isApp = (site: Pick<Site, 'kind'>) => site.kind === SiteKind.App;
+
+/** How a site or app is named to people: the domain, or "Name (Android)" for apps (R19). */
+export const siteLabel = (site: Pick<Site, 'kind' | 'domain' | 'name' | 'app'>) =>
+  isApp(site) && site.app ? appLabel(site.name, site.app.platform) : (site.domain ?? site.name);
+
+/** The ids every site notification carries; `domain` is the label, `kind` picks the page. */
+export const notifyIds = (site: Pick<Site, '_id' | 'kind' | 'domain' | 'name' | 'app'>) => ({
+  domain: siteLabel(site),
+  siteId: site._id.toString(),
+  ...(isApp(site) ? { kind: SiteKind.App } : {}),
+});
 
 // ---------------------------------------------------------------------------------------------
 // Checks against the publisher's site (injectable for tests)
@@ -171,31 +190,39 @@ export async function checkOwnership(
       };
 }
 
-/** Looks for our line in the site's ads.txt (warning only, plan 05 P6). */
+/** True when an ads.txt or app-ads.txt file has our line for the seller (DIRECT or RESELLER). */
+export function hasAdsTxtLine(file: string, sellerId: string): boolean {
+  return file.split(/\r?\n/).some((raw) => {
+    const line = raw.split('#')[0]!.trim().toLowerCase();
+    const [system, account, relation] = line.split(',').map((part) => part.trim());
+    return (
+      system === env.ADS_TXT_DOMAIN &&
+      account === sellerId.toLowerCase() &&
+      (relation === 'direct' || relation === 'reseller')
+    );
+  });
+}
+
+/**
+ * Looks for our line in the site's ads.txt (warning only, plan 05 P6), or in an app's app-ads.txt
+ * on the developer domain (plan 15 P7: the same line, which proves ownership of the app).
+ */
 export async function checkAdsTxt(
   domain: string,
   sellerId: string,
+  file: 'ads.txt' | 'app-ads.txt' = 'ads.txt',
 ): Promise<'found' | 'missing' | 'error'> {
   let reached = false;
   for (const origin of origins(domain)) {
     try {
-      const page = await deps.fetchPage(`${origin}/ads.txt`);
+      const page = await deps.fetchPage(`${origin}/${file}`);
       if (page.status === 404) {
         reached = true;
         continue;
       }
       if (page.status < 200 || page.status >= 300) continue;
       reached = true;
-      const found = page.body.split(/\r?\n/).some((raw) => {
-        const line = raw.split('#')[0]!.trim().toLowerCase();
-        const [system, account, relation] = line.split(',').map((part) => part.trim());
-        return (
-          system === env.ADS_TXT_DOMAIN &&
-          account === sellerId &&
-          (relation === 'direct' || relation === 'reseller')
-        );
-      });
-      if (found) return 'found';
+      if (hasAdsTxtLine(page.body, sellerId)) return 'found';
     } catch {
       // try the next address
     }
@@ -218,6 +245,25 @@ export async function sellerIdOf(publisherId: Types.ObjectId | string): Promise<
 export const adsTxtLine = (sellerId: string) => `${env.ADS_TXT_DOMAIN}, ${sellerId}, DIRECT`;
 const iso = (date: Date | null | undefined) => date?.toISOString() ?? null;
 
+/** An app's store details for responses (plan 15 P2); null for websites. No keys here. */
+export function appDetailsOf(site: Pick<Site, 'kind' | 'app'>): AppDetails | null {
+  const app = site.app;
+  if (!isApp(site) || !app) return null;
+  return {
+    platform: app.platform,
+    storeId: app.storeId,
+    bundleId: app.bundleId ?? null,
+    storeUrl: app.storeUrl,
+    iconUrl: app.iconUrl ?? null,
+    developerName: app.developerName ?? null,
+    developerUrl: app.developerUrl ?? null,
+    storeGenre: app.storeGenre ?? null,
+    storeStatus: app.storeStatus,
+    lastLookupAt: iso(app.lastLookupAt),
+    shareLocation: app.shareLocation === true,
+  };
+}
+
 export async function toSiteInfo(
   site: Site & { createdAt?: Date },
   sellerId?: string,
@@ -229,7 +275,8 @@ export async function toSiteInfo(
   return {
     id: site._id.toString(),
     publicId: site.publicId,
-    domain: site.domain,
+    kind: isApp(site) ? SiteKind.App : SiteKind.Web,
+    domain: site.domain ?? '',
     name: site.name,
     primaryCategory: site.primaryCategory,
     secondaryCategory: site.secondaryCategory ?? null,
@@ -248,7 +295,7 @@ export async function toSiteInfo(
       lastCheckedAt: iso(site.verification.lastCheckedAt),
       lastCheckOk: site.verification.lastCheckOk ?? null,
       failingSince: iso(site.verification.failingSince),
-      instructions: instructions(site.domain, site.verification.token),
+      instructions: instructions(site.domain ?? '', site.verification.token),
     },
     adsTxt: {
       status: site.adsTxt?.status ?? 'unknown',
@@ -265,6 +312,7 @@ export async function toSiteInfo(
     approvedAt: iso(site.approvedAt),
     createdAt: iso(site.createdAt) ?? new Date(0).toISOString(),
     adUnitCount,
+    app: appDetailsOf(site),
   };
 }
 
@@ -282,9 +330,13 @@ export async function ownSite(
   return site;
 }
 
+/** The publisher's websites (apps are listed by GET /publisher/apps). */
 export async function listOwnSites(publisherId: string): Promise<SiteInfo[]> {
   const sellerId = await sellerIdOf(publisherId).catch(() => '');
-  const sites = await SiteModel.find({ publisherId: new Types.ObjectId(publisherId) })
+  const sites = await SiteModel.find({
+    publisherId: new Types.ObjectId(publisherId),
+    kind: trusted({ $ne: SiteKind.App }),
+  })
     .sort({ createdAt: -1 })
     .lean<(Site & { createdAt: Date })[]>();
   return Promise.all(sites.map((site) => toSiteInfo(site, sellerId)));
@@ -294,7 +346,7 @@ export async function listOwnSites(publisherId: string): Promise<SiteInfo[]> {
 // Writing
 // ---------------------------------------------------------------------------------------------
 
-async function assertCategories(slugs: (string | null | undefined)[]): Promise<void> {
+export async function assertCategories(slugs: (string | null | undefined)[]): Promise<void> {
   const wanted = [...new Set(slugs.filter((slug): slug is string => Boolean(slug)))];
   if (!wanted.length) return;
   const found = await CategoryModel.countDocuments({
@@ -350,6 +402,7 @@ export async function updateSite(
   ctx: RequestContext,
 ): Promise<SiteInfo> {
   const site = await ownSite(publisherId, siteId);
+  if (isApp(site)) throw badRequest('Change apps on the app page');
   if (site.status === SiteStatus.Blocked) throw forbidden('This website is blocked');
   await assertCategories([input.primaryCategory ?? site.primaryCategory, input.secondaryCategory]);
   const set: Record<string, unknown> = {};
@@ -405,8 +458,11 @@ export async function verifySite(
   now = new Date(),
 ): Promise<VerificationResult> {
   const site = await ownSite(publisherId, siteId);
+  // Apps verify only through app-ads.txt (plan 15 P7), on their own route.
+  if (isApp(site) || method === VerificationMethod.AppAdsTxt)
+    throw badRequest('Verify apps on the app page, through app-ads.txt');
   if (site.status === SiteStatus.Blocked) throw forbidden('This website is blocked');
-  const result = await checkOwnership(site.domain, site.verification.token, method);
+  const result = await checkOwnership(site.domain!, site.verification.token, method);
   const set: Record<string, unknown> = {
     'verification.lastCheckedAt': now,
     'verification.lastCheckOk': result.ok,
@@ -440,18 +496,12 @@ export async function verifySite(
     after: { method, ok: result.ok },
   });
   if (result.ok) {
-    await refreshAdsTxt(site._id, site.domain, site.publisherId, now).catch((error: unknown) =>
+    await refreshAdsTxt(site, now).catch((error: unknown) =>
       logger.warn({ err: error }, 'ads.txt check failed'),
     );
     if (firstTime) {
-      await notifyAdmins('admin.site_review_needed', {
-        domain: site.domain,
-        siteId: site._id.toString(),
-      });
-      await notify(site.publisherId, 'publishing.site_verified', {
-        domain: site.domain,
-        siteId: site._id.toString(),
-      });
+      await notifyAdmins('admin.site_review_needed', notifyIds(site));
+      await notify(site.publisherId, 'publishing.site_verified', notifyIds(site));
     }
   }
   return {
@@ -462,20 +512,44 @@ export async function verifySite(
   };
 }
 
-async function refreshAdsTxt(
-  siteId: Types.ObjectId,
-  domain: string,
-  publisherId: Types.ObjectId,
-  now = new Date(),
-): Promise<void> {
-  const status = await checkAdsTxt(domain, await sellerIdOf(publisherId));
-  await SiteModel.updateOne({ _id: siteId }, { $set: { adsTxt: { status, lastCheckedAt: now } } });
+/**
+ * app-ads.txt of an app (plan 15 P7): the developer domain from the store, then its parent
+ * domain (IAB app-ads.txt 1.0). `error` when the domain is not known yet (P9).
+ */
+export async function checkAppAdsTxt(
+  domain: string | null | undefined,
+  sellerId: string,
+): Promise<'found' | 'missing' | 'error'> {
+  if (!domain) return 'error';
+  let result: 'missing' | 'error' = 'error';
+  for (const candidate of appAdsTxtDomains(domain)) {
+    const status = await checkAdsTxt(candidate, sellerId, 'app-ads.txt');
+    if (status === 'found') return 'found';
+    if (status === 'missing') result = 'missing';
+  }
+  return result;
 }
 
-/** "Check ads.txt now". */
+/** ads.txt of a website, or app-ads.txt of an app, into `site.adsTxt`. Returns the status. */
+export async function refreshAdsTxt(
+  site: Pick<Site, '_id' | 'kind' | 'domain' | 'publisherId'>,
+  now = new Date(),
+): Promise<'found' | 'missing' | 'error'> {
+  const sellerId = await sellerIdOf(site.publisherId);
+  const status = isApp(site)
+    ? await checkAppAdsTxt(site.domain, sellerId)
+    : await checkAdsTxt(site.domain!, sellerId);
+  await SiteModel.updateOne(
+    { _id: site._id },
+    { $set: { adsTxt: { status, lastCheckedAt: now } } },
+  );
+  return status;
+}
+
+/** "Check ads.txt now" (app-ads.txt for apps). */
 export async function checkSiteAdsTxt(publisherId: string, siteId: string): Promise<SiteInfo> {
   const site = await ownSite(publisherId, siteId);
-  await refreshAdsTxt(site._id, site.domain, site.publisherId);
+  await refreshAdsTxt(site);
   return toSiteInfo(await ownSite(publisherId, siteId));
 }
 
@@ -512,10 +586,7 @@ export async function requestReview(
     before: { status: site.status },
     after: { status: SiteStatus.PendingApproval },
   });
-  await notifyAdmins('admin.site_review_needed', {
-    domain: site.domain,
-    siteId: site._id.toString(),
-  });
+  await notifyAdmins('admin.site_review_needed', notifyIds(site));
   return toSiteInfo(await ownSite(publisherId, siteId));
 }
 
@@ -592,7 +663,11 @@ export async function reverifyAllSites(
     const method = site.verification.method as VerificationMethod;
     let ok: boolean;
     try {
-      ok = (await checkOwnership(site.domain, site.verification.token, method)).ok;
+      // Apps: our line in app-ads.txt on the developer domain (plan 15 P7, P13).
+      ok =
+        isApp(site) || method === VerificationMethod.AppAdsTxt
+          ? (await refreshAdsTxt(site, now)) === 'found'
+          : (await checkOwnership(site.domain!, site.verification.token, method)).ok;
     } catch (error) {
       logger.warn({ err: error, siteId: site._id.toString() }, 'site re-check failed to run');
       continue;
@@ -621,12 +696,11 @@ export async function reverifyAllSites(
       );
       if (firstFailure)
         await notify(site.publisherId, 'publishing.verification_lost', {
-          domain: site.domain,
-          siteId: site._id.toString(),
+          ...notifyIds(site),
           method: METHOD_LABELS[method],
         });
     }
-    await refreshAdsTxt(site._id, site.domain, site.publisherId, now).catch(() => undefined);
+    if (!isApp(site)) await refreshAdsTxt(site, now).catch(() => undefined);
   }
   return { checked: sites.length, failing, restored };
 }

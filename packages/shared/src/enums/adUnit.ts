@@ -72,12 +72,22 @@ export const UnitType = {
   Native: 'native',
   VideoOutstream: 'video_outstream',
   VideoInstream: 'video_instream',
+  /** Full-screen app units, image or video (plan 15 U3, U7). */
+  Interstitial: 'interstitial',
 } as const;
 export type UnitType = (typeof UnitType)[keyof typeof UnitType];
 export const UnitTypeSchema = z.enum(UnitType);
 
-/** The kind of a unit from its format and video placement (missing placement = outstream). */
-export function unitTypeOf(format: string, videoPlacement?: string | null): UnitType | 'unknown' {
+/**
+ * The kind of a unit from its format and video placement (missing placement = outstream). An app
+ * unit with interstitial settings is an interstitial, whatever its format (plan 15 U7).
+ */
+export function unitTypeOf(
+  format: string,
+  videoPlacement?: string | null,
+  interstitial?: unknown,
+): UnitType | 'unknown' {
+  if (interstitial && (format === 'banner' || format === 'video')) return UnitType.Interstitial;
   if (format === 'banner') return UnitType.Banner;
   if (format === 'native') return UnitType.Native;
   if (format === 'video')

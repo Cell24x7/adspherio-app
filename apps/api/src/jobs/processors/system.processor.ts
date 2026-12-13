@@ -31,6 +31,10 @@ export async function processSystemJob(
       const { reverifyAllSites } = await import('@/modules/sites/site.service');
       const result = await reverifyAllSites();
       logger.info({ jobId: job.id, ...result }, 'sites re-verified');
+      // iOS apps' store listings (plan 15 P13); Google Play is never read on a schedule.
+      const { recheckAppStores } = await import('@/modules/sites/app.service');
+      const stores = await recheckAppStores();
+      logger.info({ jobId: job.id, ...stores }, 'app store listings re-checked');
       return { ok: true };
     }
     case SYSTEM_JOB.campaignsTick: {

@@ -183,6 +183,7 @@ const GROUP_LABEL: Record<ReportGroupBy, string> = {
   os: 'Operating system',
   format: 'Ad format',
   pricingModel: 'Pricing',
+  channel: 'Websites / apps',
 };
 
 const FILTER_LABEL: [keyof ReportQueryInput, string][] = [

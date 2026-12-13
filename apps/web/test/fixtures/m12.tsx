@@ -72,6 +72,7 @@ export const publicConfig = (over: Partial<PublicConfig> = {}): PublicConfig => 
   gstRateBps: 1_800,
   nativeAdsEnabled: true,
   instreamVideoEnabled: true,
+  appsEnabled: false,
   ...over,
 });
 
@@ -93,6 +94,7 @@ export const campaign = (over: Partial<CampaignDetail> = {}): CampaignDetail => 
     siteIds: [],
     excludedCategorySlugs: [],
     videoPlacements: ['outstream', 'instream'],
+    channels: ['web'],
   },
   targeting: {
     geoInclude: [],
@@ -120,6 +122,7 @@ export const campaign = (over: Partial<CampaignDetail> = {}): CampaignDetail => 
 export const site = (over: Partial<SiteInfo> = {}): SiteInfo => ({
   id: 's1',
   publicId: 'site1',
+  kind: 'web',
   domain: 'news.example.in',
   name: 'News',
   primaryCategory: 'sports',
@@ -152,6 +155,7 @@ export const site = (over: Partial<SiteInfo> = {}): SiteInfo => ({
   approvedAt: null,
   createdAt: '2026-12-01T00:00:00Z',
   adUnitCount: 1,
+  app: null,
   ...over,
 });
 
@@ -168,9 +172,10 @@ export const unit = (over: Partial<AdUnitInfo> = {}): AdUnitInfo => ({
   interests: [],
   native: null,
   video: null,
+  interstitial: null,
   lastImpressionAt: null,
   createdAt: '2026-12-01T00:00:00Z',
-  code: { siteScript: 's', unitDiv: 'd', testUrl: 't', vastUrl: null },
+  code: { kind: 'web', siteScript: 's', unitDiv: 'd', testUrl: 't', vastUrl: null },
   ...over,
 });
 

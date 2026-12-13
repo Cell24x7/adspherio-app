@@ -116,6 +116,12 @@ const baseSchema = z.object({
    * APP_ENV=local.
    */
   SITE_CHECK_DEV_ORIGIN: z.url().optional(),
+  /**
+   * Local development only (plan 15 P5): send every store lookup (iTunes Lookup, the App Store and
+   * Google Play pages, store icons) to this origin, path and query kept, so fixture pages can
+   * answer. Refused outside APP_ENV=local.
+   */
+  STORE_LOOKUP_DEV_ORIGIN: z.url().optional(),
   /** Video checks, posters and 720p copies (CRE-02, plan 06 A6). Default: found on the PATH. */
   FFMPEG_PATH: z.string().min(1).default('ffmpeg'),
   FFPROBE_PATH: z.string().min(1).default('ffprobe'),
@@ -159,6 +165,13 @@ export const envSchema = baseSchema.superRefine((value, ctx) => {
     ctx.addIssue({
       code: 'custom',
       path: ['SITE_CHECK_DEV_ORIGIN'],
+      message: 'only allowed when APP_ENV=local',
+    });
+  }
+  if (value.STORE_LOOKUP_DEV_ORIGIN && value.APP_ENV !== 'local') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['STORE_LOOKUP_DEV_ORIGIN'],
       message: 'only allowed when APP_ENV=local',
     });
   }

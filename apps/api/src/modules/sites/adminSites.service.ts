@@ -1,6 +1,7 @@
 /** Admin website review and management (PUB-03, ADM-03). Every action is audit logged. */
 import {
   SITE_REJECTION_REASON_LABELS,
+  SiteKind,
   SiteStatus,
   buildPageMeta,
   type PageMeta,
@@ -20,7 +21,7 @@ import { UserModel } from '@/modules/users/user.model';
 import { listUnitsForAdmin } from './adUnit.admin';
 import { refreshInterestReview } from './interestReview';
 import { SiteModel, type Site } from './site.model';
-import { toSiteInfo } from './site.service';
+import { isApp, notifyIds, toSiteInfo } from './site.service';
 
 export interface AdminSiteItem extends SiteInfo {
   publisher: { id: string; name: string; email: string; displayName: string | null };
@@ -70,12 +71,16 @@ export async function listSites(filter: {
   page: number;
   limit: number;
   status?: string | undefined;
+  kind?: string | undefined;
   publisherId?: string | undefined;
   q?: string | undefined;
   sort?: string | undefined;
 }): Promise<{ items: AdminSiteItem[]; meta: PageMeta }> {
   const query: QueryFilter<Site> = {};
   if (filter.status) query.status = filter.status as SiteStatus;
+  // Websites saved before M13 have no kind (plan 15 P10).
+  if (filter.kind === SiteKind.App) query.kind = SiteKind.App;
+  else if (filter.kind === SiteKind.Web) query.kind = trusted({ $ne: SiteKind.App });
   if (filter.publisherId) query.publisherId = new Types.ObjectId(filter.publisherId);
   if (filter.q) {
     const pattern = new RegExp(escapeRegex(filter.q.toLowerCase()), 'i');
@@ -108,13 +113,33 @@ async function loadSite(siteId: string): Promise<Site & { createdAt: Date }> {
 export async function siteDetail(siteId: string) {
   const site = await loadSite(siteId);
   const [item] = await withPublisher([site]);
-  const [sameDomain, units] = await Promise.all([
-    SiteModel.countDocuments({ domain: site.domain, _id: trusted({ $ne: site._id }) }),
+  const app = isApp(site) ? site.app : undefined;
+  const [sameDomain, units, sameApp] = await Promise.all([
+    site.domain
+      ? SiteModel.countDocuments({ domain: site.domain, _id: trusted({ $ne: site._id }) })
+      : 0,
     listUnitsForAdmin(site),
+    // Other publishers that claim the same store id (plan 15 P4, P11).
+    app
+      ? SiteModel.find({
+          kind: SiteKind.App,
+          'app.platform': app.platform,
+          'app.storeId': app.storeId,
+          _id: trusted({ $ne: site._id }),
+        })
+          .select('publisherId status')
+          .lean()
+      : [],
   ]);
   return {
     site: item!,
     otherPublishersWithDomain: sameDomain,
+    /** Apps only: other publishers' records of the same store id (P11). */
+    otherClaims: sameApp.map((other) => ({
+      siteId: other._id.toString(),
+      publisherId: other.publisherId.toString(),
+      status: other.status,
+    })),
     statusHistory: site.statusHistory.map((entry) => ({
       status: entry.status,
       at: entry.at.toISOString(),
@@ -126,7 +151,7 @@ export async function siteDetail(siteId: string) {
   };
 }
 
-const ids = (site: Site) => ({ domain: site.domain, siteId: site._id.toString() });
+const ids = (site: Site) => notifyIds(site);
 
 export async function approveSite(
   siteId: string,
@@ -255,6 +280,36 @@ export async function unblockSite(
     after: { status: next },
   });
   await notify(site.publisherId, 'publishing.site_unblocked', ids(site));
+}
+
+/**
+ * Apps (plan 15 P9): the developer domain, set by an admin after checking the store page by hand
+ * when it cannot be read. Verification (app-ads.txt) then runs as usual. Audited.
+ */
+export async function setDeveloperDomain(
+  siteId: string,
+  input: { domain: string; note?: string | undefined },
+  ctx: RequestContext,
+): Promise<void> {
+  const site = await loadSite(siteId);
+  if (!isApp(site)) throw badRequest('Only apps have a developer domain');
+  await SiteModel.updateOne(
+    { _id: site._id },
+    {
+      $set: {
+        domain: input.domain,
+        ...(ctx.actorId ? { 'app.developerDomainSetBy': ctx.actorId } : {}),
+      },
+    },
+  );
+  await audit(ctx, {
+    action: 'app.developer_domain',
+    targetType: 'site',
+    targetId: site._id,
+    before: { domain: site.domain ?? null },
+    after: { domain: input.domain },
+    ...(input.note ? { note: input.note } : {}),
+  });
 }
 
 export async function changeSiteCategory(

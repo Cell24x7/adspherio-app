@@ -31,6 +31,14 @@ export const counterKeys = {
   house: (now: Date) => `srv:house:${day(now)}`,
   /** Hash per IST day: VAST error code → pings (plan 14 V13). */
   vastErrors: (istDate: string) => `srv:vasterr:${istDate}`,
+  /** Hash per app and IST day: `<platform>/<sdk version>` → requests (plan 15 R20). */
+  sdkVersions: (siteId: string, istDate: string) => `sdkv:${siteId}:${istDate}`,
+  /** App ad requests of one install (its person key) in a minute (plan 15 F3). */
+  installRequests: (person: string, now: Date) =>
+    `srv:instreq:${person}:${Math.floor(now.getTime() / 60_000).toString()}`,
+  /** HyperLogLog of the installs seen from one IP in an hour (plan 15 F3, install churn). */
+  ipInstalls: (ipHash: string, now: Date) =>
+    `ipinst:${ipHash}:${Math.floor(now.getTime() / 3_600_000).toString()}`,
   /** Hash per IST day: `<unit>|<site>|<publisher>` → count (plan 09 R3). */
   unit: (kind: 'request' | 'filled' | 'house', istDate: string) => `srv:unit:${kind}:${istDate}`,
 };
@@ -229,6 +237,67 @@ export async function perfOf(
     });
   });
   return map;
+}
+
+const SDK_VERSION_TTL_SECONDS = 8 * 86_400;
+
+/** Counts one SDK call by platform and version for an app (plan 15 R20). */
+export async function countSdkVersion(
+  siteId: string,
+  platform: string,
+  version: string,
+  now: Date,
+  redis: Redis = getRedis(),
+): Promise<void> {
+  const key = counterKeys.sdkVersions(siteId, istDayKey(now));
+  await redis
+    .multi()
+    .hincrby(key, `${platform}/${version}`.slice(0, 48), 1)
+    .expire(key, SDK_VERSION_TTL_SECONDS)
+    .exec();
+}
+
+/** SDK calls by `<platform>/<version>` of an app on each of the last `days` IST days. */
+export async function sdkVersionCounts(
+  siteId: string,
+  now: Date,
+  days = 7,
+  redis: Redis = getRedis(),
+): Promise<{ date: string; counts: Record<string, string> }[]> {
+  const dates = Array.from({ length: days }, (_, index) =>
+    istDayKey(new Date(now.getTime() - index * 86_400_000)),
+  );
+  const pipeline = redis.multi();
+  for (const date of dates) pipeline.hgetall(counterKeys.sdkVersions(siteId, date));
+  const replies = (await pipeline.exec()) ?? [];
+  return dates.map((date, index) => ({
+    date,
+    counts: (replies[index]?.[1] as Record<string, string> | null) ?? {},
+  }));
+}
+
+/** Counts one ad request of an app install (its person key) this minute; returns the count. */
+export async function countInstallRequest(
+  person: string,
+  now: Date,
+  redis: Redis = getRedis(),
+): Promise<number> {
+  const key = counterKeys.installRequests(person, now);
+  const replies = (await redis.multi().incr(key).expire(key, 120).exec()) ?? [];
+  return Number(replies[0]?.[1] ?? 0);
+}
+
+/** Adds an install to the IP's hourly set and returns how many installs the IP had (F3). */
+export async function countIpInstall(
+  ipHash: string,
+  person: string,
+  now: Date,
+  redis: Redis = getRedis(),
+): Promise<number> {
+  const key = counterKeys.ipInstalls(ipHash, now);
+  const replies =
+    (await redis.multi().pfadd(key, person).expire(key, 3_700).pfcount(key).exec()) ?? [];
+  return Number(replies[2]?.[1] ?? 0);
 }
 
 /** Counts one ad request from an IP in the current minute; returns the count. */

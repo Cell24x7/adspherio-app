@@ -1,0 +1,731 @@
+{
+  "rule": "viewable at the first sample t with t - start >= requiredMs, where start is the first sample of an unbroken run of foreground samples with at least minPercent visible",
+  "cases": [
+    {
+      "name": "banner fully visible",
+      "requiredMs": 1000,
+      "samples": [
+        {
+          "tMs": 0,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 100,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 200,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 300,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 400,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 500,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 600,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 700,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 800,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 900,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1000,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1100,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1200,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1300,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1400,
+          "visiblePercent": 100,
+          "foreground": true
+        }
+      ],
+      "minPercent": 50,
+      "viewableAtMs": 1000
+    },
+    {
+      "name": "banner at exactly 50%",
+      "requiredMs": 1000,
+      "samples": [
+        {
+          "tMs": 0,
+          "visiblePercent": 50,
+          "foreground": true
+        },
+        {
+          "tMs": 100,
+          "visiblePercent": 50,
+          "foreground": true
+        },
+        {
+          "tMs": 200,
+          "visiblePercent": 50,
+          "foreground": true
+        },
+        {
+          "tMs": 300,
+          "visiblePercent": 50,
+          "foreground": true
+        },
+        {
+          "tMs": 400,
+          "visiblePercent": 50,
+          "foreground": true
+        },
+        {
+          "tMs": 500,
+          "visiblePercent": 50,
+          "foreground": true
+        },
+        {
+          "tMs": 600,
+          "visiblePercent": 50,
+          "foreground": true
+        },
+        {
+          "tMs": 700,
+          "visiblePercent": 50,
+          "foreground": true
+        },
+        {
+          "tMs": 800,
+          "visiblePercent": 50,
+          "foreground": true
+        },
+        {
+          "tMs": 900,
+          "visiblePercent": 50,
+          "foreground": true
+        },
+        {
+          "tMs": 1000,
+          "visiblePercent": 50,
+          "foreground": true
+        },
+        {
+          "tMs": 1100,
+          "visiblePercent": 50,
+          "foreground": true
+        }
+      ],
+      "minPercent": 50,
+      "viewableAtMs": 1000
+    },
+    {
+      "name": "banner at 49%",
+      "requiredMs": 1000,
+      "samples": [
+        {
+          "tMs": 0,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 100,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 200,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 300,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 400,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 500,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 600,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 700,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 800,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 900,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 1000,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 1100,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 1200,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 1300,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 1400,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 1500,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 1600,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 1700,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 1800,
+          "visiblePercent": 49,
+          "foreground": true
+        },
+        {
+          "tMs": 1900,
+          "visiblePercent": 49,
+          "foreground": true
+        }
+      ],
+      "minPercent": 50,
+      "viewableAtMs": null
+    },
+    {
+      "name": "banner scrolled away and back",
+      "requiredMs": 1000,
+      "samples": [
+        {
+          "tMs": 0,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 100,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 200,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 300,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 400,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 500,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 600,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 700,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 800,
+          "visiblePercent": 20,
+          "foreground": true
+        },
+        {
+          "tMs": 900,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1000,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1100,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1200,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1300,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1400,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1500,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1600,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1700,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1800,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1900,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 2000,
+          "visiblePercent": 100,
+          "foreground": true
+        }
+      ],
+      "minPercent": 50,
+      "viewableAtMs": 1900
+    },
+    {
+      "name": "banner while the app goes to the background",
+      "requiredMs": 1000,
+      "samples": [
+        {
+          "tMs": 0,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 100,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 200,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 300,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 400,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 500,
+          "visiblePercent": 100,
+          "foreground": false
+        },
+        {
+          "tMs": 600,
+          "visiblePercent": 100,
+          "foreground": false
+        },
+        {
+          "tMs": 700,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 800,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 900,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1000,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1100,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1200,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1300,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1400,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1500,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1600,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1700,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1800,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1900,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 2000,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 2100,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 2200,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 2300,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 2400,
+          "visiblePercent": 100,
+          "foreground": true
+        }
+      ],
+      "minPercent": 50,
+      "viewableAtMs": 1700
+    },
+    {
+      "name": "video 2 seconds",
+      "requiredMs": 2000,
+      "samples": [
+        {
+          "tMs": 0,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 100,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 200,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 300,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 400,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 500,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 600,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 700,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 800,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 900,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 1000,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 1100,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 1200,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 1300,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 1400,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 1500,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 1600,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 1700,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 1800,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 1900,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 2000,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 2100,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 2200,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 2300,
+          "visiblePercent": 80,
+          "foreground": true
+        },
+        {
+          "tMs": 2400,
+          "visiblePercent": 80,
+          "foreground": true
+        }
+      ],
+      "minPercent": 50,
+      "viewableAtMs": 2000
+    },
+    {
+      "name": "video only 1.5 seconds",
+      "requiredMs": 2000,
+      "samples": [
+        {
+          "tMs": 0,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 100,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 200,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 300,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 400,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 500,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 600,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 700,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 800,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 900,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1000,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1100,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1200,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1300,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1400,
+          "visiblePercent": 100,
+          "foreground": true
+        },
+        {
+          "tMs": 1500,
+          "visiblePercent": 100,
+          "foreground": true
+        }
+      ],
+      "minPercent": 50,
+      "viewableAtMs": null
+    }
+  ]
+}

@@ -13,6 +13,7 @@ import { experiments } from './20261212-002-experiments';
 import { partialEventIndexes } from './20261212-003-partial-event-indexes';
 import { interests } from './20261213-001-interests';
 import { nativeCssRecheck } from './20261213-002-native-css-recheck';
+import { apps } from './20261214-001-apps';
 
 export const MIGRATIONS: readonly Migration[] = [
   seedCategories,
@@ -24,4 +25,5 @@ export const MIGRATIONS: readonly Migration[] = [
   partialEventIndexes,
   interests,
   nativeCssRecheck,
+  apps,
 ];

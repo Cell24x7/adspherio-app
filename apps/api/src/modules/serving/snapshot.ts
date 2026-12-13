@@ -9,6 +9,9 @@ import {
   CampaignStatus,
   DEFAULT_VIDEO_PLACEMENTS,
   ExperimentStatus,
+  InventoryChannel,
+  LEGACY_CHANNELS,
+  SiteKind,
   SiteStatus,
   VideoPlacement,
   interestsOfCategories,
@@ -16,6 +19,7 @@ import {
   nativeCtaLabel,
   sanitiseNativeCss,
   type AdFormat,
+  type AppPlatform,
   type BusinessSettings,
   type DayPart,
   type FraudSettings,
@@ -26,6 +30,7 @@ import {
 } from '@adspherio/shared';
 import { trusted } from 'mongoose';
 
+import { decryptField } from '@/lib/crypto';
 import { logger } from '@/lib/logger';
 import { AdModel } from '@/modules/ads/ad.model';
 import { SessionModel } from '@/modules/auth/session.model';
@@ -53,10 +58,24 @@ export function servedCss(css: string | null | undefined): string | null {
   return checked.errors.length === 0 && checked.css ? checked.css : null;
 }
 
+/** What the app ad server needs of an app (plan 15 R4, R5, R9). */
+export interface SnapApp {
+  platform: AppPlatform;
+  /** The bundle the SDK must send (R5); null until the store gave it (iOS). */
+  bundleId: string | null;
+  /** The active app keys, decrypted (R4): a request is signed with one of them. */
+  keys: string[];
+  /** Device location for targeting (R9). */
+  shareLocation: boolean;
+}
+
 export interface SnapSite {
   id: string;
   publicId: string;
   publisherId: string;
+  /** `web` or `app` (plan 15 P1). */
+  kind: SiteKind;
+  /** Websites: the domain. Apps: the developer domain, or '' while not known. */
   domain: string;
   primaryCategory: string;
   secondaryCategory: string | null;
@@ -68,6 +87,8 @@ export interface SnapSite {
   interests: InterestSlug[];
   /** Interests of the primary and second category, primary first (plan 14 I2). */
   categoryInterests: InterestSlug[];
+  /** Apps only (null for websites). */
+  app: SnapApp | null;
 }
 
 /** Native unit settings (plan 14 N7); `css` is the sanitised CSS (N8). */
@@ -103,6 +124,10 @@ export interface SnapUnit {
   native: SnapNativeUnit | null;
   /** Video units only (S1); a video unit without settings is outstream. Null for the others. */
   video: SnapVideoUnit | null;
+  /** Where the unit is: a website or an app (from its site, plan 15 R18). */
+  channel: InventoryChannel;
+  /** App interstitial units only (plan 15 U3); null for every other unit. */
+  interstitial: { minIntervalSeconds: number } | null;
 }
 
 /** One file of a video ad (plan 14 V9): the upload or its 720p H.264 copy. */
@@ -201,6 +226,8 @@ export interface SnapCampaign {
   interests: InterestSlug[];
   /** Video campaigns: outstream, instream or both (plan 14 V2, S1). */
   videoPlacements: VideoPlacement[];
+  /** Websites, apps or both (plan 15 R18); campaigns saved before M13 show on websites. */
+  channels: InventoryChannel[];
   geo: CompiledGeo;
   /** While an A/B test runs, only its servable variants. */
   ads: SnapAd[];
@@ -215,6 +242,7 @@ export interface ServingSnapshot {
   units: Map<string, SnapUnit>;
   /** By database id (tokens carry database ids). */
   sitesById: Map<string, SnapSite>;
+  unitsById: Map<string, SnapUnit>;
   campaigns: SnapCampaign[];
   campaignsById: Map<string, SnapCampaign>;
   /** Ad id → landing URL and campaign, for click redirects. */
@@ -285,6 +313,33 @@ export function videoRenditions(video: {
   const rank = (item: SnapRendition) =>
     item.mime === 'video/mp4' && item.codec === 'h264' && item.height <= 720 ? 0 : 1;
   return list.sort((a, b) => rank(a) - rank(b));
+}
+
+/** An app's keys are decrypted once per snapshot; a key that cannot be read is skipped. */
+function snapApp(
+  app: {
+    platform: AppPlatform;
+    bundleId?: string | null;
+    shareLocation?: boolean | null;
+    keys?: { keyEnc: string; revokedAt?: Date | null }[] | null;
+  },
+  siteId: string,
+): SnapApp {
+  const keys: string[] = [];
+  for (const key of app.keys ?? []) {
+    if (key.revokedAt) continue;
+    try {
+      keys.push(decryptField(key.keyEnc));
+    } catch (error) {
+      logger.error({ err: error, siteId }, 'app key cannot be read');
+    }
+  }
+  return {
+    platform: app.platform,
+    bundleId: app.bundleId ?? null,
+    keys,
+    shareLocation: app.shareLocation === true,
+  };
 }
 
 const toBanner = (banner: {
@@ -361,11 +416,13 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
   const siteMap = new Map<string, SnapSite>();
   const siteById = new Map<string, SnapSite>();
   for (const site of sites) {
+    const isApp = site.kind === SiteKind.App && Boolean(site.app);
     const snap: SnapSite = {
       id: site._id.toString(),
       publicId: site.publicId,
       publisherId: site.publisherId.toString(),
-      domain: site.domain,
+      kind: isApp ? SiteKind.App : SiteKind.Web,
+      domain: site.domain ?? '',
       primaryCategory: site.primaryCategory,
       secondaryCategory: site.secondaryCategory ?? null,
       categoryRules: {
@@ -376,13 +433,16 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
       testOnly: site.status !== SiteStatus.Approved,
       interests: interestList(site.interests),
       categoryInterests: interestsOfCategories([site.primaryCategory, site.secondaryCategory]),
+      app: isApp && site.app ? snapApp(site.app, site._id.toString()) : null,
     };
     siteMap.set(site.publicId, snap);
     siteById.set(snap.id, snap);
   }
   const unitMap = new Map<string, SnapUnit>();
+  const unitById = new Map<string, SnapUnit>();
   for (const unit of units) {
-    unitMap.set(unit.publicId, {
+    const site = siteById.get(unit.siteId.toString());
+    const snapUnit: SnapUnit = {
       id: unit._id.toString(),
       publicId: unit.publicId,
       siteId: unit.siteId.toString(),
@@ -418,7 +478,14 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
                 maxDurationSeconds: null,
               }
           : null,
-    });
+      channel: site?.kind === SiteKind.App ? InventoryChannel.App : InventoryChannel.Web,
+      interstitial:
+        site?.kind === SiteKind.App && unit.interstitial
+          ? { minIntervalSeconds: unit.interstitial.minIntervalSeconds }
+          : null,
+    };
+    unitMap.set(unit.publicId, snapUnit);
+    unitById.set(snapUnit.id, snapUnit);
   }
 
   const adsByCampaign = new Map<string, SnapAd[]>();
@@ -532,6 +599,10 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
         campaign.placement.videoPlacements && campaign.placement.videoPlacements.length > 0
           ? [...campaign.placement.videoPlacements]
           : [...DEFAULT_VIDEO_PLACEMENTS],
+      channels:
+        campaign.placement.channels && campaign.placement.channels.length > 0
+          ? [...campaign.placement.channels]
+          : [...LEGACY_CHANNELS],
       geo: compileGeo(t.geoInclude, t.geoExclude),
       ads: campaignAds,
       experiment: running
@@ -568,6 +639,7 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
     sites: siteMap,
     units: unitMap,
     sitesById: siteById,
+    unitsById: unitById,
     campaigns: snapCampaigns,
     campaignsById: new Map(snapCampaigns.map((campaign) => [campaign.id, campaign])),
     adsById,

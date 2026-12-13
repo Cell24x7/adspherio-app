@@ -93,6 +93,7 @@ const campaign = (overrides: Partial<CampaignDetail> = {}): CampaignDetail => ({
     siteIds: [],
     excludedCategorySlugs: [],
     videoPlacements: ['outstream', 'instream'],
+    channels: ['web'],
   },
   targeting: {
     geoInclude: [],

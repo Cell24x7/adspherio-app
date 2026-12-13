@@ -30,6 +30,8 @@ export const REPORT_GROUP_BYS = [
   /** Admins: by ad format and pricing model (RPT-04), through the campaign. */
   'format',
   'pricingModel',
+  /** Websites or apps (plan 15 R19), through the site. */
+  'channel',
 ] as const;
 export type ReportGroupBy = (typeof REPORT_GROUP_BYS)[number];
 
@@ -48,6 +50,7 @@ export const REPORT_GROUPS_FOR = {
     'pincode',
     'interest',
     'unitType',
+    'channel',
     'device',
     'os',
   ],
@@ -63,6 +66,7 @@ export const REPORT_GROUPS_FOR = {
     'pincode',
     'interest',
     'unitType',
+    'channel',
     'device',
     'os',
   ],
@@ -85,6 +89,8 @@ export const GOAL_GROUP_BYS: readonly ReportGroupBy[] = [
 /** Pincode rows with fewer impressions are folded into one "Other (small areas)" row. */
 export const PINCODE_MIN_IMPRESSIONS = 10;
 export const PINCODE_OTHER_KEY = 'other';
+/** Row names of the `channel` grouping (plan 15 R19). */
+export const CHANNEL_LABELS = { web: 'Websites', app: 'Apps' } as const;
 
 export const REPORT_SORTS = [
   'key',

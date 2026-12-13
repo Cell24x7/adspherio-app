@@ -1,0 +1,30 @@
+[
+  {
+    "platform": "android",
+    "sdkVersion": "1.0.0",
+    "osVersion": "14",
+    "deviceType": "phone",
+    "userAgent": "AdspherioSDK/1.0.0 (Linux; Android 14; Mobile)"
+  },
+  {
+    "platform": "android",
+    "sdkVersion": "1.0.0",
+    "osVersion": "5.0",
+    "deviceType": "tablet",
+    "userAgent": "AdspherioSDK/1.0.0 (Linux; Android 5.0; Tablet)"
+  },
+  {
+    "platform": "ios",
+    "sdkVersion": "1.0.0",
+    "osVersion": "18.2",
+    "deviceType": "phone",
+    "userAgent": "AdspherioSDK/1.0.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)"
+  },
+  {
+    "platform": "ios",
+    "sdkVersion": "1.0.0",
+    "osVersion": "15.0",
+    "deviceType": "tablet",
+    "userAgent": "AdspherioSDK/1.0.0 (iPad; CPU OS 15_0 like Mac OS X)"
+  }
+]

@@ -26,6 +26,18 @@ export function personKey(firstPartyId: string | undefined, ip: string, userAgen
   return createHash('sha256').update(source).digest('base64url').slice(0, 22);
 }
 
+/**
+ * Person key of an app install (plan 15 R7): the same shape as `personKey`, from the app and the
+ * SDK's random install id, so frequency caps and A/B splits work unchanged. The install id itself
+ * is never stored.
+ */
+export function appPersonKey(siteId: string, install: string): string {
+  return createHash('sha256')
+    .update(`inst:${siteId}:${install.toLowerCase()}`)
+    .digest('base64url')
+    .slice(0, 22);
+}
+
 /** True when this person may see the campaign again. No cap = always. */
 export async function capAllows(
   campaignId: string,

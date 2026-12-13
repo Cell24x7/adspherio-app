@@ -309,7 +309,8 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
   });
 
   it('down rolls back the last migration, and up runs it again', async () => {
-    expect(await createMigrator().down(7)).toEqual([
+    expect(await createMigrator().down(8)).toEqual([
+      '20261214-001-apps',
       '20261213-002-native-css-recheck',
       '20261213-001-interests',
       '20261212-003-partial-event-indexes',
@@ -327,6 +328,7 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
       '20261212-003-partial-event-indexes',
       '20261213-001-interests',
       '20261213-002-native-css-recheck',
+      '20261214-001-apps',
     ]);
     expect(await GeoCountryModel.countDocuments()).toBe(249);
   });

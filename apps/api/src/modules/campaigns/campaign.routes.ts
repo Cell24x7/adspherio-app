@@ -2,6 +2,7 @@ import {
   AD_POLICY_VERSION,
   Role,
   type CampaignLimits,
+  InventoryChannelSchema,
   adRequestSchema,
   adminAdListQuerySchema,
   adminCampaignListQuerySchema,
@@ -246,6 +247,13 @@ const directorySchemas = {
     category: z
       .string()
       .regex(/^[a-z0-9-]{2,60}$/)
+      .optional(),
+    /** `web`, `app` or both comma-separated (plan 15 R18): the campaign's channels. */
+    channels: z
+      .string()
+      .max(20)
+      .transform((value) => value.split(',').filter(Boolean))
+      .pipe(z.array(InventoryChannelSchema).max(2))
       .optional(),
     /** Comma-separated site ids, to show the names of chosen sites. */
     ids: z

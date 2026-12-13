@@ -926,26 +926,40 @@ export function VastCode({ unit, vastUrl }: { unit: AdUnitInfo; vastUrl: string 
 
 /** The two snippets to paste, and the test link (PUB-04, TAG-08); the VAST tag for in-stream. */
 export function UnitCode({ unit }: { unit: AdUnitInfo }) {
-  if (unit.code.vastUrl) return <VastCode unit={unit} vastUrl={unit.code.vastUrl} />;
+  const code = unit.code;
+  // App units (plan 15 U8): the SDK snippets. The full app code dialog comes with the app screens.
+  if (code.kind === 'app')
+    return (
+      <div className="min-w-0 space-y-4">
+        <CodeBlock label="Android: Gradle" code={code.gradle} />
+        <CodeBlock label="Android: Kotlin (start)" code={code.kotlinInit} />
+        <CodeBlock label={`Android: Kotlin (${unit.name})`} code={code.kotlinUnit} />
+        <CodeBlock label="iOS: Swift Package Manager" code={code.spm} />
+        <CodeBlock label="iOS: CocoaPods" code={code.podfile} />
+        <CodeBlock label="iOS: Swift (start)" code={code.swiftInit} />
+        <CodeBlock label={`iOS: Swift (${unit.name})`} code={code.swiftUnit} />
+      </div>
+    );
+  if (code.vastUrl) return <VastCode unit={unit} vastUrl={code.vastUrl} />;
   return (
     <div className="min-w-0 space-y-4">
       <div className="space-y-1.5">
         <p className="text-sm font-medium text-brand-navy">1. Once per page, inside &lt;head&gt;</p>
-        <CodeBlock label="Site script" code={unit.code.siteScript} />
+        <CodeBlock label="Site script" code={code.siteScript} />
       </div>
       <div className="space-y-1.5">
         <p className="text-sm font-medium text-brand-navy">2. Where the ad should show</p>
-        <CodeBlock label={`Ad unit: ${unit.name}`} code={unit.code.unitDiv} />
+        <CodeBlock label={`Ad unit: ${unit.name}`} code={code.unitDiv} />
       </div>
       <Alert tone="info" title="Test it">
         Open{' '}
         <a
           className="font-medium text-brand-blue underline"
-          href={unit.code.testUrl}
+          href={code.testUrl}
           target="_blank"
           rel="noreferrer"
         >
-          {unit.code.testUrl} <ExternalLink className="inline size-3" />
+          {code.testUrl} <ExternalLink className="inline size-3" />
         </a>{' '}
         to see a test ad. Test views are not counted or paid. Problems?{' '}
         <Link className="font-medium text-brand-blue underline" to="/publisher/install-guide">
@@ -964,7 +978,7 @@ export function UnitCodeDialog({
   unit: AdUnitInfo | null;
   onOpenChange: (open: boolean) => void;
 }) {
-  const instream = Boolean(unit?.code.vastUrl);
+  const instream = unit?.code.kind === 'web' && Boolean(unit.code.vastUrl);
   return (
     <Dialog open={Boolean(unit)} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92vh] max-w-2xl overflow-y-auto">
