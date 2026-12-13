@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>In-stream video demo | Adspherio</title>
+    <!-- Video.js 8, videojs-contrib-ads and videojs-ima, as a publisher would load them (plan 14 V19). -->
+    <link rel="stylesheet" href="https://vjs.zencdn.net/8.24.2/video-js.css" />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/videojs-contrib-ads@7.5.2/dist/videojs-contrib-ads.css"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/videojs-ima@2.6.0/dist/videojs.ima.css"
+    />
+    <style>
+      body {
+        font:
+          16px/1.6 system-ui,
+          sans-serif;
+        max-width: 860px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        color: #0b1f3a;
+      }
+      code {
+        background: #f1f5f9;
+        padding: 0 4px;
+        border-radius: 4px;
+        word-break: break-all;
+      }
+      .controls {
+        display: flex;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        margin: 1rem 0;
+      }
+      button {
+        font: inherit;
+        padding: 0.5rem 1rem;
+        border-radius: 6px;
+        border: 1px solid #1d4ed8;
+        background: #1d4ed8;
+        color: #fff;
+        cursor: pointer;
+      }
+      button[disabled] {
+        opacity: 0.5;
+        cursor: default;
+      }
+      #log {
+        font:
+          13px/1.5 ui-monospace,
+          monospace;
+        background: #0f172a;
+        color: #e2e8f0;
+        padding: 0.75rem;
+        border-radius: 6px;
+        min-height: 6rem;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>In-stream video demo</h1>
+    <p>
+      A publisher page with its own video player (Video.js 8 and Google IMA) that plays Adspherio
+      ads before and during the video through a VAST tag. Open it as
+      <code
+        >http://demo.localhost:4600/video?unit=UNIT_ID&amp;server=http://localhost:4000&amp;page=https://SITE_DOMAIN/videos/demo</code
+      >. <code>unit</code> is the public id of an in-stream unit; <code>page</code> is the page URL
+      sent to the ad server (it must be on the unit's website; this page's own address is used when
+      it is left out). Add <code>&amp;adspherio_test=1</code> for the 10-second test video and
+      <code>&amp;v=3</code> for VAST 3.
+    </p>
+    <video id="content" class="video-js vjs-16-9" controls preload="auto" playsinline>
+      <source
+        src="https://storage.googleapis.com/gvabox/media/samples/stock.mp4"
+        type="video/mp4"
+      />
+    </video>
+    <div class="controls">
+      <button id="midroll" type="button" disabled>Play a mid-roll now</button>
+    </div>
+    <p>VAST tag: <code id="tag">(add ?unit=…)</code></p>
+    <div id="log" aria-live="polite"></div>
+
+    <script src="https://vjs.zencdn.net/8.24.2/video.min.js"></script>
+    <script src="https://imasdk.googleapis.com/js/sdkloader/ima3.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/videojs-contrib-ads@7.5.2/dist/videojs-contrib-ads.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/videojs-ima@2.6.0/dist/videojs.ima.min.js"></script>
+    <script>
+      (function () {
+        var params = new URLSearchParams(location.search);
+        var server = (params.get('server') || 'http://localhost:4000').replace(/\/+$/, '');
+        var unit = params.get('unit');
+        var logBox = document.getElementById('log');
+        function log(message) {
+          logBox.textContent += new Date().toLocaleTimeString() + '  ' + message + '\n';
+        }
+
+        /** A fresh tag for every break: the page URL, VAST version, test mode and a cache buster. */
+        function tagUrl() {
+          var page = params.get('page') || location.origin + location.pathname;
+          var url =
+            server +
+            '/ad/v1/vast?unit=' +
+            encodeURIComponent(unit) +
+            '&url=' +
+            encodeURIComponent(page) +
+            (params.get('v') === '3' ? '&v=3' : '') +
+            (params.get('adspherio_test') === '1' ? '&test=1' : '') +
+            '&cb=' +
+            Date.now();
+          document.getElementById('tag').textContent = url;
+          return url;
+        }
+
+        var player = videojs('content');
+        if (!unit) {
+          log('Add ?unit=UNIT_ID (an in-stream unit) to the address to play ads.');
+          return;
+        }
+        if (typeof google === 'undefined' || !player.ima) {
+          log('The IMA SDK did not load (an ad blocker?). The content plays without ads.');
+          return;
+        }
+
+        // Pre-roll: requested when the viewer presses play.
+        player.ima({ adTagUrl: tagUrl(), debug: params.get('adspherio_debug') === '1' });
+        player.on('adsready', function () {
+          log('VAST answer read by IMA');
+        });
+        player.on('adserror', function (event) {
+          var error = event && event.data && event.data.AdError;
+          log('No ad or ad error: ' + (error ? error.toString() : 'unknown') + ' (content plays)');
+        });
+        player.on('ads-ad-started', function () {
+          log('Ad started');
+        });
+        player.on('adend', function () {
+          log('Ad break ended');
+        });
+        player.on('playing', function () {
+          document.getElementById('midroll').disabled = false;
+        });
+
+        // Mid-roll on demand: a fresh tag (the token in it lives 60 minutes), requested at the break.
+        document.getElementById('midroll').addEventListener('click', function () {
+          log('Requesting a mid-roll');
+          player.ima.changeAdTag(tagUrl());
+          player.ima.requestAds();
+        });
+      })();
+    </script>
+  </body>
+</html>

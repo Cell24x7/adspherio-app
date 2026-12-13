@@ -1,17 +1,22 @@
 import { z } from 'zod';
 
 import { AD_SIZES } from '../constants/adSizes';
+import { INSTREAM_RULES } from '../constants/creativeRules';
 import { MAX_SITE_INTERESTS } from '../constants/interests';
 import { NATIVE_UNIT_RULES } from '../constants/native';
 import { TARGETING_LANGUAGES } from '../constants/targeting';
 import {
   AdUnitStatusSchema,
+  InstreamPosition,
+  InstreamPositionSchema,
   NativeLabel,
   NativeLabelSchema,
   NativeLayout,
   NativeLayoutSchema,
   NoFillBehaviorSchema,
   PlacementLabelSchema,
+  VideoPlacement,
+  VideoPlacementSchema,
 } from '../enums/adUnit';
 import { AdFormatSchema } from '../enums/ad';
 import {
@@ -192,6 +197,67 @@ export const nativeUnitConfigSchema = z
 export type NativeUnitConfigInput = z.input<typeof nativeUnitConfigSchema>;
 export type NativeUnitConfig = z.output<typeof nativeUnitConfigSchema>;
 
+/**
+ * Video unit settings (VST-01, plan 14 V1). Outstream units need none (left out = outstream).
+ * In-stream units get a position, the skip time (null = cannot be skipped) and the longest ad;
+ * the defaults are pre-roll, skip after 5 s and 30 s. Only in-stream units take those three.
+ */
+export const videoUnitConfigSchema = z
+  .strictObject({
+    placement: VideoPlacementSchema,
+    position: InstreamPositionSchema.optional(),
+    skipAfterSeconds: z
+      .number()
+      .int()
+      .min(INSTREAM_RULES.minSkipAfterSeconds, 'At least 0 seconds')
+      .max(
+        INSTREAM_RULES.maxSkipAfterSeconds,
+        `At most ${String(INSTREAM_RULES.maxSkipAfterSeconds)} seconds`,
+      )
+      .nullable()
+      .optional(),
+    maxDurationSeconds: z
+      .number()
+      .int()
+      .min(
+        INSTREAM_RULES.minMaxDurationSeconds,
+        `At least ${String(INSTREAM_RULES.minMaxDurationSeconds)} seconds`,
+      )
+      .max(
+        INSTREAM_RULES.maxMaxDurationSeconds,
+        `At most ${String(INSTREAM_RULES.maxMaxDurationSeconds)} seconds`,
+      )
+      .optional(),
+  })
+  .refine(
+    (value) =>
+      value.placement === VideoPlacement.Instream ||
+      (value.position === undefined &&
+        value.skipAfterSeconds === undefined &&
+        value.maxDurationSeconds === undefined),
+    { path: ['placement'], message: 'Only in-stream units have a position, skip and length' },
+  )
+  .transform((value) =>
+    value.placement === VideoPlacement.Instream
+      ? {
+          placement: VideoPlacement.Instream,
+          position: value.position ?? InstreamPosition.PreRoll,
+          skipAfterSeconds:
+            value.skipAfterSeconds === undefined
+              ? INSTREAM_RULES.defaultSkipAfterSeconds
+              : value.skipAfterSeconds,
+          maxDurationSeconds: value.maxDurationSeconds ?? INSTREAM_RULES.defaultMaxDurationSeconds,
+        }
+      : {
+          placement: VideoPlacement.Outstream,
+          position: null,
+          skipAfterSeconds: null,
+          maxDurationSeconds: null,
+        },
+  );
+export type VideoUnitConfigInput = z.input<typeof videoUnitConfigSchema>;
+export type VideoUnitConfig = z.output<typeof videoUnitConfigSchema>;
+
 export const adUnitRequestSchema = z
   .strictObject({
     name: z.string().trim().min(2, 'Enter a name').max(100),
@@ -209,6 +275,8 @@ export const adUnitRequestSchema = z
     interests: handSetInterestsSchema.optional(),
     /** Native units only (NAT-02). */
     native: nativeUnitConfigSchema.optional(),
+    /** Video units only (VST-01); left out = outstream. The placement cannot change on edit. */
+    video: videoUnitConfigSchema.optional(),
   })
   .refine((value) => value.format !== 'banner' || value.sizes.length > 0, {
     path: ['sizes'],
@@ -225,6 +293,10 @@ export const adUnitRequestSchema = z
   .refine((value) => value.format === 'native' || value.native === undefined, {
     path: ['native'],
     message: 'Only native units have native settings',
+  })
+  .refine((value) => value.format === 'video' || value.video === undefined, {
+    path: ['video'],
+    message: 'Only video units have video settings',
   })
   .refine(
     (value) =>
@@ -257,9 +329,30 @@ export const adUnitSchema = z.object({
       css: z.string().nullable(),
     })
     .nullable(),
+  /**
+   * Video units only (null for banner and native): where the video plays and, for in-stream
+   * units, the position, skip time (null = cannot be skipped) and longest ad.
+   */
+  video: z
+    .object({
+      placement: VideoPlacementSchema,
+      position: InstreamPositionSchema.nullable(),
+      skipAfterSeconds: z.number().nullable(),
+      maxDurationSeconds: z.number().nullable(),
+    })
+    .nullable(),
   lastImpressionAt: z.string().nullable(),
   createdAt: z.string(),
-  code: z.object({ siteScript: z.string(), unitDiv: z.string(), testUrl: z.string() }),
+  code: z.object({
+    siteScript: z.string(),
+    unitDiv: z.string(),
+    testUrl: z.string(),
+    /**
+     * In-stream units only (VST-02): the VAST tag URL for the player, without the page URL and
+     * cache buster the player adds (`&url=…&cb=…`). Add `&test=1` for the test video.
+     */
+    vastUrl: z.string().nullable(),
+  }),
 });
 export type AdUnitInfo = z.infer<typeof adUnitSchema>;
 

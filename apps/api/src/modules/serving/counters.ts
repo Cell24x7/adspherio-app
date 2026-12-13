@@ -29,6 +29,8 @@ export const counterKeys = {
   requests: (now: Date) => `srv:requests:${day(now)}`,
   filled: (now: Date) => `srv:filled:${day(now)}`,
   house: (now: Date) => `srv:house:${day(now)}`,
+  /** Hash per IST day: VAST error code → pings (plan 14 V13). */
+  vastErrors: (istDate: string) => `srv:vasterr:${istDate}`,
   /** Hash per IST day: `<unit>|<site>|<publisher>` → count (plan 09 R3). */
   unit: (kind: 'request' | 'filled' | 'house', istDate: string) => `srv:unit:${kind}:${istDate}`,
 };
@@ -289,4 +291,84 @@ export async function campaignDelivery(
         : Math.max(billedPaise, Math.floor(Number(total) / MICROS_PER_PAISE)),
     ...perf,
   };
+}
+
+/**
+ * IAB VAST error codes (VAST 4.2 section 2.3.6). A ping with another value (or the `[ERRORCODE]`
+ * macro the player did not fill in) is counted as `other`.
+ */
+export const VAST_ERROR_CODES: ReadonlySet<string> = new Set([
+  '100',
+  '101',
+  '102',
+  '200',
+  '201',
+  '202',
+  '203',
+  '204',
+  '205',
+  '206',
+  '300',
+  '301',
+  '302',
+  '303',
+  '400',
+  '401',
+  '402',
+  '403',
+  '405',
+  '406',
+  '407',
+  '408',
+  '409',
+  '410',
+  '500',
+  '501',
+  '502',
+  '503',
+  '600',
+  '601',
+  '602',
+  '603',
+  '604',
+  '900',
+  '901',
+]);
+
+/** The counted form of an error code from a player. */
+export const vastErrorCode = (code: unknown): string =>
+  typeof code === 'string' && VAST_ERROR_CODES.has(code) ? code : 'other';
+
+/** Counts one VAST error ping in today's hash (kept 35 days). */
+export async function countVastError(
+  code: string,
+  now: Date,
+  redis: Redis = getRedis(),
+): Promise<void> {
+  const key = counterKeys.vastErrors(istDayKey(now));
+  await redis
+    .multi()
+    .hincrby(key, code, 1)
+    .expire(key, 35 * 86_400)
+    .exec();
+}
+
+/** The most frequent VAST error codes of the last `days` IST days (today included). */
+export async function topVastErrors(
+  days: number,
+  now: Date,
+  limit = 5,
+  redis: Redis = getRedis(),
+): Promise<{ code: string; count: number }[]> {
+  const totals = new Map<string, number>();
+  for (let back = 0; back < days; back++) {
+    const day = istDayKey(new Date(now.getTime() - back * 86_400_000));
+    const hash = await redis.hgetall(counterKeys.vastErrors(day));
+    for (const [code, count] of Object.entries(hash))
+      totals.set(code, (totals.get(code) ?? 0) + Number(count));
+  }
+  return [...totals.entries()]
+    .map(([code, count]) => ({ code, count }))
+    .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code))
+    .slice(0, limit);
 }

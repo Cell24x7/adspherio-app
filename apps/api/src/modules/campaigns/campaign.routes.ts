@@ -88,6 +88,7 @@ advertiserCampaignsRouter.get(
       videoMaxDurationSeconds: settings.videoMaxDurationSeconds,
       nativeImageMaxBytes: settings.nativeImageMaxBytes,
       nativeAdsEnabled: settings.nativeAdsEnabled,
+      instreamVideoEnabled: settings.instreamVideoEnabled,
       skipAfterSeconds: settings.skipAfterSeconds,
       cpvViewSeconds: settings.cpvViewSeconds,
       adPolicyVersion: AD_POLICY_VERSION,

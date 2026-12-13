@@ -39,6 +39,24 @@ import { parseDevice } from '@/modules/targeting/device';
 import { EventModel } from './event.model';
 
 const CLICK_TOKEN_MAX_AGE_MS = 60 * 60_000;
+/** The longest any token lives (clicks, and VAST answers with their own lifetime `l`). */
+const MAX_TOKEN_AGE_MS = 60 * 60_000;
+
+/**
+ * Age limit of a token for an event: an hour for clicks; else the token's own lifetime (VAST,
+ * plan 14), at most an hour; else the fraud setting.
+ */
+export function tokenMaxAgeMs(
+  type: EventType,
+  payload: Pick<AdTokenPayload, 'l'> | undefined,
+  defaultTtlSeconds: number,
+): number {
+  if (type === EventType.Click) return CLICK_TOKEN_MAX_AGE_MS;
+  const own = payload?.l;
+  if (typeof own === 'number' && Number.isFinite(own) && own > 0)
+    return Math.min(own * 1_000, MAX_TOKEN_AGE_MS);
+  return defaultTtlSeconds * 1_000;
+}
 const DEDUPE_TTL_SECONDS = 2 * 3_600;
 const TAG_HEALTH_EVERY_SECONDS = 60;
 
@@ -179,8 +197,9 @@ export async function processEvents(
 
   for (const event of job.events) {
     const type = event.type as EventType;
-    const maxAge =
-      type === EventType.Click ? CLICK_TOKEN_MAX_AGE_MS : snapshot.fraud.tokenTtlSeconds * 1_000;
+    // The signature is checked first; a valid token's own lifetime (VAST) then sets its age limit.
+    const signed = verifyAdToken(event.token, MAX_TOKEN_AGE_MS, now);
+    const maxAge = tokenMaxAgeMs(type, signed.payload, snapshot.fraud.tokenTtlSeconds);
     const check = verifyAdToken(event.token, maxAge, now);
     if (!check.ok && !check.payload) {
       // Forged or broken: nothing in it can be trusted, so it is only counted.

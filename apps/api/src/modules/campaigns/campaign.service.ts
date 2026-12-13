@@ -7,10 +7,12 @@ import {
   AdStatus,
   CampaignStatus,
   ConversionGoalStatus,
+  DEFAULT_VIDEO_PLACEMENTS,
   ExperimentStopReason,
   GeoLevel,
   PlacementType,
   SiteStatus,
+  VideoPlacement,
   buildPageMeta,
   campaignBudgetSchema,
   campaignPlacementSchema,
@@ -112,6 +114,12 @@ async function adCountsFor(campaignIds: Types.ObjectId[]): Promise<Map<string, A
   return map;
 }
 
+/** Where a video campaign may play (plan 14 V2); none stored (before VST-01) = both. */
+export function videoPlacementsOf(campaign: Pick<CampaignDoc, 'placement'>): VideoPlacement[] {
+  const stored = (campaign.placement.videoPlacements as VideoPlacement[] | undefined) ?? [];
+  return stored.length > 0 ? [...stored] : [...DEFAULT_VIDEO_PLACEMENTS];
+}
+
 export function toCampaignInfo(
   campaign: CampaignDoc,
   counts: AdCounts = EMPTY_COUNTS,
@@ -134,6 +142,7 @@ export function toCampaignInfo(
       categorySlugs: campaign.placement.categorySlugs,
       siteIds: campaign.placement.siteIds.map(String),
       excludedCategorySlugs: campaign.placement.excludedCategorySlugs,
+      videoPlacements: videoPlacementsOf(campaign),
     },
     targeting: {
       geoInclude: t.geoInclude.map(geoRuleFromStored),
@@ -328,6 +337,30 @@ export async function assertNativeAllowed(
     ]);
 }
 
+/**
+ * In-stream video switched off (plan 14 S7): a campaign cannot newly add the `instream`
+ * placement. Keeping a list that already has it is allowed, so the rest can still be edited.
+ */
+async function assertVideoPlacementsAllowed(
+  next: readonly VideoPlacement[],
+  current: readonly VideoPlacement[],
+): Promise<void> {
+  if (!next.includes(VideoPlacement.Instream) || current.includes(VideoPlacement.Instream)) return;
+  if ((await getSettings('business')).instreamVideoEnabled) return;
+  throw badRequest("Video in publishers' players is not available right now", [
+    { path: 'placement.videoPlacements', message: 'Choose video in the page (outstream)' },
+  ]);
+}
+
+/** Where a new video campaign may play: both, or outstream only while in-stream is off (S7). */
+async function newVideoPlacements(
+  wanted: readonly VideoPlacement[] = DEFAULT_VIDEO_PLACEMENTS,
+): Promise<VideoPlacement[]> {
+  if ((await getSettings('business')).instreamVideoEnabled) return [...wanted];
+  const allowed = wanted.filter((placement) => placement !== VideoPlacement.Instream);
+  return allowed.length > 0 ? allowed : [VideoPlacement.Outstream];
+}
+
 async function assertBid(input: {
   format: Campaign['format'];
   pricingModel: Campaign['pricingModel'];
@@ -458,11 +491,12 @@ const toStoredTargeting = (targeting: Targeting) => ({
   interests: targeting.interests,
 });
 
-const toStoredPlacement = (placement: Placement) => ({
+const toStoredPlacement = (placement: Placement, videoPlacements: readonly VideoPlacement[]) => ({
   type: placement.type,
   categorySlugs: placement.type === PlacementType.Categories ? placement.categorySlugs : [],
   siteIds: placement.type === PlacementType.Sites ? placement.siteIds.map(oid) : [],
   excludedCategorySlugs: placement.excludedCategorySlugs,
+  videoPlacements: [...videoPlacements],
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -573,6 +607,8 @@ export async function createCampaign(
     format: basics.format,
     pricingModel: basics.pricingModel,
     bidPaise: basics.bidPaise,
+    // Stored for every new campaign, so the in-stream switch (S7) applies to it from the start.
+    placement: { type: PlacementType.All, videoPlacements: await newVideoPlacements() },
     wizardStep: 'ads',
     statusHistory: [{ status: CampaignStatus.Draft, at: now, by: oid(advertiserId) }],
   });
@@ -642,7 +678,11 @@ export async function updateCampaign(
   if (input.placement) {
     const placement = campaignPlacementSchema.parse(input.placement satisfies CampaignPlacement);
     await assertPlacement(placement);
-    set.placement = toStoredPlacement(placement);
+    // Left out = unchanged (plan 14 V2), so an older client never adds or drops in-stream.
+    const current = videoPlacementsOf(campaign);
+    const videoPlacements = placement.videoPlacements ?? current;
+    await assertVideoPlacementsAllowed(videoPlacements, current);
+    set.placement = toStoredPlacement(placement, videoPlacements);
   }
   if (input.targeting) {
     const targeting = campaignTargetingSchema.parse(input.targeting satisfies CampaignTargeting);
@@ -919,7 +959,11 @@ export async function duplicateCampaign(
     dailyBudgetPaise: source.dailyBudgetPaise,
     pacing: source.pacing,
     schedule: { ...(startAt ? { startAt } : {}), ...(endAt ? { endAt } : {}) },
-    placement: source.placement,
+    // A copy is a new campaign: while in-stream is off (S7) it gets outstream only.
+    placement: {
+      ...source.placement,
+      videoPlacements: await newVideoPlacements(videoPlacementsOf(source)),
+    },
     targeting: source.targeting,
     conversionGoalIds: source.conversionGoalIds,
     wizardStep: 'basics',

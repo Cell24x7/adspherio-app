@@ -45,3 +45,44 @@ export const NativeLabel = {
 } as const;
 export type NativeLabel = (typeof NativeLabel)[keyof typeof NativeLabel];
 export const NativeLabelSchema = z.enum(NativeLabel);
+
+/**
+ * Where a video unit plays (VST-01, plan 14 V1): `outstream` in the page (the tag's player), or
+ * `instream` before or during the publisher's own video, through a VAST tag in their player. A
+ * video unit saved without it is outstream.
+ */
+export const VideoPlacement = {
+  Outstream: 'outstream',
+  Instream: 'instream',
+} as const;
+export type VideoPlacement = (typeof VideoPlacement)[keyof typeof VideoPlacement];
+export const VideoPlacementSchema = z.enum(VideoPlacement);
+
+/** When an in-stream ad plays in the publisher's video (V1). */
+export const InstreamPosition = {
+  PreRoll: 'pre_roll',
+  MidRoll: 'mid_roll',
+} as const;
+export type InstreamPosition = (typeof InstreamPosition)[keyof typeof InstreamPosition];
+export const InstreamPositionSchema = z.enum(InstreamPosition);
+
+/** Kind of ad unit, for reports (plan 14 V21): video is split by where it plays. */
+export const UnitType = {
+  Banner: 'banner',
+  Native: 'native',
+  VideoOutstream: 'video_outstream',
+  VideoInstream: 'video_instream',
+} as const;
+export type UnitType = (typeof UnitType)[keyof typeof UnitType];
+export const UnitTypeSchema = z.enum(UnitType);
+
+/** The kind of a unit from its format and video placement (missing placement = outstream). */
+export function unitTypeOf(format: string, videoPlacement?: string | null): UnitType | 'unknown' {
+  if (format === 'banner') return UnitType.Banner;
+  if (format === 'native') return UnitType.Native;
+  if (format === 'video')
+    return videoPlacement === VideoPlacement.Instream
+      ? UnitType.VideoInstream
+      : UnitType.VideoOutstream;
+  return 'unknown';
+}

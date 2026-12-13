@@ -11,6 +11,9 @@ import {
   PINCODE_MIN_IMPRESSIONS,
   PINCODE_OTHER_KEY,
   REPORT_GROUPS_FOR,
+  UNIT_TYPE_LABELS,
+  UnitType,
+  VideoPlacement,
   buildPageMeta,
   interestLabel,
   startOfIstDay,
@@ -115,8 +118,55 @@ function groupKey(groupBy: ReportGroupBy): unknown {
     case 'pricingModel':
       // Grouped by campaign first; the campaign's format or pricing is looked up afterwards.
       return '$campaignId';
+    case 'unitType':
+      // Grouped by ad unit first; the unit's kind is looked up afterwards.
+      return '$adUnitId';
   }
 }
+
+/**
+ * Unit kinds live on the ad unit (plan 14 V21): regroup the per-unit rows by banner, native, video
+ * in the page (a video unit without settings is outstream) or in the player. Removed units are
+ * `unknown`.
+ */
+const viaUnit = (sums: Record<string, unknown>): PipelineStage[] => [
+  {
+    $lookup: {
+      from: 'adUnits',
+      localField: '_id',
+      foreignField: '_id',
+      pipeline: [{ $project: { format: 1, placement: '$video.placement' } }],
+      as: 'unit',
+    },
+  },
+  {
+    $group: {
+      _id: {
+        $switch: {
+          branches: [
+            { case: { $eq: [{ $first: '$unit.format' }, 'banner'] }, then: UnitType.Banner },
+            { case: { $eq: [{ $first: '$unit.format' }, 'native'] }, then: UnitType.Native },
+            {
+              case: {
+                $and: [
+                  { $eq: [{ $first: '$unit.format' }, 'video'] },
+                  { $eq: [{ $first: '$unit.placement' }, VideoPlacement.Instream] },
+                ],
+              },
+              then: UnitType.VideoInstream,
+            },
+            {
+              case: { $eq: [{ $first: '$unit.format' }, 'video'] },
+              then: UnitType.VideoOutstream,
+            },
+          ],
+          default: 'unknown',
+        },
+      },
+      ...Object.fromEntries(Object.keys(sums).map((key) => [key, { $sum: `$${key}` }])),
+    },
+  },
+];
 
 /** Format and pricing live on the campaign: regroup the per-campaign rows by that field. */
 const viaCampaign = (
@@ -370,7 +420,12 @@ export async function labelsFor(
       for (const key of keys) map.set(key, interestLabel(key));
       break;
     case 'format':
-      for (const key of keys) map.set(key, { banner: 'Banner', video: 'Video' }[key] ?? 'Unknown');
+      for (const key of keys)
+        map.set(key, { banner: 'Banner', video: 'Video', native: 'Native' }[key] ?? 'Unknown');
+      break;
+    case 'unitType':
+      for (const key of keys)
+        map.set(key, UNIT_TYPE_LABELS[key as keyof typeof UNIT_TYPE_LABELS] ?? 'Removed ad unit');
       break;
     case 'pricingModel':
       for (const key of keys)
@@ -546,6 +601,7 @@ export async function runReport(
     ...(query.groupBy === 'format' || query.groupBy === 'pricingModel'
       ? viaCampaign(query.groupBy, sums)
       : []),
+    ...(query.groupBy === 'unitType' ? viaUnit(sums) : []),
     ...(query.groupBy === 'pincode' ? [foldSmallPincodes(sums)] : []),
     ...(await goalOverride(query, match)),
     {

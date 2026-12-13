@@ -1,7 +1,7 @@
 import type { AdUnitInfo } from '@adspherio/shared';
 
 import { AdUnitModel, type AdUnit } from './adUnit.model';
-import { nativeOf, tagCode } from './adUnit.service';
+import { nativeOf, tagCode, videoOf } from './adUnit.service';
 import type { Site } from './site.model';
 
 /** All units of a site (archived too), for the admin site page. */
@@ -24,8 +24,9 @@ export async function listUnitsForAdmin(site: Site): Promise<AdUnitInfo[]> {
     status: unit.status,
     interests: unit.interests ?? [],
     native: nativeOf(unit),
+    video: videoOf(unit),
     lastImpressionAt: unit.lastImpressionAt?.toISOString() ?? null,
     createdAt: unit.createdAt.toISOString(),
-    code: tagCode(site.publicId, unit.publicId, site.domain),
+    code: tagCode(site.publicId, unit, site.domain),
   }));
 }

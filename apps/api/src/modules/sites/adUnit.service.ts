@@ -3,10 +3,12 @@ import {
   AdFormat,
   AdUnitStatus,
   SiteStatus,
+  VideoPlacement,
   getAdSize,
   sanitiseNativeCss,
   type AdUnitInfo,
   type NativeUnitConfig,
+  type VideoUnitConfig,
   type adUnitRequestSchema,
 } from '@adspherio/shared';
 import { Types, trusted } from 'mongoose';
@@ -17,6 +19,7 @@ import { badRequest, notFound } from '@/lib/errors';
 import { newPublicId } from '@/lib/ids';
 import type { RequestContext } from '@/lib/requestContext';
 import { audit } from '@/modules/audit/audit.service';
+import { vastTagUrl } from '@/modules/serving/urls';
 import { getSettings } from '@/modules/settings/settings.service';
 
 import { AdUnitModel, type AdUnit } from './adUnit.model';
@@ -27,12 +30,52 @@ const UNIT_SITE_STATUSES: readonly SiteStatus[] = [SiteStatus.PendingApproval, S
 
 const sizeKey = (size: { width: number; height: number }) => `${size.width}x${size.height}`;
 
-/** The code a publisher copies (P8). */
-export function tagCode(sitePublicId: string, unitPublicId: string, domain: string) {
+/** True for an in-stream video unit (VST-01); a video unit without settings is outstream. */
+export const isInstream = (unit: Pick<AdUnit, 'format' | 'video'>) =>
+  unit.format === AdFormat.Video && unit.video?.placement === VideoPlacement.Instream;
+
+/** The code a publisher copies (P8), and the VAST tag URL of an in-stream unit (VST-02). */
+export function tagCode(
+  sitePublicId: string,
+  unit: Pick<AdUnit, 'publicId' | 'format' | 'video'>,
+  domain: string,
+): AdUnitInfo['code'] {
   return {
     siteScript: `<script async src="${env.AD_TAG_URL}" data-site="${sitePublicId}"></script>`,
-    unitDiv: `<div class="adspherio-unit" data-unit="${unitPublicId}"></div>`,
+    unitDiv: `<div class="adspherio-unit" data-unit="${unit.publicId}"></div>`,
     testUrl: `https://${domain}/?adspherio_test=1`,
+    vastUrl: isInstream(unit) ? vastTagUrl(unit.publicId) : null,
+  };
+}
+
+/** A unit's video settings for responses (null for banner and native units). */
+export function videoOf(unit: Pick<AdUnit, 'format' | 'video'>): AdUnitInfo['video'] {
+  if (unit.format !== AdFormat.Video) return null;
+  const video = unit.video;
+  if (video?.placement !== VideoPlacement.Instream)
+    return {
+      placement: VideoPlacement.Outstream,
+      position: null,
+      skipAfterSeconds: null,
+      maxDurationSeconds: null,
+    };
+  return {
+    placement: VideoPlacement.Instream,
+    position: video.position ?? 'pre_roll',
+    skipAfterSeconds: video.skipAfterSeconds ?? null,
+    maxDurationSeconds: video.maxDurationSeconds ?? null,
+  };
+}
+
+/** What is stored for a video unit: nothing for outstream, the three settings for in-stream. */
+function videoDoc(video: VideoUnitConfig | undefined) {
+  if (video?.placement !== VideoPlacement.Instream) return undefined;
+  return {
+    placement: VideoPlacement.Instream,
+    position: video.position,
+    // null = cannot be skipped: stored as a missing field.
+    ...(video.skipAfterSeconds !== null ? { skipAfterSeconds: video.skipAfterSeconds } : {}),
+    maxDurationSeconds: video.maxDurationSeconds,
   };
 }
 
@@ -68,9 +111,10 @@ function toInfo(
     status: unit.status,
     interests: unit.interests ?? [],
     native: nativeOf(unit),
+    video: videoOf(unit),
     lastImpressionAt: unit.lastImpressionAt?.toISOString() ?? null,
     createdAt: (unit.createdAt ?? new Date(0)).toISOString(),
-    code: tagCode(site.publicId, unit.publicId, site.domain),
+    code: tagCode(site.publicId, unit, site.domain),
   };
 }
 
@@ -123,6 +167,10 @@ function toDoc(input: UnitInput) {
   };
 }
 
+/** The in-stream settings to store, or undefined for an outstream (or non-video) unit. */
+const videoDocOf = (input: UnitInput) =>
+  input.format === AdFormat.Video ? videoDoc(input.video) : undefined;
+
 export async function listUnits(
   publisherId: string,
   siteId: string,
@@ -150,6 +198,12 @@ export async function createUnit(
     throw badRequest('Native ads are not available right now', [
       { path: 'format', message: 'Choose banner or video' },
     ]);
+  // In-stream video switched off (plan 14 S7): no new in-stream units. Outstream is not affected.
+  const video = videoDocOf(input);
+  if (video && !(await getSettings('business')).instreamVideoEnabled)
+    throw badRequest('Video in your own player is not available right now', [
+      { path: 'video.placement', message: 'Choose video in the page (outstream)' },
+    ]);
   if (!UNIT_SITE_STATUSES.includes(site.status)) {
     throw badRequest(
       site.status === SiteStatus.PendingVerification
@@ -163,6 +217,7 @@ export async function createUnit(
     publicId: newPublicId(),
     status: AdUnitStatus.Active,
     ...toDoc(input),
+    ...(video ? { video } : {}),
   });
   await audit(ctx, {
     action: 'ad_unit.create',
@@ -173,6 +228,7 @@ export async function createUnit(
       format: unit.format,
       interests: [...unit.interests],
       ...(unit.native ? { native: nativeOf(unit) } : {}),
+      ...(unit.format === AdFormat.Video ? { video: videoOf(unit) } : {}),
     },
   });
   return toInfo(unit.toObject(), site);
@@ -199,7 +255,14 @@ export async function updateUnit(
   if (unit.status === AdUnitStatus.Archived) throw badRequest('This ad unit is archived');
   if (input.format !== unit.format)
     throw badRequest('The format of an ad unit cannot change. Create a new unit instead.');
-  const doc = toDoc(input);
+  // Where a video plays is fixed, like the format (plan 14 Answers): a new unit is needed.
+  const video = videoDocOf(input);
+  const wasInstream = isInstream(unit);
+  if (unit.format === AdFormat.Video && Boolean(video) !== wasInstream)
+    throw badRequest('Where the video plays cannot change. Create a new unit instead.', [
+      { path: 'video.placement', message: 'Fixed after the unit is created' },
+    ]);
+  const doc = { ...toDoc(input), ...(video ? { video } : {}) };
   // `noFill` is set as a whole: it has `fallbackHtml` only for `fallback_html`, so the old HTML goes
   // with any other behaviour. (Unsetting `noFill.fallbackHtml` beside it was a path conflict that
   // made every such edit fail.)
@@ -213,12 +276,14 @@ export async function updateUnit(
       placement: unit.placement,
       ...(doc.interests ? { interests: unit.interests ?? [] } : {}),
       ...(doc.native ? { native: nativeOf(unit) } : {}),
+      ...(video ? { video: videoOf(unit) } : {}),
     },
     after: {
       name: doc.name,
       placement: doc.placement,
       ...(doc.interests ? { interests: doc.interests } : {}),
       ...(doc.native ? { native: nativeOf(doc) } : {}),
+      ...(video ? { video: videoOf({ format: unit.format, video }) } : {}),
     },
   });
   return toInfo((await AdUnitModel.findById(unit._id).lean<AdUnit & { createdAt: Date }>())!, site);

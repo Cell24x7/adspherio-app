@@ -53,7 +53,13 @@ const campaign = (overrides: Partial<CampaignDetail> = {}): CampaignDetail => ({
   pacing: 'even',
   startAt: '2026-12-10T04:30:00.000Z',
   endAt: null,
-  placement: { type: 'all', categorySlugs: [], siteIds: [], excludedCategorySlugs: ['games'] },
+  placement: {
+    type: 'all',
+    categorySlugs: [],
+    siteIds: [],
+    excludedCategorySlugs: ['games'],
+    videoPlacements: ['outstream', 'instream'],
+  },
   targeting: {
     geoInclude: [{ level: 'country', code: 'IN', label: 'India' }],
     geoExclude: [{ level: 'state', code: 'IN-JK', label: 'Jammu and Kashmir' }],

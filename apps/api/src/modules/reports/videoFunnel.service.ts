@@ -6,6 +6,8 @@
 import {
   MAX_REPORT_DAYS,
   REPORT_GROUPS_FOR,
+  UnitType,
+  VideoPlacement,
   type ReportGroupBy,
   type VideoFunnel,
   type VideoFunnelResult,
@@ -16,6 +18,7 @@ import type { z } from 'zod';
 
 import { badRequest } from '@/lib/errors';
 import { AdModel } from '@/modules/ads/ad.model';
+import { AdUnitModel } from '@/modules/sites/adUnit.model';
 import { StatsDailyModel } from '@/modules/stats/statsDaily.model';
 
 import { daysBetween, labelsFor, matchFor, type ReportScope } from './reports.service';
@@ -95,6 +98,26 @@ async function durationsOf(adIds: string[]): Promise<Map<string, number>> {
   return map;
 }
 
+/**
+ * Only video in the page or in the player (plan 14 V21). Only video units have video events, so
+ * in-stream = the in-stream units and outstream = every other unit. Aggregations are not
+ * sanitised, so the ids go into the match as they are.
+ */
+async function unitTypeMatch(
+  unitType: VideoFunnelQueryInput['unitType'],
+): Promise<Record<string, unknown>> {
+  if (!unitType) return {};
+  const instream = (
+    await AdUnitModel.distinct('_id', {
+      format: 'video',
+      'video.placement': VideoPlacement.Instream,
+    })
+  ).map((id) => new Types.ObjectId(String(id)));
+  return {
+    adUnitId: unitType === UnitType.VideoInstream ? { $in: instream } : { $nin: instream },
+  };
+}
+
 /** The funnel for the scope and filters, plus one row per ad or website when grouped. */
 export async function videoFunnel(
   query: VideoFunnelQueryInput,
@@ -112,6 +135,7 @@ export async function videoFunnel(
 
   const match: Record<string, unknown> = {
     ...matchFor(query, scope),
+    ...(await unitTypeMatch(query.unitType)),
     date: { $gte: query.from, $lte: query.to },
     // Rows without any video event (banner traffic) add nothing.
     $or: FUNNEL_FIELDS.map((field) => ({ [field]: { $gt: 0 } })),

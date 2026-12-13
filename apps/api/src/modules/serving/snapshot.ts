@@ -7,8 +7,10 @@ import {
   AccountStatus,
   AdStatus,
   CampaignStatus,
+  DEFAULT_VIDEO_PLACEMENTS,
   ExperimentStatus,
   SiteStatus,
+  VideoPlacement,
   interestsOfCategories,
   isInterestSlug,
   nativeCtaLabel,
@@ -16,6 +18,7 @@ import {
   type BusinessSettings,
   type DayPart,
   type FraudSettings,
+  type InstreamPosition,
   type InterestSlug,
   type NativeLabel,
   type NativeLayout,
@@ -64,6 +67,17 @@ export interface SnapNativeUnit {
   css: string | null;
 }
 
+/** In-stream video unit settings (VST-01, plan 14 V1, S1). */
+export interface SnapVideoUnit {
+  placement: VideoPlacement;
+  /** In-stream only (null for outstream units). */
+  position: InstreamPosition | null;
+  /** Null = the ad cannot be skipped (or an outstream unit). */
+  skipAfterSeconds: number | null;
+  /** Longest in-stream ad in seconds (null for outstream units). */
+  maxDurationSeconds: number | null;
+}
+
 export interface SnapUnit {
   id: string;
   publicId: string;
@@ -75,6 +89,22 @@ export interface SnapUnit {
   interests: InterestSlug[];
   /** Native units only (S1); null for banner and video units. */
   native: SnapNativeUnit | null;
+  /** Video units only (S1); a video unit without settings is outstream. Null for the others. */
+  video: SnapVideoUnit | null;
+}
+
+/** One file of a video ad (plan 14 V9): the upload or its 720p H.264 copy. */
+export interface SnapRendition {
+  url: string;
+  /** `video/mp4` or `video/webm`. */
+  mime: string;
+  /** ffprobe codec name: `h264`, `vp8` or `vp9`. */
+  codec: string;
+  width: number;
+  height: number;
+  /** Average bitrate in kbit/s (file size ÷ length), 0 when unknown. */
+  bitrateKbps: number;
+  bytes: number;
 }
 
 /** What a native card shows (plan 14 N2, N10). Image URLs are always our storage's. */
@@ -99,6 +129,8 @@ export interface SnapBanner {
 
 export interface SnapAd {
   id: string;
+  /** The advertiser's name for the ad (VAST AdTitle, escaped). */
+  name: string;
   categorySlug: string;
   landingDomain: string;
   landingUrl: string;
@@ -114,6 +146,10 @@ export interface SnapAd {
     skipAfterSeconds: number;
     ctaText: string | null;
     companion: SnapBanner | null;
+    /** `16:9`, `9:16` or `1:1` (in-stream needs 16:9, V3); null when unknown. */
+    aspectRatio: string | null;
+    /** Every file of the ad, H.264 MP4 up to 720p first (V9). */
+    renditions: SnapRendition[];
   } | null;
   /** Native ads only (S1). */
   native: SnapNative | null;
@@ -151,6 +187,8 @@ export interface SnapCampaign {
   frequencyCap: { count: number; periodHours: number } | null;
   /** Include only (plan 14 I8, I9): the page must have one of them. Empty = every page. */
   interests: InterestSlug[];
+  /** Video campaigns: outstream, instream or both (plan 14 V2, S1). */
+  videoPlacements: VideoPlacement[];
   geo: CompiledGeo;
   /** While an A/B test runs, only its servable variants. */
   ads: SnapAd[];
@@ -186,6 +224,56 @@ const SELF_TRAFFIC_DAYS = 30;
 /** A stored interest list; lists saved before INT-01 are missing (lean reads skip defaults). */
 const interestList = (list: readonly string[] | null | undefined): InterestSlug[] =>
   (list ?? []).filter(isInterestSlug);
+
+type StoredFile = { url?: string | null; mime: string; bytes: number } | null | undefined;
+
+/**
+ * The files of a ready video ad (plan 14 V9), H.264 MP4 up to 720p first. The 720p copy is made
+ * for every upload that is not H.264 or is taller than 720 (media.service), so every ready ad has
+ * at least one H.264 MP4. The copy keeps the aspect ratio with an even width.
+ */
+export function videoRenditions(video: {
+  file: StoredFile;
+  transcoded?: StoredFile;
+  codec?: string | null;
+  size?: { width: number; height: number } | null;
+  durationMs?: number | null;
+}): SnapRendition[] {
+  const width = video.size?.width ?? 0;
+  const height = video.size?.height ?? 0;
+  const seconds = (video.durationMs ?? 0) / 1_000;
+  const kbps = (bytes: number) => (seconds > 0 ? Math.round((bytes * 8) / seconds / 1_000) : 0);
+  const list: SnapRendition[] = [];
+  const original = video.file;
+  if (original?.url)
+    list.push({
+      url: original.url,
+      mime: original.mime,
+      codec: (video.codec ?? '').toLowerCase(),
+      width,
+      height,
+      bitrateKbps: kbps(original.bytes),
+      bytes: original.bytes,
+    });
+  const copy = video.transcoded;
+  if (copy?.url) {
+    const copyHeight = height > 720 ? 720 : height;
+    const copyWidth =
+      height > 720 && height > 0 ? Math.round((width * 720) / height / 2) * 2 : width;
+    list.push({
+      url: copy.url,
+      mime: 'video/mp4',
+      codec: 'h264',
+      width: copyWidth,
+      height: copyHeight,
+      bitrateKbps: kbps(copy.bytes),
+      bytes: copy.bytes,
+    });
+  }
+  const rank = (item: SnapRendition) =>
+    item.mime === 'video/mp4' && item.codec === 'h264' && item.height <= 720 ? 0 : 1;
+  return list.sort((a, b) => rank(a) - rank(b));
+}
 
 const toBanner = (banner: {
   sizeKey: string;
@@ -302,6 +390,22 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
             css: unit.native.css ?? null,
           }
         : null,
+      video:
+        unit.format === 'video'
+          ? unit.video?.placement === VideoPlacement.Instream
+            ? {
+                placement: VideoPlacement.Instream,
+                position: unit.video.position ?? 'pre_roll',
+                skipAfterSeconds: unit.video.skipAfterSeconds ?? null,
+                maxDurationSeconds: unit.video.maxDurationSeconds ?? 30,
+              }
+            : {
+                placement: VideoPlacement.Outstream,
+                position: null,
+                skipAfterSeconds: null,
+                maxDurationSeconds: null,
+              }
+          : null,
     });
   }
 
@@ -317,6 +421,7 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
     if (ad.format === 'native' && !native?.image.small.url) continue;
     const snap: SnapAd = {
       id: ad._id.toString(),
+      name: ad.name,
       categorySlug: ad.categorySlug,
       landingDomain: ad.landingDomain,
       landingUrl: ad.landingUrl,
@@ -333,6 +438,8 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
             skipAfterSeconds: video.skipAfterSeconds ?? business.skipAfterSeconds,
             ctaText: video.ctaText ?? null,
             companion: video.companionBanner ? toBanner(video.companionBanner) : null,
+            aspectRatio: video.aspectRatio ?? null,
+            renditions: videoRenditions(video),
           }
         : null,
       native:
@@ -409,6 +516,10 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
         ? { count: t.frequencyCap.count, periodHours: t.frequencyCap.periodHours }
         : null,
       interests: interestList(t.interests),
+      videoPlacements:
+        campaign.placement.videoPlacements && campaign.placement.videoPlacements.length > 0
+          ? [...campaign.placement.videoPlacements]
+          : [...DEFAULT_VIDEO_PLACEMENTS],
       geo: compileGeo(t.geoInclude, t.geoExclude),
       ads: campaignAds,
       experiment: running

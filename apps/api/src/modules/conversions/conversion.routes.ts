@@ -34,13 +34,12 @@ import { requestContext } from '@/lib/requestContext';
 import { authOf, authorize } from '@/middleware/auth';
 import { valid, validate } from '@/middleware/validate';
 import { AdvertiserProfileModel } from '@/modules/accounts/advertiserProfile.model';
+import { PIXEL } from '@/modules/serving/pixel';
 import { getSettings } from '@/modules/settings/settings.service';
 
 import * as goals from './conversion.service';
 import { ConversionGoalModel } from './conversionGoal.model';
 
-/** A transparent 1×1 GIF. */
-const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 /** How old a signed postback may be (replay protection). */
 export const POSTBACK_MAX_AGE_SECONDS = 300;
 /**

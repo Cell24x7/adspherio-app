@@ -22,6 +22,7 @@ import {
   type DeliveryPacing,
 } from '../enums/campaign';
 import { DeviceTypeSchema, OperatingSystemSchema, GeoLevel } from '../enums/targeting';
+import { VideoPlacement, VideoPlacementSchema } from '../enums/adUnit';
 import type { DayPart } from '../constants/dayParts';
 import type { BusinessSettings } from './settings';
 import { interestSlugSchema, isoDateTimeSchema, objectIdSchema } from './common';
@@ -125,6 +126,18 @@ export const campaignBudgetSchema = z
   });
 export type CampaignBudget = z.input<typeof campaignBudgetSchema>;
 
+/** Where a video campaign may play (plan 14 V2): one or both, each once. */
+export const videoPlacementsSchema = z
+  .array(VideoPlacementSchema)
+  .min(1, 'Choose where the video should play')
+  .max(2)
+  .refine(unique, 'Each place once');
+/** What a campaign without a stored choice (saved before VST-01) runs on: both. */
+export const DEFAULT_VIDEO_PLACEMENTS: readonly VideoPlacement[] = [
+  VideoPlacement.Outstream,
+  VideoPlacement.Instream,
+];
+
 export const campaignPlacementSchema = z
   .strictObject({
     type: PlacementTypeSchema,
@@ -136,6 +149,12 @@ export const campaignPlacementSchema = z
       .max(50)
       .refine(unique, 'Each category once')
       .default([]),
+    /**
+     * Video campaigns (VST-01, plan 14 V2): in the page (outstream), in publishers' players
+     * (instream) or both. Left out = unchanged (a new campaign starts with both while in-stream
+     * video is switched on). Ignored for banner and native campaigns.
+     */
+    videoPlacements: videoPlacementsSchema.optional(),
   })
   .refine((value) => value.type !== PlacementType.Categories || value.categorySlugs.length > 0, {
     path: ['categorySlugs'],
@@ -259,6 +278,8 @@ export interface CampaignInfo {
     categorySlugs: string[];
     siteIds: string[];
     excludedCategorySlugs: string[];
+    /** Video campaigns: outstream, instream or both (plan 14 V2). */
+    videoPlacements: VideoPlacement[];
   };
   targeting: {
     geoInclude: GeoRule[];
@@ -314,6 +335,8 @@ export interface CampaignLimits {
   nativeImageMaxBytes: number;
   /** False while native ads are switched off (plan 14 S7): no new native campaigns. */
   nativeAdsEnabled: boolean;
+  /** False while in-stream video is switched off (plan 14 S7): campaigns cannot add `instream`. */
+  instreamVideoEnabled: boolean;
   skipAfterSeconds: number;
   cpvViewSeconds: number;
   adPolicyVersion: string;
@@ -375,6 +398,8 @@ export const reachEstimateRequestSchema = z.strictObject({
     categorySlugs: z.array(categorySlug).max(50).default([]),
     siteIds: z.array(objectIdSchema).max(500).default([]),
     excludedCategorySlugs: z.array(categorySlug).max(50).default([]),
+    /** Accepted so the wizard can send its placement as it is; not used by the estimate. */
+    videoPlacements: videoPlacementsSchema.optional(),
   }),
   targeting: z.strictObject({
     geoInclude: z.array(geoRuleSchema).max(500).default([]),

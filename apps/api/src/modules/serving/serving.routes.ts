@@ -4,7 +4,9 @@
  * - POST /ad/v1/events: tag events (TRK-01), answered 204 at once
  * - GET  /ad/v1/click: signed click redirect (SRV-06)
  * - GET  /ad/v1/house/:size.svg: house and test creatives (SRV-07)
- * CORS is `*` without credentials (app.ts). Requests use text/plain, so browsers send no preflight.
+ * - GET  /ad/v1/vast, /ad/v1/vt, /ad/v1/test-ad/…: in-stream video (VST-01, vast.routes.ts)
+ * CORS is `*` without credentials (app.ts), except `/vast` (Origin echoed with credentials, V15).
+ * Requests use text/plain, so browsers send no preflight. No path reads or sets a cookie.
  */
 import express, { Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
@@ -21,6 +23,7 @@ import { pageDomainOf } from './eligibility';
 import { houseSvg } from './house';
 import { getSnapshot } from './snapshot';
 import { verifyAdToken } from './token';
+import { addVastRoutes } from './vast.routes';
 
 const CLICK_TOKEN_MAX_AGE_MS = 60 * 60_000;
 
@@ -164,6 +167,8 @@ adServerRouter.get('/click', (async (req: Request, res: Response) => {
 
 // Conversion calls from advertisers' sites (CNV-02).
 addConversionRoutes(adServerRouter);
+// In-stream video through VAST (VST-01).
+addVastRoutes(adServerRouter);
 
 adServerRouter.get('/house/:size.svg', (req: Request, res: Response) => {
   const svg = houseSvg(String(req.params.size), req.query.test === '1');

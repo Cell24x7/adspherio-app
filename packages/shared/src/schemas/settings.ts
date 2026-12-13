@@ -84,6 +84,15 @@ export const businessSettingsSchema = z
      * again as soon as the switch is back on. Nothing is billed while it is off.
      */
     nativeAdsEnabled: z.boolean().default(true),
+    /**
+     * In-stream video (VST-01, plan 14 S7). Off: no new in-stream ad units, campaigns cannot newly
+     * add the `instream` video placement (keeping a list that already has it is allowed, and new
+     * campaigns start with outstream only), and `/ad/v1/vast` answers an empty VAST with the
+     * reason `instream_disabled` for every request, test ones included. Existing in-stream units
+     * and campaigns stay and can be edited; they serve again as soon as the switch is back on.
+     * Outstream video is not affected.
+     */
+    instreamVideoEnabled: z.boolean().default(true),
   })
   .refine((value) => value.maxTopupPaise >= value.minTopupPaise, {
     path: ['maxTopupPaise'],

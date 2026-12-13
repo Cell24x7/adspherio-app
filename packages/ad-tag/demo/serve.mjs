@@ -7,12 +7,14 @@
 //   /recipe         banner=…           paneer recipe (interest: Food)
 //   /hindi-cricket  banner=…           Hindi cricket article (interest: Sports)
 //   /native         feed=…&recs=…&side=…  a blog in its own font and colours with native units
-//   /video          placeholder until the in-stream (VAST) demo of M12 batch 3
+//   /video          unit=…&page=…      Video.js + IMA with a pre-roll and a mid-roll button (video.html)
 // Add &adspherio_test=1 for test ads and &adspherio_debug=1 to see what the tag does.
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 
 const index = new URL('./index.html', import.meta.url);
+// In-stream video (plan 14 V19): its own page, as it loads a player rather than the tag.
+const video = new URL('./video.html', import.meta.url);
 const port = Number(process.env.PORT ?? 4600);
 
 /** Reads the unit ids from the query string and loads the tag (same as index.html). */
@@ -124,12 +126,6 @@ article{border-bottom:1px solid #e6dccb;padding:0 0 1.2rem;margin:0 0 1.2rem}art
   </aside>
 </div>`,
   }),
-  '/video': page({
-    title: 'Video demo | Adspherio',
-    body: `<h1>In-stream video demo</h1>
-<p>The pre-roll and mid-roll demo with Video.js and Google IMA comes with in-stream video (M12 batch 3).
-Outstream video units work on the <a href="/">tag demo page</a> with <code>&amp;video=UNIT_ID</code>.</p>`,
-  }),
 };
 
 createServer((req, res) => {
@@ -139,7 +135,13 @@ createServer((req, res) => {
     res.end(`adspherio.com, ${process.env.SELLER_ID ?? 'SELLER_ID'}, DIRECT\n`);
     return;
   }
-  const html = Object.hasOwn(PAGES, path) ? PAGES[path] : path === '/' ? readFileSync(index) : null;
+  const html = Object.hasOwn(PAGES, path)
+    ? PAGES[path]
+    : path === '/'
+      ? readFileSync(index)
+      : path === '/video'
+        ? readFileSync(video)
+        : null;
   if (html === null) {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('Not found\n');

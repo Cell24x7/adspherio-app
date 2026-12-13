@@ -41,6 +41,12 @@ export interface AdTokenPayload {
    * the page's primary interest, else `none`. Checked against INTERESTS when events are stored.
    */
   n?: string;
+  /**
+   * Lifetime in seconds when it differs from the fraud setting `tokenTtlSeconds` (VAST answers:
+   * 3,600, plan 14 Answers, because players request mid-rolls early). Signed like the rest, and
+   * capped at one hour when events are checked.
+   */
+  l?: number;
 }
 
 export const newImpressionId = () => randomBytes(12).toString('base64url');

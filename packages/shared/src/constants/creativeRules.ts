@@ -50,3 +50,28 @@ export function matchesAspectRatio(width: number, height: number): string | unde
   });
   return match?.key;
 }
+
+/**
+ * In-stream video units (VST-01, plan 14 V1, V3) and their VAST answers (V4, Answers table).
+ * Skip after 0–30 seconds (null = the ad cannot be skipped), longest ad 6–60 seconds.
+ */
+export const INSTREAM_RULES = {
+  minSkipAfterSeconds: 0,
+  maxSkipAfterSeconds: 30,
+  defaultSkipAfterSeconds: 5,
+  minMaxDurationSeconds: 6,
+  maxMaxDurationSeconds: 60,
+  defaultMaxDurationSeconds: 30,
+  /** Only 16:9 videos play in a publisher's player (V3). */
+  aspectRatio: '16:9',
+  /** A VAST answer's tracking and click URLs work this long (mid-rolls are requested early). */
+  vastTokenTtlSeconds: 60 * 60,
+} as const;
+
+/** Names of the unit kinds in reports (plan 14 V21). */
+export const UNIT_TYPE_LABELS = {
+  banner: 'Banner',
+  native: 'Native',
+  video_outstream: 'Video in the page (outstream)',
+  video_instream: 'Video in the player (in-stream)',
+} as const;

@@ -1,6 +1,7 @@
 import {
   AdFormat,
   CampaignStatus,
+  VideoPlacement,
   DeliveryPacing,
   DeviceType,
   GeoLevel,
@@ -86,6 +87,14 @@ const campaignSchema = new Schema(
           siteIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Site' }], default: [] },
           /** Site categories this campaign never runs on (REV-03). */
           excludedCategorySlugs: { type: [String], default: [] },
+          /**
+           * Video campaigns (VST-01, plan 14 V2): outstream, instream or both. Missing (campaigns
+           * saved before VST-01) = both.
+           */
+          videoPlacements: {
+            type: [{ type: String, enum: Object.values(VideoPlacement) }],
+            default: undefined,
+          },
         },
         { _id: false },
       ),

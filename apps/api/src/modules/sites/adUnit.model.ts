@@ -1,12 +1,15 @@
 import {
   AdFormat,
   AdUnitStatus,
+  INSTREAM_RULES,
   INTEREST_SLUGS,
+  InstreamPosition,
   NATIVE_UNIT_RULES,
   NativeLabel,
   NativeLayout,
   NoFillBehavior,
   PlacementLabel,
+  VideoPlacement,
 } from '@adspherio/shared';
 import { Schema, model, type InferSchemaType, type Types } from 'mongoose';
 
@@ -27,6 +30,28 @@ const nativeUnitSchema = new Schema(
     label: { type: String, enum: Object.values(NativeLabel), required: true },
     title: { type: String, trim: true, maxlength: NATIVE_UNIT_RULES.titleMax },
     css: { type: String, maxlength: NATIVE_UNIT_RULES.cssMax },
+  },
+  { _id: false },
+);
+
+/**
+ * Video unit settings (VST-01, plan 14 V1). Missing on a video unit = outstream (no backfill).
+ * In-stream units have a position, the skip time (missing = cannot be skipped) and the longest ad.
+ */
+const videoUnitSchema = new Schema(
+  {
+    placement: { type: String, enum: Object.values(VideoPlacement), required: true },
+    position: { type: String, enum: Object.values(InstreamPosition) },
+    skipAfterSeconds: {
+      type: Number,
+      min: INSTREAM_RULES.minSkipAfterSeconds,
+      max: INSTREAM_RULES.maxSkipAfterSeconds,
+    },
+    maxDurationSeconds: {
+      type: Number,
+      min: INSTREAM_RULES.minMaxDurationSeconds,
+      max: INSTREAM_RULES.maxMaxDurationSeconds,
+    },
   },
   { _id: false },
 );
@@ -57,6 +82,8 @@ const adUnitSchema = new Schema(
     },
     /** Native units only (NAT-02). */
     native: { type: nativeUnitSchema },
+    /** Video units only (VST-01); missing = outstream. */
+    video: { type: videoUnitSchema },
     /** Hand-set interests (plan 14 I4, I7): win over the site's list and the page match. */
     interests: { type: [{ type: String, enum: INTEREST_SLUGS }], default: [] },
     status: {

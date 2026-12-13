@@ -6,6 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 
+import { VideoPlacement } from '@adspherio/shared';
 import { z } from 'zod';
 
 import { env } from '@/config/env';
@@ -28,6 +29,7 @@ import {
   fittingBanners,
   pageDomainOf,
   trafficBlock,
+  unitVideoPlacement,
   type Visitor,
 } from './eligibility';
 import { pickAds, type PickedAd } from './pick';
@@ -39,6 +41,7 @@ import {
   type SnapUnit,
 } from './snapshot';
 import { newImpressionId, signAdToken, type AdTokenPayload } from './token';
+import { adServerUrl, clickUrlFor } from './urls';
 
 /**
  * Page title, meta description and meta keywords (plan 14 I6). The tag cuts them to 150, 300 and
@@ -171,9 +174,6 @@ export type AdResponse =
       reason: string;
     };
 
-const adServerUrl = () => (env.AD_SERVER_URL ?? env.API_PUBLIC_URL).replace(/\/+$/, '');
-const clickUrlFor = (token: string) =>
-  `${adServerUrl()}/ad/v1/click?t=${encodeURIComponent(token)}`;
 /** Native cards follow the banner rule (plan 14 N13). */
 const VIEWABLE_MS = { banner: 1_000, video: 2_000, native: 1_000 } as const;
 
@@ -211,9 +211,9 @@ function houseAd(unit: SnapUnit, slotWidth: number | null): CreativeAnswer | nul
 
 function creativeOf(ad: SnapAd, unit: SnapUnit, slotWidth: number | null) {
   if (unit.format === 'video' && ad.video) {
-    const companion = ad.video.companion;
+    const { companion, aspectRatio: _ratio, renditions: _files, ...shown } = ad.video;
     const video: VideoCreative = {
-      ...ad.video,
+      ...shown,
       companion: companion
         ? {
             url: companion.url,
@@ -342,6 +342,9 @@ export async function decide(
   const unit = snapshot.units.get(request.u);
   const site = snapshot.sites.get(request.s);
   if (!unit || !site || unit.siteId !== site.id) return noFill(undefined, 'unknown_unit');
+  // In-stream units are served through VAST only (plan 14 V1).
+  if (unit.format === 'video' && unitVideoPlacement(unit) === VideoPlacement.Instream)
+    return noFill(undefined, 'instream_unit');
 
   const pageDomain = pageDomainOf(request.url);
   if (!domainMatches(pageDomain, site.domain)) return noFill(unit, 'domain_mismatch', false);

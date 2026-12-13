@@ -95,6 +95,11 @@ export interface AdminDashboard {
   };
   /** Invalid share of impressions in the last 7 days (0–1). */
   invalidRate7: number | null;
+  /**
+   * The most frequent VAST error codes players reported in the last 7 days (plan 14 V13), most
+   * first; `other` = a code the IAB does not define. Empty when there are none (or Redis is down).
+   */
+  vastErrors7: { code: string; count: number }[];
   last30: DashboardPoint[];
   lastUpdated: string | null;
 }

@@ -3,7 +3,7 @@
  * snapshot and the visitor, so each rule can be tested on its own. `decide.ts` adds the Redis
  * checks (budgets, pacing, frequency cap) and the ranking.
  */
-import { MICROS_PER_PAISE, isInDayParts } from '@adspherio/shared';
+import { INSTREAM_RULES, MICROS_PER_PAISE, VideoPlacement, isInDayParts } from '@adspherio/shared';
 import { isbot } from 'isbot';
 
 import { brandSafetyCheck } from '@/modules/targeting/brandSafety';
@@ -83,7 +83,18 @@ export interface Visitor {
 }
 
 export type CampaignRule =
-  'format' | 'schedule' | 'day_parts' | 'device' | 'language' | 'geo' | 'interest';
+  | 'format'
+  | 'video_placement'
+  | 'schedule'
+  | 'day_parts'
+  | 'device'
+  | 'language'
+  | 'geo'
+  | 'interest';
+
+/** Where a video unit plays; a video unit without settings is outstream (plan 14 V1). */
+export const unitVideoPlacement = (unit: SnapUnit): VideoPlacement =>
+  unit.video?.placement ?? VideoPlacement.Outstream;
 
 /** Interest rule (plan 14 I9): a campaign that lists interests needs a page with one of them. */
 export function matchesInterests(
@@ -109,6 +120,9 @@ export function campaignBlock(
   interestRule = true,
 ): CampaignRule | null {
   if (campaign.format !== unit.format) return 'format';
+  // Video campaigns choose outstream, instream or both (plan 14 V2).
+  if (unit.format === 'video' && !campaign.videoPlacements.includes(unitVideoPlacement(unit)))
+    return 'video_placement';
   const time = now.getTime();
   if (
     (campaign.startAt !== null && time < campaign.startAt) ||
@@ -171,8 +185,30 @@ export function eligibleAds(
   return campaign.ads.filter((ad) => {
     if (snapshot.blockedDomains.has(ad.landingDomain.toLowerCase())) return false;
     if (!brandSafetyCheck(site, campaign, ad, snapshot.sensitiveCategories).allowed) return false;
-    if (unit.format === 'video') return ad.video !== null && Boolean(ad.video.url);
+    if (unit.format === 'video') {
+      if (ad.video === null || !ad.video.url) return false;
+      return unitVideoPlacement(unit) === VideoPlacement.Instream
+        ? fitsInstream(ad.video, unit)
+        : true;
+    }
     if (unit.format === 'native') return ad.native !== null && Boolean(ad.native.imageSmallUrl);
     return fittingBanners(ad, unit, slotWidth).length > 0;
   });
+}
+
+/** Allowed difference from the unit's longest ad, as for uploads (encoders round lengths). */
+const DURATION_TOLERANCE_MS = 500;
+
+/**
+ * In-stream rules (plan 14 V3, V9): a 16:9 video no longer than the unit's maximum, with an H.264
+ * MP4 file a player can always play.
+ */
+export function fitsInstream(video: NonNullable<SnapAd['video']>, unit: SnapUnit): boolean {
+  const maxSeconds = unit.video?.maxDurationSeconds ?? INSTREAM_RULES.defaultMaxDurationSeconds;
+  if (video.aspectRatio !== INSTREAM_RULES.aspectRatio) return false;
+  if (video.durationMs <= 0 || video.durationMs > maxSeconds * 1_000 + DURATION_TOLERANCE_MS)
+    return false;
+  return video.renditions.some(
+    (rendition) => rendition.mime === 'video/mp4' && rendition.codec === 'h264',
+  );
 }

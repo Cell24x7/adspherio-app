@@ -30,7 +30,7 @@ import { FraudAlertModel } from '@/modules/fraud/fraudAlert.model';
 import { KycModel } from '@/modules/kyc/kyc.model';
 import { PayoutModel } from '@/modules/payouts/payout.model';
 import { RefundModel } from '@/modules/refunds/refund.model';
-import { campaignDelivery } from '@/modules/serving/counters';
+import { campaignDelivery, topVastErrors } from '@/modules/serving/counters';
 import { AdUnitModel } from '@/modules/sites/adUnit.model';
 import { SiteModel } from '@/modules/sites/site.model';
 import { lastRollupAt } from '@/modules/stats/rollup.service';
@@ -389,6 +389,7 @@ export async function adminDashboard(now = new Date()): Promise<AdminDashboard> 
     activeSites,
     waiting: { advertisers, publishers, sites, ads, kyc, refunds, payouts, fraudAlerts },
     invalidRate7: shown > 0 ? weekT.invalidImpressions / shown : null,
+    vastErrors7: await topVastErrors(7, now).catch(() => []),
     last30: series,
     lastUpdated: await updated(),
   };

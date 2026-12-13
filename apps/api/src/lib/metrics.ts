@@ -28,6 +28,17 @@ export const httpRequestsTotal = new client.Counter({
   registers: [registry],
 });
 
+/**
+ * VAST error pings from publishers' players (VST-01, plan 14 V13), by IAB error code. Codes the
+ * IAB does not define are counted as `other`, so the label values stay few.
+ */
+export const vastErrorsTotal = new client.Counter({
+  name: 'vast_errors_total',
+  help: 'VAST error pings from players, by IAB error code',
+  labelNames: ['code'] as const,
+  registers: [registry],
+});
+
 export const queueJobsWaiting = new client.Gauge({
   name: 'queue_jobs_waiting',
   help: 'Jobs waiting in each queue',

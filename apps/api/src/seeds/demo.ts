@@ -4,7 +4,8 @@
  *
  * Creates:
  * - 2 advertisers and 2 publishers (one active and one waiting for approval of each)
- * - publisher sites and ad units (banner, video and an in-feed native unit per live site)
+ * - publisher sites and ad units (banner, outstream video, in-stream video and an in-feed native
+ *   unit per live site)
  * - campaigns with banner, video and native ads
  * - a wallet with ledger entries
  * - 8 metro cities
@@ -24,6 +25,7 @@ import {
   DeliveryPacing,
   EarningStage,
   EventType,
+  InstreamPosition,
   InvalidTrafficReason,
   LedgerEntryType,
   NativeLabel,
@@ -37,6 +39,7 @@ import {
   Role,
   SiteStatus,
   VerificationMethod,
+  VideoPlacement,
   bidToMicrosPerEvent,
   cpmBidToMicrosPerImpression,
   istDayKey,
@@ -422,6 +425,23 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
         status: AdUnitStatus.Active,
       },
       {
+        // In-stream video (VST-01): pre-roll in the publisher's own player, through VAST.
+        siteId: site._id,
+        publisherId: publisher!._id,
+        publicId: publicId(),
+        name: `${site.name} – Pre-roll (VAST)`,
+        format: AdFormat.Video,
+        placement: PlacementLabel.Other,
+        noFill: { behavior: NoFillBehavior.Collapse },
+        video: {
+          placement: VideoPlacement.Instream,
+          position: InstreamPosition.PreRoll,
+          skipAfterSeconds: 5,
+          maxDurationSeconds: 30,
+        },
+        status: AdUnitStatus.Active,
+      },
+      {
         siteId: site._id,
         publisherId: publisher!._id,
         publicId: publicId(),
@@ -481,7 +501,12 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
       dailyBudgetPaise: 30_000,
       pacing: DeliveryPacing.Even,
       schedule: { startAt: start, endAt: new Date(now.getTime() + 30 * DAY_MS) },
-      placement: { type: PlacementType.Categories, categorySlugs: ['technology', 'sports'] },
+      // Plays in the page and in publishers' players (VST-01, plan 14 V2).
+      placement: {
+        type: PlacementType.Categories,
+        categorySlugs: ['technology', 'sports'],
+        videoPlacements: [VideoPlacement.Outstream, VideoPlacement.Instream],
+      },
       targeting: {
         geoInclude: [
           {

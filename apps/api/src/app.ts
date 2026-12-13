@@ -31,6 +31,12 @@ export const PUBLIC_CONTACT_PATH = '/api/v1/public/contact';
 export const PUBLIC_SELLERS_PATH = '/api/v1/public/sellers.json';
 /** The ad server (plan 07 G1): public, cookie-free, CORS `*`. */
 export const AD_SERVER_PATH = '/ad/v1';
+/**
+ * VAST tags (plan 14 V15): Google IMA requests them with credentials, so this one path echoes the
+ * request Origin with `Access-Control-Allow-Credentials: true` and `Vary: Origin`. Safe because the
+ * ad server never reads or sets cookies (tested: no `Set-Cookie`).
+ */
+export const VAST_PATH = `${AD_SERVER_PATH}/vast`;
 
 /** Website origins allowed to post the contact form: adspherio.com, and its dev servers locally. */
 export function publicSiteOriginsFor(appEnv: AppEnv): string[] {
@@ -113,6 +119,12 @@ export function createApp(options: AppOptions = {}): Express {
   app.use(
     cors((req, callback) => {
       const path = (req as express.Request).path;
+      // `origin: true` echoes the Origin (any site may embed a player) and the cors package adds
+      // `Vary: Origin`; without an Origin no CORS headers are sent.
+      if (path === VAST_PATH) {
+        callback(null, { origin: true, credentials: true, methods: ['GET', 'HEAD', 'OPTIONS'] });
+        return;
+      }
       if (path === PUBLIC_SELLERS_PATH || path.startsWith(`${AD_SERVER_PATH}/`)) {
         callback(null, { origin: '*', credentials: false });
         return;

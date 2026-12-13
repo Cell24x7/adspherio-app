@@ -22,6 +22,11 @@ export const REPORT_GROUP_BYS = [
   'pincode',
   /** Interest of the page the ad showed on (INT-02, plan 14 I11), from its own rollup. */
   'interest',
+  /**
+   * Kind of ad unit (plan 14 V21): banner, native, video in the page or in the player, through
+   * the ad unit.
+   */
+  'unitType',
   /** Admins: by ad format and pricing model (RPT-04), through the campaign. */
   'format',
   'pricingModel',
@@ -42,6 +47,7 @@ export const REPORT_GROUPS_FOR = {
     'city',
     'pincode',
     'interest',
+    'unitType',
     'device',
     'os',
   ],
@@ -56,6 +62,7 @@ export const REPORT_GROUPS_FOR = {
     'city',
     'pincode',
     'interest',
+    'unitType',
     'device',
     'os',
   ],
@@ -212,6 +219,8 @@ export const videoFunnelQuerySchema = z
     to: dateKey,
     /** `total` = one funnel; `ad` or `site` = also one row per ad or website. */
     groupBy: z.enum(['total', 'ad', 'site']).default('total'),
+    /** Only video in the page (outstream) or in the player (in-stream), plan 14 V21. */
+    unitType: z.enum(['video_outstream', 'video_instream']).optional(),
     campaignId: objectId.optional(),
     adId: objectId.optional(),
     siteId: objectId.optional(),

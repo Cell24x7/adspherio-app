@@ -87,7 +87,13 @@ const campaign = (overrides: Partial<CampaignDetail> = {}): CampaignDetail => ({
   pacing: 'even',
   startAt: '2026-12-10T04:30:00.000Z',
   endAt: null,
-  placement: { type: 'all', categorySlugs: [], siteIds: [], excludedCategorySlugs: [] },
+  placement: {
+    type: 'all',
+    categorySlugs: [],
+    siteIds: [],
+    excludedCategorySlugs: [],
+    videoPlacements: ['outstream', 'instream'],
+  },
   targeting: {
     geoInclude: [],
     geoExclude: [],

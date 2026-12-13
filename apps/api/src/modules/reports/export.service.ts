@@ -172,6 +172,7 @@ const GROUP_LABEL: Record<ReportGroupBy, string> = {
   advertiser: 'Advertiser',
   site: 'Website',
   unit: 'Ad unit',
+  unitType: 'Unit type',
   publisher: 'Publisher',
   country: 'Country',
   state: 'State',
