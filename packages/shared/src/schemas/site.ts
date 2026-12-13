@@ -2,14 +2,24 @@ import { z } from 'zod';
 
 import { AD_SIZES } from '../constants/adSizes';
 import { MAX_SITE_INTERESTS } from '../constants/interests';
+import { NATIVE_UNIT_RULES } from '../constants/native';
 import { TARGETING_LANGUAGES } from '../constants/targeting';
-import { AdUnitStatusSchema, NoFillBehaviorSchema, PlacementLabelSchema } from '../enums/adUnit';
+import {
+  AdUnitStatusSchema,
+  NativeLabel,
+  NativeLabelSchema,
+  NativeLayout,
+  NativeLayoutSchema,
+  NoFillBehaviorSchema,
+  PlacementLabelSchema,
+} from '../enums/adUnit';
 import { AdFormatSchema } from '../enums/ad';
 import {
   SiteRejectionReasonSchema,
   SiteStatusSchema,
   VerificationMethodSchema,
 } from '../enums/site';
+import { sanitiseNativeCss } from '../native/css';
 import { domainSchema, interestSlugSchema } from './common';
 import { paginationQuerySchema } from './pagination';
 
@@ -132,6 +142,56 @@ export type VerificationResult = z.infer<typeof verificationResultSchema>;
 
 const sizeKey = z.enum(AD_SIZES.map((size) => size.key) as [string, ...string[]]);
 
+/**
+ * Native unit settings (NAT-02, plan 14 N7). The CSS is checked and re-written by
+ * `sanitiseNativeCss` (N8): the output of this schema is the clean CSS, never the input.
+ */
+export const nativeUnitConfigSchema = z
+  .strictObject({
+    layout: NativeLayoutSchema,
+    /** Ads in the unit, 1–4. Left out: 1, or 4 for content recommendation. */
+    count: z
+      .number()
+      .int()
+      .min(NATIVE_UNIT_RULES.minCount, `At least ${String(NATIVE_UNIT_RULES.minCount)}`)
+      .max(NATIVE_UNIT_RULES.maxCount, `At most ${String(NATIVE_UNIT_RULES.maxCount)}`)
+      .optional(),
+    label: NativeLabelSchema.default(NativeLabel.Sponsored),
+    /** Heading over the ads, for example "From around the web" (content recommendation). */
+    title: z
+      .string()
+      .trim()
+      .max(NATIVE_UNIT_RULES.titleMax, `At most ${String(NATIVE_UNIT_RULES.titleMax)} characters`)
+      .refine(
+        // eslint-disable-next-line no-control-regex -- control characters are refused
+        (value) => !/[<>\u0000-\u001F\u007F]/.test(value),
+        'Remove < > and control characters',
+      )
+      .optional(),
+    css: z
+      .string()
+      .max(NATIVE_UNIT_RULES.cssMax, `At most ${String(NATIVE_UNIT_RULES.cssMax)} characters`)
+      .transform((value, ctx) => {
+        const result = sanitiseNativeCss(value);
+        for (const message of result.errors) ctx.addIssue({ code: 'custom', message });
+        return result.errors.length > 0 ? z.NEVER : result.css;
+      })
+      .optional(),
+  })
+  .transform((value) => ({
+    layout: value.layout,
+    count:
+      value.count ??
+      (value.layout === NativeLayout.ContentRecommendation
+        ? NATIVE_UNIT_RULES.defaultRecommendationCount
+        : NATIVE_UNIT_RULES.defaultCount),
+    label: value.label,
+    title: value.title ? value.title : null,
+    css: value.css ? value.css : null,
+  }));
+export type NativeUnitConfigInput = z.input<typeof nativeUnitConfigSchema>;
+export type NativeUnitConfig = z.output<typeof nativeUnitConfigSchema>;
+
 export const adUnitRequestSchema = z
   .strictObject({
     name: z.string().trim().min(2, 'Enter a name').max(100),
@@ -147,14 +207,24 @@ export const adUnitRequestSchema = z
       .default({ behavior: 'collapse' }),
     /** Hand-set interests; left out = unchanged on edit, empty on create. */
     interests: handSetInterestsSchema.optional(),
+    /** Native units only (NAT-02). */
+    native: nativeUnitConfigSchema.optional(),
   })
   .refine((value) => value.format !== 'banner' || value.sizes.length > 0, {
     path: ['sizes'],
     message: 'Choose at least one size',
   })
-  .refine((value) => value.format !== 'video' || value.sizes.length === 0, {
+  .refine((value) => value.format === 'banner' || value.sizes.length === 0, {
     path: ['sizes'],
-    message: 'Video units have no fixed size',
+    message: 'Only banner units have fixed sizes',
+  })
+  .refine((value) => value.format !== 'native' || value.native !== undefined, {
+    path: ['native'],
+    message: 'Choose a layout',
+  })
+  .refine((value) => value.format === 'native' || value.native === undefined, {
+    path: ['native'],
+    message: 'Only native units have native settings',
   })
   .refine(
     (value) =>
@@ -177,6 +247,16 @@ export const adUnitSchema = z.object({
   status: AdUnitStatusSchema,
   /** Hand-set interests (empty = the site's, or automatic). */
   interests: z.array(z.string()),
+  /** Native units only; null for banner and video. */
+  native: z
+    .object({
+      layout: NativeLayoutSchema,
+      count: z.number(),
+      label: NativeLabelSchema,
+      title: z.string().nullable(),
+      css: z.string().nullable(),
+    })
+    .nullable(),
   lastImpressionAt: z.string().nullable(),
   createdAt: z.string(),
   code: z.object({ siteScript: z.string(), unitDiv: z.string(), testUrl: z.string() }),

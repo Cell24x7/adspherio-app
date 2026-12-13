@@ -107,6 +107,7 @@ const ad = (id: string, name: string, overrides: Partial<AdInfo> = {}): AdInfo =
   updatedAt: '2026-12-08T00:00:00.000Z',
   banners: [banner('300x250')],
   video: null,
+  native: null,
   landingUrl: 'https://shop.example.com/sale',
   landingDomain: 'shop.example.com',
   ...overrides,

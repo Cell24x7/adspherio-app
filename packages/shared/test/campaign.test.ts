@@ -87,6 +87,14 @@ describe('campaign schemas (CMP-02)', () => {
     expect(
       campaignBasicsSchema.safeParse({ ...base, format: 'video', pricingModel: 'cpc' }).success,
     ).toBe(false);
+    // Native ads (plan 14 N1): CPM or CPC.
+    for (const pricingModel of ['cpm', 'cpc'])
+      expect(
+        campaignBasicsSchema.safeParse({ ...base, format: 'native', pricingModel }).success,
+      ).toBe(true);
+    expect(
+      campaignBasicsSchema.safeParse({ ...base, format: 'native', pricingModel: 'cpv' }).success,
+    ).toBe(false);
   });
 
   it('checks budgets, dates and placement', () => {
@@ -161,11 +169,16 @@ describe('campaign schemas (CMP-02)', () => {
       floorBannerCpcPaise: 200,
       floorVideoCpmPaise: 4_000,
       floorCpvPaise: 50,
+      floorNativeCpmPaise: 2_000,
+      floorNativeCpcPaise: 250,
     };
     expect(floorBidPaise('banner', 'cpm', floors)).toBe(1_500);
     expect(floorBidPaise('banner', 'cpc', floors)).toBe(200);
     expect(floorBidPaise('video', 'cpm', floors)).toBe(4_000);
     expect(floorBidPaise('video', 'cpv', floors)).toBe(50);
+    // Native ads (plan 14 N5) have floors of their own.
+    expect(floorBidPaise('native', 'cpm', floors)).toBe(2_000);
+    expect(floorBidPaise('native', 'cpc', floors)).toBe(250);
     expect(suggestedBidPaise(1_500)).toBe(2_300);
     expect(suggestedBidPaise(50)).toBe(75);
   });

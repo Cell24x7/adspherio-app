@@ -4,6 +4,7 @@
  * - videos in a small player inside a shadow root, so the page's CSS cannot reach it
  * - no ad: collapse, keep the space, or the publisher's fallback HTML (also sandboxed)
  */
+import type { NativeAnswer } from './native';
 import { track, viewableAfter, watchHalfVisible } from './track';
 import { ABOUT_ADS_URL, log, safe } from './util';
 
@@ -29,11 +30,12 @@ export interface Video {
 export interface Answer {
   fill: boolean;
   kind?: 'paid' | 'test' | 'house';
-  format?: 'banner' | 'video';
+  format?: 'banner' | 'video' | 'native';
   token?: string | null;
-  clickUrl?: string;
+  clickUrl?: string | null;
   banner?: Banner;
   video?: Video;
+  native?: NativeAnswer;
   rules?: { viewableMs: number; cpvViewSeconds: number };
   noFill?: { behavior: 'collapse' | 'blank' | 'fallback_html'; html: string | null };
   reason?: string;
@@ -183,12 +185,13 @@ export function showVideo(el: HTMLElement, answer: Answer, video: Video): void {
     track(token, 'ad_close');
     close();
   });
-  if (answer.clickUrl) {
+  const clickUrl = answer.clickUrl;
+  if (clickUrl) {
     make(
       video.ctaText ?? 'Learn more',
       'right:6px;bottom:6px;background:#FF7A1A;color:#fff',
       () => {
-        window.open(answer.clickUrl, '_blank', 'noopener');
+        window.open(clickUrl, '_blank', 'noopener');
       },
     );
   }

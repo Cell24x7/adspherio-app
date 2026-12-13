@@ -282,7 +282,7 @@ export async function estimateReach(input: Input, now = new Date()): Promise<Rea
     const buys = Math.min(perDay, affordable);
     expected = {
       impressionsPerDay: range(buys),
-      clicksPerDay: input.format === 'banner' ? range(buys * ctr) : null,
+      clicksPerDay: input.format !== 'video' ? range(buys * ctr) : null,
       viewsPerDay: input.format === 'video' ? range(buys * viewRate) : null,
       limitedBy: affordable < perDay ? 'budget' : 'traffic',
     };

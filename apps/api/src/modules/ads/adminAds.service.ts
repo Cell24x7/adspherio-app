@@ -260,6 +260,7 @@ export async function approveAd(
         $set: {
           banners: change.banners,
           ...(change.video ? { video: change.video } : {}),
+          ...(change.native ? { native: change.native } : {}),
           landingUrl: change.landingUrl,
           landingDomain: change.landingDomain,
           categorySlug: input.categorySlug ?? change.categorySlug,

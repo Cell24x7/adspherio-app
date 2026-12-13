@@ -11,8 +11,30 @@ const ORANGE = '#FF7A1A';
 const escape = (text: string) =>
   text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0).toString()};`);
 
+/**
+ * Test images of native cards (plan 14 N14): `native` is the 1200×628 image, `native-logo` the
+ * logo. Native units have no house ad, so these are only ever test images.
+ */
+function nativeTestSvg(kind: 'native' | 'native-logo'): string {
+  if (kind === 'native-logo')
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="Adspherio">
+<rect width="96" height="96" rx="20" fill="${NAVY}"/><circle cx="48" cy="48" r="26" fill="${BLUE}"/><circle cx="62" cy="34" r="10" fill="${ORANGE}"/>
+</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="628" viewBox="0 0 1200 628" role="img" aria-label="Test ad">
+<rect width="1200" height="628" fill="#F8FAFC"/>
+<circle cx="1080" cy="110" r="260" fill="${BLUE}" opacity="0.25"/>
+<circle cx="90" cy="600" r="170" fill="${ORANGE}" opacity="0.25"/>
+<g font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" text-anchor="middle" fill="${NAVY}">
+<text x="600" y="290" font-size="84" font-weight="700">Test ad</text>
+<text x="600" y="370" font-size="40" opacity="0.85">Your Adspherio native unit works</text>
+</g>
+<rect x="3" y="3" width="1194" height="622" fill="none" stroke="${BLUE}" stroke-width="6" stroke-dasharray="18 12"/>
+</svg>`;
+}
+
 /** The SVG for `300x250` and the other standard sizes; null for any other size. */
 export function houseSvg(sizeKey: string, test = false): string | null {
+  if (sizeKey === 'native' || sizeKey === 'native-logo') return nativeTestSvg(sizeKey);
   const size = getAdSize(sizeKey);
   if (!size) return null;
   const { width, height } = size;

@@ -463,6 +463,7 @@ describe('ad editor click id switch (CNV-02)', () => {
       } as AdInfo['banners'][number],
     ],
     video: null,
+    native: null,
     landingUrl: 'https://shop.example.com/sale',
     landingDomain: 'shop.example.com',
   };

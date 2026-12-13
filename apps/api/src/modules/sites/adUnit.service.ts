@@ -1,18 +1,23 @@
 /** Ad units and their tag code (PUB-04, plan 05 P7–P9). */
 import {
+  AdFormat,
   AdUnitStatus,
   SiteStatus,
   getAdSize,
+  sanitiseNativeCss,
   type AdUnitInfo,
-  type AdUnitRequest,
+  type NativeUnitConfig,
+  type adUnitRequestSchema,
 } from '@adspherio/shared';
 import { Types, trusted } from 'mongoose';
+import type { z } from 'zod';
 
 import { env } from '@/config/env';
 import { badRequest, notFound } from '@/lib/errors';
 import { newPublicId } from '@/lib/ids';
 import type { RequestContext } from '@/lib/requestContext';
 import { audit } from '@/modules/audit/audit.service';
+import { getSettings } from '@/modules/settings/settings.service';
 
 import { AdUnitModel, type AdUnit } from './adUnit.model';
 import { ownSite } from './site.service';
@@ -28,6 +33,19 @@ export function tagCode(sitePublicId: string, unitPublicId: string, domain: stri
     siteScript: `<script async src="${env.AD_TAG_URL}" data-site="${sitePublicId}"></script>`,
     unitDiv: `<div class="adspherio-unit" data-unit="${unitPublicId}"></div>`,
     testUrl: `https://${domain}/?adspherio_test=1`,
+  };
+}
+
+/** A unit's native settings for responses (null for banner and video units). */
+export function nativeOf(unit: Pick<AdUnit, 'native'>): AdUnitInfo['native'] {
+  const native = unit.native;
+  if (!native) return null;
+  return {
+    layout: native.layout,
+    count: native.count,
+    label: native.label,
+    title: native.title ?? null,
+    css: native.css ?? null,
   };
 }
 
@@ -49,18 +67,35 @@ function toInfo(
     },
     status: unit.status,
     interests: unit.interests ?? [],
+    native: nativeOf(unit),
     lastImpressionAt: unit.lastImpressionAt?.toISOString() ?? null,
     createdAt: (unit.createdAt ?? new Date(0)).toISOString(),
     code: tagCode(site.publicId, unit.publicId, site.domain),
   };
 }
 
-function toDoc(
-  input: AdUnitRequest & {
-    sizes: string[];
-    noFill: { behavior: string; fallbackHtml?: string | undefined };
-  },
-) {
+type UnitInput = z.output<typeof adUnitRequestSchema>;
+
+/**
+ * What is stored for a native unit. The schema already sanitised the CSS; it is checked once more
+ * here, so nothing but the sanitiser's own output can ever be stored (plan 14 N8).
+ */
+function nativeDoc(native: NativeUnitConfig) {
+  const css = native.css ? sanitiseNativeCss(native.css) : null;
+  if (css && css.errors.length > 0)
+    throw badRequest('The CSS cannot be used', [
+      ...css.errors.map((message) => ({ path: 'native.css', message })),
+    ]);
+  return {
+    layout: native.layout,
+    count: native.count,
+    label: native.label,
+    ...(native.title ? { title: native.title } : {}),
+    ...(css?.css ? { css: css.css } : {}),
+  };
+}
+
+function toDoc(input: UnitInput) {
   return {
     name: input.name,
     format: input.format,
@@ -81,6 +116,10 @@ function toDoc(
     },
     // Hand-set interests (plan 14 I7); left out = unchanged on edit.
     ...(input.interests !== undefined ? { interests: input.interests } : {}),
+    // Native settings (NAT-02) are set as a whole, like `noFill`.
+    ...(input.format === AdFormat.Native && input.native
+      ? { native: nativeDoc(input.native) }
+      : {}),
   };
 }
 
@@ -102,10 +141,15 @@ export async function listUnits(
 export async function createUnit(
   publisherId: string,
   siteId: string,
-  input: Parameters<typeof toDoc>[0],
+  input: UnitInput,
   ctx: RequestContext,
 ): Promise<AdUnitInfo> {
   const site = await ownSite(publisherId, siteId);
+  // Native ads switched off (plan 14 S7): no new native units.
+  if (input.format === AdFormat.Native && !(await getSettings('business')).nativeAdsEnabled)
+    throw badRequest('Native ads are not available right now', [
+      { path: 'format', message: 'Choose banner or video' },
+    ]);
   if (!UNIT_SITE_STATUSES.includes(site.status)) {
     throw badRequest(
       site.status === SiteStatus.PendingVerification
@@ -124,7 +168,12 @@ export async function createUnit(
     action: 'ad_unit.create',
     targetType: 'adUnit',
     targetId: unit._id,
-    after: { name: unit.name, format: unit.format, interests: [...unit.interests] },
+    after: {
+      name: unit.name,
+      format: unit.format,
+      interests: [...unit.interests],
+      ...(unit.native ? { native: nativeOf(unit) } : {}),
+    },
   });
   return toInfo(unit.toObject(), site);
 }
@@ -143,7 +192,7 @@ async function ownUnit(publisherId: string, unitId: string) {
 export async function updateUnit(
   publisherId: string,
   unitId: string,
-  input: Parameters<typeof toDoc>[0],
+  input: UnitInput,
   ctx: RequestContext,
 ): Promise<AdUnitInfo> {
   const { unit, site } = await ownUnit(publisherId, unitId);
@@ -163,11 +212,13 @@ export async function updateUnit(
       name: unit.name,
       placement: unit.placement,
       ...(doc.interests ? { interests: unit.interests ?? [] } : {}),
+      ...(doc.native ? { native: nativeOf(unit) } : {}),
     },
     after: {
       name: doc.name,
       placement: doc.placement,
       ...(doc.interests ? { interests: doc.interests } : {}),
+      ...(doc.native ? { native: nativeOf(doc) } : {}),
     },
   });
   return toInfo((await AdUnitModel.findById(unit._id).lean<AdUnit & { createdAt: Date }>())!, site);

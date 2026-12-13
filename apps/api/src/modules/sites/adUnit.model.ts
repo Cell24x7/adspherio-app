@@ -2,6 +2,9 @@ import {
   AdFormat,
   AdUnitStatus,
   INTEREST_SLUGS,
+  NATIVE_UNIT_RULES,
+  NativeLabel,
+  NativeLayout,
   NoFillBehavior,
   PlacementLabel,
 } from '@adspherio/shared';
@@ -10,6 +13,23 @@ import { Schema, model, type InferSchemaType, type Types } from 'mongoose';
 import { sizeSchema } from '@/db/fields';
 
 import { publishOnWrite } from '@/modules/serving/changes';
+
+/** Native unit settings (NAT-02, plan 14 N7). `css` is only ever the sanitised output (N8). */
+const nativeUnitSchema = new Schema(
+  {
+    layout: { type: String, enum: Object.values(NativeLayout), required: true },
+    count: {
+      type: Number,
+      required: true,
+      min: NATIVE_UNIT_RULES.minCount,
+      max: NATIVE_UNIT_RULES.maxCount,
+    },
+    label: { type: String, enum: Object.values(NativeLabel), required: true },
+    title: { type: String, trim: true, maxlength: NATIVE_UNIT_RULES.titleMax },
+    css: { type: String, maxlength: NATIVE_UNIT_RULES.cssMax },
+  },
+  { _id: false },
+);
 
 /**
  * An ad slot on a site (PUB-04). `publicId` goes into the tag's `data-unit` attribute.
@@ -35,6 +55,8 @@ const adUnitSchema = new Schema(
       ),
       default: () => ({ behavior: NoFillBehavior.Collapse }),
     },
+    /** Native units only (NAT-02). */
+    native: { type: nativeUnitSchema },
     /** Hand-set interests (plan 14 I4, I7): win over the site's list and the page match. */
     interests: { type: [{ type: String, enum: INTEREST_SLUGS }], default: [] },
     status: {

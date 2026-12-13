@@ -4,7 +4,8 @@
 import { z } from 'zod';
 
 import { AD_SIZES } from '../constants/adSizes';
-import { AdFormat, AdRejectionReasonSchema, AdStatusSchema } from '../enums/ad';
+import { NATIVE_CTA_KEYS, NATIVE_TEXT_LIMITS, type NativeCtaKey } from '../constants/native';
+import { AdFormat, AdFormatSchema, AdRejectionReasonSchema, AdStatusSchema } from '../enums/ad';
 import type { AdPausedBy, AdRejectionReason, AdStatus } from '../enums/ad';
 import { httpsUrlSchema, objectIdSchema } from './common';
 import { paginationQuerySchema } from './pagination';
@@ -61,9 +62,58 @@ export const videoAdRequestSchema = z.strictObject({
   companionBanner: bannerInputSchema.optional(),
 });
 
+// --- Native (NAT-01, plan 14 N2, N3) ---
+
+/**
+ * `<` and `>`, control characters and invisible format characters (zero-width spaces, direction
+ * marks and overrides, the byte-order mark, soft hyphens). They could hide or fake text in the ad.
+ * The zero-width joiner and non-joiner (U+200D, U+200C) are allowed: Hindi spellings and emoji
+ * need them. Tabs and line breaks are white space: they are collapsed, not refused.
+ */
+// eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
+const NATIVE_TEXT_REFUSED =
+  /[<>\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]|(?![\u200C\u200D])\p{Cf}/u;
+
+/** Trimmed, inner white space collapsed to one space; length in characters (not UTF-16 units). */
+export const nativeTextSchema = (field: keyof typeof NATIVE_TEXT_LIMITS) => {
+  const { min, max } = NATIVE_TEXT_LIMITS[field];
+  return z
+    .string()
+    .max(1_000)
+    .refine((value) => !NATIVE_TEXT_REFUSED.test(value), {
+      message: 'Remove <, > and hidden or control characters',
+    })
+    .transform((value) => value.replace(/\s+/g, ' ').trim())
+    .refine((value) => [...value].length >= min && [...value].length <= max, {
+      message: `Use ${String(min)}–${String(max)} characters`,
+    });
+};
+
+export const nativeAdInputSchema = z.strictObject({
+  headline: nativeTextSchema('headline'),
+  body: nativeTextSchema('body'),
+  brandName: nativeTextSchema('brandName'),
+  ctaKey: z.enum(NATIVE_CTA_KEYS, { error: 'Choose a button' }),
+  /** 1200×628 (required). */
+  imageKey: fileKey,
+  /** 1:1, 600–1200 px (optional). */
+  squareImageKey: fileKey.optional(),
+  /** 1:1, 128–512 px (required). */
+  logoKey: fileKey,
+});
+export type NativeAdInput = z.input<typeof nativeAdInputSchema>;
+
+/** The headline is the image's alt text (N2), so a native ad has no separate description. */
+export const nativeAdRequestSchema = z.strictObject({
+  format: z.literal(AdFormat.Native),
+  ...common,
+  native: nativeAdInputSchema,
+});
+
 export const adRequestSchema = z.discriminatedUnion('format', [
   bannerAdRequestSchema,
   videoAdRequestSchema,
+  nativeAdRequestSchema,
 ]);
 export type AdRequest = z.input<typeof adRequestSchema>;
 
@@ -92,7 +142,7 @@ export const adminAdListQuerySchema = paginationQuerySchema.extend({
   /** `review` = the review queue (pending ads and pending changes), oldest first. */
   view: z.enum(['review', 'all']).default('review'),
   status: AdStatusSchema.optional(),
-  format: z.enum([AdFormat.Banner, AdFormat.Video]).optional(),
+  format: AdFormatSchema.optional(),
   advertiserId: objectIdSchema.optional(),
 });
 
@@ -140,10 +190,33 @@ export interface AdVideoInfo {
   companionBanner: AdBannerInfo | null;
 }
 
+/** A native image with its size and the small copy the ad server serves (plan 14 N4). */
+export interface AdNativeImageInfo extends AdFileInfo {
+  key: string;
+  width: number;
+  height: number;
+  /** The small copy (600×314, 300×300 or 96×96). */
+  smallUrl: string;
+}
+
+export interface AdNativeInfo {
+  headline: string;
+  body: string;
+  brandName: string;
+  ctaKey: NativeCtaKey;
+  /** The button text of `ctaKey`. */
+  ctaLabel: string;
+  image: AdNativeImageInfo;
+  squareImage: AdNativeImageInfo | null;
+  logo: AdNativeImageInfo;
+}
+
 /** The creative fields that need review when they change (A7). */
 export interface AdCreativeInfo {
   banners: AdBannerInfo[];
   video: AdVideoInfo | null;
+  /** Native ads (NAT-01); null for the other formats. */
+  native: AdNativeInfo | null;
   landingUrl: string;
   landingDomain: string;
 }

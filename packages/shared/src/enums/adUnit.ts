@@ -28,3 +28,20 @@ export const NoFillBehavior = {
 } as const;
 export type NoFillBehavior = (typeof NoFillBehavior)[keyof typeof NoFillBehavior];
 export const NoFillBehaviorSchema = z.enum(NoFillBehavior);
+
+/** How a native unit lays out its ads (NAT-02, plan 14 N7). */
+export const NativeLayout = {
+  InFeed: 'in_feed',
+  ContentRecommendation: 'content_recommendation',
+  SideCard: 'side_card',
+} as const;
+export type NativeLayout = (typeof NativeLayout)[keyof typeof NativeLayout];
+export const NativeLayoutSchema = z.enum(NativeLayout);
+
+/** The required label on every native card (plan 14 N12). */
+export const NativeLabel = {
+  Sponsored: 'sponsored',
+  Ad: 'ad',
+} as const;
+export type NativeLabel = (typeof NativeLabel)[keyof typeof NativeLabel];
+export const NativeLabelSchema = z.enum(NativeLabel);

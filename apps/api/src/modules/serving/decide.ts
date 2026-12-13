@@ -1,6 +1,7 @@
 /**
- * Choosing an ad for one request (SRV-01, SRV-02, SRV-07; plan 07 G3, G5, G9, G13). Reads only
- * the in-memory snapshot and Redis counters, never MongoDB on the hot path (the wallet counter is
+ * Answering one ad request (SRV-01, SRV-02, SRV-07, NAT-02; plan 07 G3, G5, G9, G13; plan 14 N9,
+ * N10, N14). The traffic checks run here; choosing the ads is `pickAds` (pick.ts). Reads only the
+ * in-memory snapshot and Redis counters, never MongoDB on the hot path (the wallet counter is
  * loaded from MongoDB once when it is missing).
  */
 import { createHash } from 'node:crypto';
@@ -17,34 +18,23 @@ import {
   resolveInterests,
   type PageInterests,
 } from '@/modules/interests/resolve';
-import { capAllows, personKey } from '@/modules/targeting/frequencyCap';
+import { personKey } from '@/modules/targeting/frequencyCap';
 import { parseDevice, type ClientHints } from '@/modules/targeting/device';
 import { parseLanguages } from '@/modules/targeting/language';
 
+import { countIpRequest, countServe, countUnitServe } from './counters';
 import {
-  budgetStates,
-  countIpRequest,
-  countServe,
-  countUnitServe,
-  ensureWalletCounter,
-  perfOf,
-} from './counters';
-import {
-  budgetBlock,
-  campaignBlock,
   domainMatches,
-  eligibleAds,
   fittingBanners,
   pageDomainOf,
   trafficBlock,
   type Visitor,
 } from './eligibility';
-import { ecpmPaise } from './ranking';
-import { variantFor } from './split';
+import { pickAds, type PickedAd } from './pick';
 import {
   getSnapshot,
   type SnapAd,
-  type SnapCampaign,
+  type SnapNativeUnit,
   type SnapSite,
   type SnapUnit,
 } from './snapshot';
@@ -113,19 +103,67 @@ export interface VideoCreative {
   companion: BannerCreative | null;
 }
 
+/** One native ad (plan 14 N10): its own impression id, signed token and click URL. */
+export interface NativeCard {
+  token: string;
+  clickUrl: string;
+  headline: string;
+  body: string;
+  brandName: string;
+  ctaLabel: string;
+  /** 1200×628 and its 600×314 copy. */
+  imageUrl: string;
+  imageSmallUrl: string;
+  /** 300×300 copy of the square image, when the ad has one. */
+  squareUrl: string | null;
+  /** 96×96 copy of the logo. */
+  logoUrl: string;
+}
+
+export interface NativeAnswer {
+  layout: SnapNativeUnit['layout'];
+  label: SnapNativeUnit['label'];
+  title: string | null;
+  /** The unit's sanitised CSS (N8); the tag adds it inside the shadow root. */
+  css: string | null;
+  ads: NativeCard[];
+}
+
+/** Viewability and CPV rules for the tag. */
+interface TagRules {
+  viewableMs: number;
+  cpvViewSeconds: number;
+}
+
+/** A banner or video ad (or a house or test banner). */
+interface CreativeAnswer {
+  fill: true;
+  kind: 'paid' | 'test' | 'house';
+  format: 'banner' | 'video';
+  /** Signed token for events (absent for house ads, which are never tracked). */
+  token: string | null;
+  clickUrl: string;
+  banner?: BannerCreative;
+  video?: VideoCreative;
+  /** Viewability and CPV rules for the tag. */
+  rules: TagRules;
+}
+
+/** Native cards (plan 14 N10). The tokens and click URLs are per card, never for the answer. */
+interface NativeAdAnswer {
+  fill: true;
+  kind: 'paid' | 'test';
+  format: 'native';
+  token: null;
+  clickUrl: null;
+  /** One to four cards, each tracked and billed on its own. */
+  native: NativeAnswer;
+  rules: TagRules;
+}
+
 export type AdResponse =
-  | {
-      fill: true;
-      kind: 'paid' | 'test' | 'house';
-      format: 'banner' | 'video';
-      /** Signed token for events (absent for house ads, which are never tracked). */
-      token: string | null;
-      clickUrl: string;
-      banner?: BannerCreative;
-      video?: VideoCreative;
-      /** Viewability and CPV rules for the tag. */
-      rules: { viewableMs: number; cpvViewSeconds: number };
-    }
+  | NativeAdAnswer
+  | CreativeAnswer
   | {
       fill: false;
       noFill: { behavior: 'collapse' | 'blank' | 'fallback_html'; html: string | null };
@@ -136,7 +174,8 @@ export type AdResponse =
 const adServerUrl = () => (env.AD_SERVER_URL ?? env.API_PUBLIC_URL).replace(/\/+$/, '');
 const clickUrlFor = (token: string) =>
   `${adServerUrl()}/ad/v1/click?t=${encodeURIComponent(token)}`;
-const VIEWABLE_MS = { banner: 1_000, video: 2_000 } as const;
+/** Native cards follow the banner rule (plan 14 N13). */
+const VIEWABLE_MS = { banner: 1_000, video: 2_000, native: 1_000 } as const;
 
 const noFill = (unit: SnapUnit | undefined, reason: string, allowFallback = true): AdResponse => ({
   fill: false,
@@ -147,17 +186,8 @@ const noFill = (unit: SnapUnit | undefined, reason: string, allowFallback = true
   reason,
 });
 
-/** Random order, then highest eCPM first (ties stay random). */
-function rankCampaigns<T extends { ecpm: number }>(items: T[], random: () => number): T[] {
-  const shuffled = items
-    .map((item) => ({ item, r: random() }))
-    .sort((a, b) => a.r - b.r)
-    .map(({ item }) => item);
-  return shuffled.sort((a, b) => b.ecpm - a.ecpm);
-}
-
 /** House ad (G9): "Advertise with Adspherio" for the unit's biggest size that fits. */
-function houseAd(unit: SnapUnit, slotWidth: number | null): AdResponse | null {
+function houseAd(unit: SnapUnit, slotWidth: number | null): CreativeAnswer | null {
   if (unit.format !== 'banner') return null;
   const size = [...unit.sizes]
     .filter((item) => slotWidth === null || item.width <= slotWidth)
@@ -177,12 +207,6 @@ function houseAd(unit: SnapUnit, slotWidth: number | null): AdResponse | null {
     },
     rules: { viewableMs: VIEWABLE_MS.banner, cpvViewSeconds: 0 },
   };
-}
-
-interface Choice {
-  campaign: SnapCampaign | null;
-  ad: SnapAd | null;
-  banner: BannerCreative | null;
 }
 
 function creativeOf(ad: SnapAd, unit: SnapUnit, slotWidth: number | null) {
@@ -209,15 +233,17 @@ function creativeOf(ad: SnapAd, unit: SnapUnit, slotWidth: number | null) {
   };
 }
 
+type TokenBase = Omit<AdTokenPayload, 'c' | 'a' | 'v' | 'm' | 'b' | 'k' | 'z' | 'x' | 'e'>;
+
 /** A test creative (TAG-07): the publisher's own install check. Never billed. */
 function testAd(
   unit: SnapUnit,
   site: SnapSite,
   slotWidth: number | null,
-  base: Omit<AdTokenPayload, 'c' | 'a' | 'v' | 'm' | 'b' | 'k' | 'z' | 'x' | 'e'>,
-): AdResponse | null {
+  base: TokenBase,
+): CreativeAnswer | null {
   const house = houseAd(unit, slotWidth);
-  if (!house?.fill || !house.banner) return null;
+  if (!house?.banner) return null;
   const token = signAdToken({
     ...base,
     c: '',
@@ -268,8 +294,43 @@ async function pageInterestsOf(
 }
 
 /**
- * Picks the ad for one request. `random` is injectable for tests. Every path answers; errors in
- * Redis or the snapshot are left to the caller, which answers "no ad".
+ * Test native cards (plan 14 N14): as many as the unit shows, each with its own test token (never
+ * billed), pointing at the test image.
+ */
+function testNative(site: SnapSite, native: SnapNativeUnit, base: TokenBase): NativeAnswer {
+  const image = `${adServerUrl()}/ad/v1/house/native.svg?test=1`;
+  const ads = Array.from({ length: native.count }, (): NativeCard => {
+    const token = signAdToken({
+      ...base,
+      i: newImpressionId(),
+      c: '',
+      a: '',
+      v: '',
+      m: 'cpm',
+      b: 0,
+      k: 'test',
+      z: `native:${native.layout}`,
+    });
+    return {
+      token,
+      clickUrl: clickUrlFor(token),
+      headline: 'Test ad: your native unit works',
+      body: `Adspherio native ads will show here on ${site.domain}, in your page's own style.`,
+      brandName: 'Adspherio',
+      ctaLabel: 'Learn more',
+      imageUrl: image,
+      imageSmallUrl: image,
+      squareUrl: null,
+      logoUrl: `${adServerUrl()}/ad/v1/house/native-logo.svg?test=1`,
+    };
+  });
+  return { layout: native.layout, label: native.label, title: native.title, css: native.css, ads };
+}
+
+/**
+ * Picks the ad (or, for a native unit, up to its count of ads) for one request. `random` is
+ * injectable for tests. Every path answers; errors in Redis or the snapshot are left to the
+ * caller, which answers "no ad".
  */
 export async function decide(
   request: AdRequest,
@@ -316,7 +377,22 @@ export async function decide(
     cpvViewSeconds: snapshot.business.cpvViewSeconds,
   };
 
+  // Native ads switched off (plan 14 S7): native units answer "no ad", test cards included.
+  const native = unit.format === 'native' ? unit.native : null;
+  if (unit.format === 'native' && (!native || !snapshot.business.nativeAdsEnabled))
+    return noFill(unit, native ? 'native_disabled' : 'no_native_settings');
+
   if (request.test) {
+    if (native)
+      return {
+        fill: true,
+        kind: 'test',
+        format: 'native',
+        token: null,
+        clickUrl: null,
+        native: testNative(site, native, base),
+        rules,
+      };
     return testAd(unit, site, slotWidth, base) ?? noFill(unit, 'test_no_size');
   }
   // Before approval the code can be tested, but no paid or house ad is shown.
@@ -333,78 +409,12 @@ export async function decide(
     interests: page.interests,
   };
 
-  // 1. Targeting and brand safety (no I/O).
-  const candidates: { campaign: SnapCampaign; ads: SnapAd[] }[] = [];
-  for (const campaign of snapshot.campaigns) {
-    if (campaignBlock(campaign, unit, visitor, now, interestRule)) continue;
-    const ads = eligibleAds(campaign, site, unit, snapshot, slotWidth);
-    if (ads.length > 0) candidates.push({ campaign, ads });
-  }
+  const { picks, eligible } = await pickAds(
+    { snapshot, site, unit, visitor, person, slotWidth, now, random, interestRule },
+    native ? native.count : 1,
+  );
 
-  // 2. Budgets, wallet and pacing (one Redis round trip, plus a load for missing wallets).
-  let choice: Choice = { campaign: null, ad: null, banner: null };
-  if (candidates.length > 0) {
-    const items = candidates.map(({ campaign }) => ({
-      campaignId: campaign.id,
-      advertiserId: campaign.advertiserId,
-    }));
-    let states = await budgetStates(items, now);
-    const missing = [
-      ...new Set(
-        items
-          .filter((item) => states.get(item.campaignId)?.walletMicros === null)
-          .map((item) => item.advertiserId),
-      ),
-    ];
-    if (missing.length > 0) {
-      await Promise.all(missing.map((advertiserId) => ensureWalletCounter(advertiserId)));
-      states = await budgetStates(items, now);
-    }
-    const open = candidates.filter(({ campaign }) => {
-      const state = states.get(campaign.id);
-      return state !== undefined && budgetBlock(campaign, state, now) === null;
-    });
-
-    // 3. Ranking by eCPM, then the frequency cap from the top down.
-    const perf = await perfOf(open.map(({ campaign }) => campaign.id));
-    const defaults = {
-      ctrBps: snapshot.business.defaultCtrBps,
-      viewRateBps: snapshot.business.defaultViewRateBps,
-    };
-    const ranked = rankCampaigns(
-      open.map((candidate) => ({
-        ...candidate,
-        ecpm: ecpmPaise(
-          candidate.campaign.pricingModel,
-          candidate.campaign.bidPaise,
-          perf.get(candidate.campaign.id) ?? { impressions: 0, clicks: 0, views: 0 },
-          defaults,
-        ),
-      })),
-      random,
-    );
-    for (const candidate of ranked) {
-      if (!(await capAllows(candidate.campaign.id, person, candidate.campaign.frequencyCap)))
-        continue;
-      const experiment = candidate.campaign.experiment;
-      if (experiment) {
-        // A/B test (ABT-02, plan 13 D6): the person's own variant, the same on every request.
-        // When it cannot show here (brand safety or slot size), the campaign is skipped instead of
-        // showing another variant, so the split stays even.
-        const variantId = variantFor(experiment, person);
-        const ad = candidate.ads.find((item) => item.id === variantId);
-        if (!ad) continue;
-        choice = { campaign: candidate.campaign, ad, banner: null };
-        break;
-      }
-      // Rotate evenly among the campaign's eligible ads (CRE-03).
-      const ad = candidate.ads[Math.floor(random() * candidate.ads.length)] ?? candidate.ads[0]!;
-      choice = { campaign: candidate.campaign, ad, banner: null };
-      break;
-    }
-  }
-
-  if (!choice.campaign || !choice.ad) {
+  if (picks.length === 0) {
     if (unit.noFill.behavior === 'blank' && snapshot.business.houseAdsEnabled) {
       const house = houseAd(unit, slotWidth);
       if (house) {
@@ -413,33 +423,77 @@ export async function decide(
         return house;
       }
     }
-    return noFill(unit, candidates.length === 0 ? 'no_eligible_ads' : 'no_budget');
+    return noFill(unit, eligible === 0 ? 'no_eligible_ads' : 'no_budget');
   }
 
+  /** The signed token of one picked ad; each native card gets its own impression id (N10). */
+  const tokenFor = ({ campaign, ad }: PickedAd, size: string, impressionId: string) => {
+    const experiment = campaign.experiment;
+    return signAdToken({
+      ...base,
+      i: impressionId,
+      c: campaign.id,
+      a: ad.id,
+      v: campaign.advertiserId,
+      m: campaign.pricingModel,
+      b: campaign.bidPaise,
+      k: 'paid',
+      z: size,
+      // The variant's experiment and epoch go on every event of this impression (plan 13 D7).
+      ...(experiment ? { x: experiment.id, e: experiment.epoch } : {}),
+      // The page's interest for reports (plan 14 I10); campaign interests count only while the
+      // interest rule is on.
+      n: eventInterest(interestRule ? campaign.interests : [], page),
+    });
+  };
+
+  if (native) {
+    const ads = picks.map((pick): NativeCard => {
+      const card = pick.ad.native!;
+      const token = tokenFor(pick, `native:${native.layout}`, newImpressionId());
+      return {
+        token,
+        clickUrl: clickUrlFor(token),
+        headline: card.headline,
+        body: card.body,
+        brandName: card.brandName,
+        ctaLabel: card.ctaLabel,
+        imageUrl: card.imageUrl,
+        imageSmallUrl: card.imageSmallUrl,
+        squareUrl: card.squareUrl,
+        logoUrl: card.logoUrl,
+      };
+    });
+    // One answer, however many cards: fill rate counts answers (each card bills on its own).
+    await countServe('filled', now);
+    await countUnitServe('filled', unitRef, now);
+    return {
+      fill: true,
+      kind: 'paid',
+      format: 'native',
+      token: null,
+      clickUrl: null,
+      native: {
+        layout: native.layout,
+        label: native.label,
+        title: native.title,
+        css: native.css,
+        ads,
+      },
+      rules,
+    };
+  }
+
+  const choice = picks[0]!;
   const creative = creativeOf(choice.ad, unit, slotWidth);
   if (!creative) return noFill(unit, 'no_size');
-  const experiment = choice.campaign.experiment;
-  const token = signAdToken({
-    ...base,
-    c: choice.campaign.id,
-    a: choice.ad.id,
-    v: choice.campaign.advertiserId,
-    m: choice.campaign.pricingModel,
-    b: choice.campaign.bidPaise,
-    k: 'paid',
-    z: creative.size,
-    // The variant's experiment and epoch go on every event of this impression (plan 13 D7).
-    ...(experiment ? { x: experiment.id, e: experiment.epoch } : {}),
-    // The page's interest for reports (plan 14 I10); campaign interests count only while the
-    // interest rule is on.
-    n: eventInterest(interestRule ? choice.campaign.interests : [], page),
-  });
+  const token = tokenFor(choice, creative.size, base.i);
   await countServe('filled', now);
   await countUnitServe('filled', unitRef, now);
   return {
     fill: true,
     kind: 'paid',
-    format: unit.format,
+    format: unit.format === 'video' ? 'video' : 'banner',
     token,
     clickUrl: clickUrlFor(token),
     ...('banner' in creative ? { banner: creative.banner } : { video: creative.video }),

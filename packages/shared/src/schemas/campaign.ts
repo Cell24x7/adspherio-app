@@ -6,7 +6,13 @@ import { z } from 'zod';
 
 import { MAX_CAMPAIGN_INTERESTS, type InterestSlug } from '../constants/interests';
 import { TARGETING_LANGUAGES } from '../constants/targeting';
-import { AdFormat, AdFormatSchema, PricingModel, PricingModelSchema } from '../enums/ad';
+import {
+  AdFormat,
+  AdFormatSchema,
+  PricingModel,
+  PricingModelSchema,
+  isPricingModelAllowed,
+} from '../enums/ad';
 import {
   CampaignStatusSchema,
   DeliveryPacingSchema,
@@ -95,13 +101,10 @@ export const campaignBasicsSchema = z
     pricingModel: PricingModelSchema,
     bidPaise: money,
   })
-  .refine(
-    (value) =>
-      value.format === AdFormat.Banner
-        ? value.pricingModel !== PricingModel.Cpv
-        : value.pricingModel !== PricingModel.Cpc,
-    { path: ['pricingModel'], message: 'Banner ads use CPM or CPC; video ads use CPM or CPV' },
-  );
+  .refine((value) => isPricingModelAllowed(value.format, value.pricingModel), {
+    path: ['pricingModel'],
+    message: 'Banner and native ads use CPM or CPC; video ads use CPM or CPV',
+  });
 export type CampaignBasics = z.input<typeof campaignBasicsSchema>;
 
 export const campaignBudgetSchema = z
@@ -299,12 +302,18 @@ export interface CampaignLimits {
     bannerCpcPaise: number;
     videoCpmPaise: number;
     cpvPaise: number;
+    nativeCpmPaise: number;
+    nativeCpcPaise: number;
   };
   minCampaignBudgetPaise: number;
   minDailyBudgetPaise: number;
   bannerMaxBytes: number;
   videoMaxBytes: number;
   videoMaxDurationSeconds: number;
+  /** Largest native image file (plan 14 N4). */
+  nativeImageMaxBytes: number;
+  /** False while native ads are switched off (plan 14 S7): no new native campaigns. */
+  nativeAdsEnabled: boolean;
   skipAfterSeconds: number;
   cpvViewSeconds: number;
   adPolicyVersion: string;
@@ -318,10 +327,19 @@ export function floorBidPaise(
   pricingModel: PricingModel,
   settings: Pick<
     BusinessSettings,
-    'floorBannerCpmPaise' | 'floorBannerCpcPaise' | 'floorVideoCpmPaise' | 'floorCpvPaise'
+    | 'floorBannerCpmPaise'
+    | 'floorBannerCpcPaise'
+    | 'floorVideoCpmPaise'
+    | 'floorCpvPaise'
+    | 'floorNativeCpmPaise'
+    | 'floorNativeCpcPaise'
   >,
 ): number {
   if (pricingModel === PricingModel.Cpv) return settings.floorCpvPaise;
+  if (format === AdFormat.Native)
+    return pricingModel === PricingModel.Cpc
+      ? settings.floorNativeCpcPaise
+      : settings.floorNativeCpmPaise;
   if (pricingModel === PricingModel.Cpc) return settings.floorBannerCpcPaise;
   return format === AdFormat.Video ? settings.floorVideoCpmPaise : settings.floorBannerCpmPaise;
 }

@@ -68,7 +68,11 @@ export function useCampaignAds(id: string | undefined, archived = false) {
   });
 }
 
-export const FORMAT_LABELS: Record<AdFormat, string> = { banner: 'Banner', video: 'Video' };
+export const FORMAT_LABELS: Record<AdFormat, string> = {
+  banner: 'Banner',
+  video: 'Video',
+  native: 'Native',
+};
 
 export const PRICING_LABELS: Record<PricingModel, { short: string; long: string; unit: string }> = {
   cpm: { short: 'CPM', long: 'Per 1,000 viewable impressions', unit: 'per 1,000 impressions' },
@@ -79,6 +83,7 @@ export const PRICING_LABELS: Record<PricingModel, { short: string; long: string;
 export const PRICING_BY_FORMAT: Record<AdFormat, PricingModel[]> = {
   banner: ['cpm', 'cpc'],
   video: ['cpm', 'cpv'],
+  native: ['cpm', 'cpc'],
 };
 
 export function floorFor(
@@ -88,6 +93,9 @@ export function floorFor(
 ): number {
   if (!limits) return 1;
   if (pricing === 'cpv') return limits.floors.cpvPaise;
+  if (format === 'native') {
+    return pricing === 'cpc' ? limits.floors.nativeCpcPaise : limits.floors.nativeCpmPaise;
+  }
   if (pricing === 'cpc') return limits.floors.bannerCpcPaise;
   return format === 'video' ? limits.floors.videoCpmPaise : limits.floors.bannerCpmPaise;
 }

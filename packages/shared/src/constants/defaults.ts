@@ -13,6 +13,9 @@ export const DEFAULT_SETTINGS = {
   floorBannerCpcPaise: 200,
   floorVideoCpmPaise: 4_000,
   floorCpvPaise: 50,
+  /** Native ads (plan 14 N5): ₹20 CPM and ₹2.50 CPC. */
+  floorNativeCpmPaise: 2_000,
+  floorNativeCpcPaise: 250,
   cpvViewSeconds: 10,
   viewabilityMinVisiblePercent: 50,
   viewabilityBannerMs: 1_000,

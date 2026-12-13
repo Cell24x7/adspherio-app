@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { BANNER_RULES, VIDEO_RULES } from '../constants/creativeRules';
 import { DEFAULT_SETTINGS } from '../constants/defaults';
+import { NATIVE_RULES } from '../constants/native';
 import { stateByCode } from '../constants/indianStates';
 import { gstinSchema, panSchema, pincodeSchema } from './common';
 
@@ -29,6 +30,9 @@ export const businessSettingsSchema = z
     floorBannerCpcPaise: money(1).default(DEFAULT_SETTINGS.floorBannerCpcPaise),
     floorVideoCpmPaise: money(1).default(DEFAULT_SETTINGS.floorVideoCpmPaise),
     floorCpvPaise: money(1).default(DEFAULT_SETTINGS.floorCpvPaise),
+    /** Native ads (NAT-01, plan 14 N5). */
+    floorNativeCpmPaise: money(1).default(DEFAULT_SETTINGS.floorNativeCpmPaise),
+    floorNativeCpcPaise: money(1).default(DEFAULT_SETTINGS.floorNativeCpcPaise),
     cpvViewSeconds: count(1, 60).default(DEFAULT_SETTINGS.cpvViewSeconds),
     viewabilityMinVisiblePercent: count(1, 100).default(
       DEFAULT_SETTINGS.viewabilityMinVisiblePercent,
@@ -42,6 +46,10 @@ export const businessSettingsSchema = z
     ),
     videoMaxDurationSeconds: count(VIDEO_RULES.minDurationSeconds, 300).default(
       VIDEO_RULES.defaultMaxDurationSeconds,
+    ),
+    /** Largest native image (main, square and logo), at most 500 KB (plan 14 N4). */
+    nativeImageMaxBytes: count(1_024, NATIVE_RULES.hardMaxBytes).default(
+      NATIVE_RULES.defaultMaxBytes,
     ),
     payoutThresholdPaise: money(0).default(DEFAULT_SETTINGS.payoutThresholdPaise),
     payoutDayOfMonth: count(1, 28).default(DEFAULT_SETTINGS.payoutDayOfMonth),
@@ -68,6 +76,14 @@ export const businessSettingsSchema = z
      * interests are still worked out and recorded on events for reports.
      */
     interestTargetingEnabled: z.boolean().default(true),
+    /**
+     * Native ads (NAT-01, NAT-02, plan 14 S7). Off: new native campaigns and native ad units
+     * cannot be made (create, duplicate, or a draft switched to native), and the ad server serves
+     * no native ads: native units answer "no ad" with their own no-fill behaviour, test cards
+     * included. Existing native campaigns, ads and units stay and can still be edited; they serve
+     * again as soon as the switch is back on. Nothing is billed while it is off.
+     */
+    nativeAdsEnabled: z.boolean().default(true),
   })
   .refine((value) => value.maxTopupPaise >= value.minTopupPaise, {
     path: ['maxTopupPaise'],

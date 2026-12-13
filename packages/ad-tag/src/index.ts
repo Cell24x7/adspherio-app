@@ -6,6 +6,7 @@
  * near the screen, shows it and reports events. Everything runs inside try/catch: the tag never
  * breaks the page. No dependencies; under 15 KB gzipped (CI checks).
  */
+import { showNative } from './native';
 import { showBanner, showNoFill, showVideo, type Answer } from './render';
 import { flushOnHide, setEventsEndpoint } from './track';
 import {
@@ -93,6 +94,7 @@ async function fill(el: HTMLElement, unit: string, site: string): Promise<void> 
   }
   log('answer', unit, answer.fill ? `${answer.kind ?? ''} ${answer.format ?? ''}` : answer.reason);
   if (!answer.fill) showNoFill(el, answer);
+  else if (answer.format === 'native' && answer.native) showNative(el, answer, answer.native);
   else if (answer.format === 'video' && answer.video) showVideo(el, answer, answer.video);
   else if (answer.banner) showBanner(el, answer, answer.banner);
   else showNoFill(el, { ...answer, fill: false });

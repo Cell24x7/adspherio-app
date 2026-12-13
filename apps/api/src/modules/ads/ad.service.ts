@@ -2,8 +2,8 @@
  * Advertiser ads inside a campaign (CRE-01..03; plan 06 A5–A7).
  * - In a draft campaign, ads stay drafts until the campaign is submitted.
  * - In a submitted campaign, a new or fixed ad goes to review at once (a video once it is ready).
- * - Edits to an approved ad's images, video, landing URL or category wait in `pendingChange`; the
- *   approved version keeps running until the change is approved.
+ * - Edits to an approved ad's images, video, native texts, landing URL or category wait in
+ *   `pendingChange`; the approved version keeps running until the change is approved.
  */
 import {
   AD_POLICY_VERSION,
@@ -14,11 +14,15 @@ import {
   ExperimentStopReason,
   addUtmTags,
   landingDomainOf,
+  nativeCtaLabel,
   type AdBannerInfo,
   type AdCreativeInfo,
   type AdInfo,
+  type AdNativeImageInfo,
+  type AdNativeInfo,
   type AdRequest,
   type AdVideoInfo,
+  type NativeCtaKey,
 } from '@adspherio/shared';
 import { Types, trusted } from 'mongoose';
 
@@ -38,11 +42,21 @@ import { notifyAdmins } from '@/modules/notifications/notification.service';
 import { getSettings } from '@/modules/settings/settings.service';
 import { UserModel } from '@/modules/users/user.model';
 
-import { existingFiles, resolveBanner, resolveVideo, type StoredBanner } from './ad.creative';
+import {
+  existingFiles,
+  existingNativeImages,
+  resolveBanner,
+  resolveNativeImage,
+  resolveVideo,
+  type StoredBanner,
+  type StoredNativeImage,
+} from './ad.creative';
 import { AdModel, type Ad } from './ad.model';
 
 export type AdDoc = Ad & { createdAt: Date; updatedAt: Date };
 type VideoDoc = NonNullable<Ad['video']>;
+type NativeDoc = NonNullable<Ad['native']>;
+type NativeImageDoc = NonNullable<NativeDoc['squareImage']>;
 interface BannerDoc {
   sizeKey: string;
   size: { width: number; height: number };
@@ -91,14 +105,42 @@ function videoInfo(video: VideoDoc | null | undefined): AdVideoInfo | null {
   };
 }
 
+function nativeImageInfo(image: NativeImageDoc): AdNativeImageInfo {
+  return {
+    key: image.file.key,
+    url: image.file.url ?? '',
+    mime: image.file.mime,
+    bytes: image.file.bytes,
+    width: image.size.width,
+    height: image.size.height,
+    smallUrl: image.small.url ?? '',
+  };
+}
+
+function nativeInfo(native: NativeDoc | null | undefined): AdNativeInfo | null {
+  if (!native) return null;
+  return {
+    headline: native.headline,
+    body: native.body,
+    brandName: native.brandName,
+    ctaKey: native.ctaKey,
+    ctaLabel: nativeCtaLabel(native.ctaKey),
+    image: nativeImageInfo(native.image),
+    squareImage: native.squareImage ? nativeImageInfo(native.squareImage) : null,
+    logo: nativeImageInfo(native.logo),
+  };
+}
+
 const creativeInfo = (source: {
   banners: BannerDoc[];
   video?: VideoDoc | null;
+  native?: NativeDoc | null;
   landingUrl: string;
   landingDomain: string;
 }): AdCreativeInfo => ({
   banners: source.banners.map(bannerInfo),
   video: videoInfo(source.video),
+  native: nativeInfo(source.native),
   landingUrl: source.landingUrl,
   landingDomain: source.landingDomain,
 });
@@ -177,9 +219,20 @@ export async function listAds(
 // Building the creative from a request
 // ---------------------------------------------------------------------------------------------
 
+interface StoredNative {
+  headline: string;
+  body: string;
+  brandName: string;
+  ctaKey: NativeCtaKey;
+  image: StoredNativeImage;
+  squareImage?: StoredNativeImage;
+  logo: StoredNativeImage;
+}
+
 interface BuiltCreative {
   banners: StoredBanner[];
   video?: Record<string, unknown>;
+  native?: StoredNative;
   /** Video file that the media job must process, if any. */
   newVideoKey?: string;
   landingUrl: string;
@@ -216,6 +269,49 @@ async function buildCreative(
     landingDomain: landingDomainOf(landingUrl),
     categorySlug: input.categorySlug,
   };
+
+  if (input.format === AdFormat.Native) {
+    // Native (NAT-01, plan 14 N2, N4): texts come checked from the schema; each image is checked,
+    // re-encoded and copied small, unless the ad already has it.
+    const images = existingNativeImages(ad);
+    const { native } = input;
+    const image = await resolveNativeImage(
+      'image',
+      native.imageKey,
+      advertiserId,
+      'native.imageKey',
+      images,
+    );
+    const squareImage = native.squareImageKey
+      ? await resolveNativeImage(
+          'squareImage',
+          native.squareImageKey,
+          advertiserId,
+          'native.squareImageKey',
+          images,
+        )
+      : undefined;
+    const logo = await resolveNativeImage(
+      'logo',
+      native.logoKey,
+      advertiserId,
+      'native.logoKey',
+      images,
+    );
+    return {
+      ...base,
+      banners: [],
+      native: {
+        headline: native.headline,
+        body: native.body,
+        brandName: native.brandName,
+        ctaKey: native.ctaKey,
+        image,
+        ...(squareImage ? { squareImage } : {}),
+        logo,
+      },
+    };
+  }
 
   if (input.format === AdFormat.Banner) {
     const banners: StoredBanner[] = [];
@@ -266,9 +362,19 @@ function creativeKey(source: {
     | { file: { key: string }; companionBanner?: { file: { key: string } } | null }
     | null
     | Record<string, unknown>;
+  native?: {
+    headline: string;
+    body: string;
+    brandName: string;
+    ctaKey: string;
+    image: { file: { key: string } };
+    squareImage?: { file: { key: string } } | null;
+    logo: { file: { key: string } };
+  } | null;
   landingUrl: string;
   categorySlug: string;
 }): string {
+  const native = source.native;
   const video = source.video as
     | { file: { key: string }; companionBanner?: { file: { key: string } } | null }
     | null
@@ -277,10 +383,25 @@ function creativeKey(source: {
     banners: source.banners.map((banner) => `${banner.sizeKey}:${banner.file.key}`).sort(),
     video: video?.file.key ?? null,
     companion: video?.companionBanner?.file.key ?? null,
+    native: native
+      ? [
+          native.headline,
+          native.body,
+          native.brandName,
+          native.ctaKey,
+          native.image.file.key,
+          native.squareImage?.file.key ?? null,
+          native.logo.file.key,
+        ]
+      : null,
     landingUrl: source.landingUrl,
     category: source.categorySlug,
   });
 }
+
+/** Banner and video ads have a description; a native ad's headline is its alt text (N2). */
+const altTextOf = (input: AdRequest): string | undefined =>
+  input.format === AdFormat.Native ? undefined : input.altText;
 
 const hasApproval = (status: AdStatus) =>
   status === AdStatus.Approved || status === AdStatus.Paused;
@@ -328,9 +449,10 @@ export async function createAd(
     format: input.format,
     banners: built.banners,
     ...(built.video ? { video: built.video } : {}),
+    ...(built.native ? { native: built.native } : {}),
     landingUrl: built.landingUrl,
     landingDomain: built.landingDomain,
-    ...(input.altText ? { altText: input.altText } : {}),
+    ...(altTextOf(input) ? { altText: altTextOf(input) } : {}),
     categorySlug: built.categorySlug,
     appendClickId: input.appendClickId,
     policyAcceptedAt: now,
@@ -374,12 +496,13 @@ export async function updateAd(
     throw conflict('This campaign has ended. Duplicate it to change its ads.');
 
   const built = await buildCreative(input, advertiserId, ad.campaignId.toString(), ad);
+  const altText = altTextOf(input);
   const direct = {
     name: input.name,
     appendClickId: input.appendClickId,
-    ...(input.altText ? { altText: input.altText } : {}),
+    ...(altText ? { altText } : {}),
   };
-  const unsetAlt: Record<string, 1> = input.altText ? {} : { altText: 1 };
+  const unsetAlt: Record<string, 1> = altText ? {} : { altText: 1 };
 
   if (hasApproval(ad.status)) {
     const changed = creativeKey(built) !== creativeKey({ ...ad, categorySlug: ad.categorySlug });
@@ -395,6 +518,7 @@ export async function updateAd(
       set.pendingChange = {
         banners: built.banners,
         ...(built.video ? { video: built.video } : {}),
+        ...(built.native ? { native: built.native } : {}),
         landingUrl: built.landingUrl,
         landingDomain: built.landingDomain,
         categorySlug: built.categorySlug,
@@ -440,6 +564,7 @@ export async function updateAd(
         ...direct,
         banners: built.banners,
         ...(built.video ? { video: built.video } : {}),
+        ...(built.native ? { native: built.native } : {}),
         landingUrl: built.landingUrl,
         landingDomain: built.landingDomain,
         categorySlug: built.categorySlug,
@@ -448,7 +573,12 @@ export async function updateAd(
         status,
         ...(toReview && ad.status !== AdStatus.PendingReview ? { submittedAt: now } : {}),
       },
-      $unset: { ...unsetAlt, review: 1, ...(built.video ? {} : { video: 1 }) },
+      $unset: {
+        ...unsetAlt,
+        review: 1,
+        ...(built.video ? {} : { video: 1 }),
+        ...(built.native ? {} : { native: 1 }),
+      },
       ...(status !== ad.status
         ? { $push: { statusHistory: { status, at: now, by: oid(advertiserId), reason: 'edited' } } }
         : {}),

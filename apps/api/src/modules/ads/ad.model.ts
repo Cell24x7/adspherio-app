@@ -1,4 +1,11 @@
-import { AdFormat, AdPausedBy, AdRejectionReason, AdStatus } from '@adspherio/shared';
+import {
+  AdFormat,
+  AdPausedBy,
+  AdRejectionReason,
+  AdStatus,
+  NATIVE_CTA_KEYS,
+  NATIVE_TEXT_LIMITS,
+} from '@adspherio/shared';
 import { Schema, model, type InferSchemaType, type Types } from 'mongoose';
 
 import { sizeSchema, statusChangeSchema, storedFileSchema } from '@/db/fields';
@@ -41,11 +48,47 @@ const videoCreativeSchema = new Schema(
   { _id: false },
 );
 
+/** A checked, re-encoded native image and its small copy for serving (plan 14 N4). */
+const nativeImageSchema = new Schema(
+  {
+    file: { type: storedFileSchema, required: true },
+    size: { type: sizeSchema, required: true },
+    /** 600×314 (main), 300×300 (square) or 96×96 (logo), under creatives/images/native/. */
+    small: { type: storedFileSchema, required: true },
+  },
+  { _id: false },
+);
+
+/** Native creative (NAT-01, plan 14 N2). The headline is the image's alt text. */
+const nativeCreativeSchema = new Schema(
+  {
+    headline: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: NATIVE_TEXT_LIMITS.headline.max * 2,
+    },
+    body: { type: String, required: true, trim: true, maxlength: NATIVE_TEXT_LIMITS.body.max * 2 },
+    brandName: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: NATIVE_TEXT_LIMITS.brandName.max * 2,
+    },
+    ctaKey: { type: String, enum: NATIVE_CTA_KEYS, required: true },
+    image: { type: nativeImageSchema, required: true },
+    squareImage: { type: nativeImageSchema },
+    logo: { type: nativeImageSchema, required: true },
+  },
+  { _id: false },
+);
+
 /** Creative edits to an approved ad, waiting for review (CRE-03, plan 06 A7). */
 const pendingChangeSchema = new Schema(
   {
     banners: { type: [bannerCreativeSchema], default: [] },
     video: { type: videoCreativeSchema },
+    native: { type: nativeCreativeSchema },
     landingUrl: { type: String, required: true, maxlength: 2_000 },
     landingDomain: { type: String, required: true, lowercase: true },
     categorySlug: { type: String, required: true },
@@ -55,8 +98,9 @@ const pendingChangeSchema = new Schema(
 );
 
 /**
- * One ad inside a campaign (CRE-01..03). A banner ad has one image per size; a video ad has the
- * video, its poster and an optional companion banner. Every ad is reviewed before it runs (REV-01).
+ * One ad inside a campaign (CRE-01..03, NAT-01). A banner ad has one image per size; a video ad
+ * has the video, its poster and an optional companion banner; a native ad has its texts, image,
+ * optional square image and logo. Every ad is reviewed before it runs (REV-01).
  */
 const adSchema = new Schema(
   {
@@ -66,6 +110,7 @@ const adSchema = new Schema(
     format: { type: String, enum: Object.values(AdFormat), required: true },
     banners: { type: [bannerCreativeSchema], default: [] },
     video: { type: videoCreativeSchema },
+    native: { type: nativeCreativeSchema },
     landingUrl: { type: String, required: true, maxlength: 2_000 },
     /** Landing URL host, for publisher domain blocks (PUB-05). */
     landingDomain: { type: String, required: true, lowercase: true },

@@ -23,8 +23,8 @@ export interface AdTokenPayload {
   t: number;
   /** First 12 characters of the visitor's IP hash. */
   h: string;
-  /** Format. */
-  f: 'banner' | 'video';
+  /** Format (a native card's token has `native`, and `z` = `native:<layout>`). */
+  f: 'banner' | 'video' | 'native';
   /** Kind: paid, house or test (house and test are never billed). */
   k: 'paid' | 'house' | 'test';
   /** Person key for the frequency cap (TGT-04). */

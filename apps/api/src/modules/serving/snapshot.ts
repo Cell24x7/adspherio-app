@@ -11,10 +11,14 @@ import {
   SiteStatus,
   interestsOfCategories,
   isInterestSlug,
+  nativeCtaLabel,
+  type AdFormat,
   type BusinessSettings,
   type DayPart,
   type FraudSettings,
   type InterestSlug,
+  type NativeLabel,
+  type NativeLayout,
 } from '@adspherio/shared';
 import { trusted } from 'mongoose';
 
@@ -51,15 +55,39 @@ export interface SnapSite {
   categoryInterests: InterestSlug[];
 }
 
+/** Native unit settings (plan 14 N7); `css` is the sanitised CSS (N8). */
+export interface SnapNativeUnit {
+  layout: NativeLayout;
+  count: number;
+  label: NativeLabel;
+  title: string | null;
+  css: string | null;
+}
+
 export interface SnapUnit {
   id: string;
   publicId: string;
   siteId: string;
-  format: 'banner' | 'video';
+  format: AdFormat;
   sizes: { width: number; height: number }[];
   noFill: { behavior: 'collapse' | 'blank' | 'fallback_html'; fallbackHtml: string | null };
   /** Hand-set interests (plan 14 I7): win over the site's; empty = the site's, or automatic. */
   interests: InterestSlug[];
+  /** Native units only (S1); null for banner and video units. */
+  native: SnapNativeUnit | null;
+}
+
+/** What a native card shows (plan 14 N2, N10). Image URLs are always our storage's. */
+export interface SnapNative {
+  headline: string;
+  body: string;
+  brandName: string;
+  ctaLabel: string;
+  /** 1200×628, its 600×314 copy, the square copy (300×300) and the logo copy (96×96). */
+  imageUrl: string;
+  imageSmallUrl: string;
+  squareUrl: string | null;
+  logoUrl: string;
 }
 
 export interface SnapBanner {
@@ -87,6 +115,8 @@ export interface SnapAd {
     ctaText: string | null;
     companion: SnapBanner | null;
   } | null;
+  /** Native ads only (S1). */
+  native: SnapNative | null;
 }
 
 /** A running A/B test of a campaign (ABT-02, plan 13 D6). */
@@ -100,7 +130,7 @@ export interface SnapExperiment {
 export interface SnapCampaign {
   id: string;
   advertiserId: string;
-  format: 'banner' | 'video';
+  format: AdFormat;
   pricingModel: 'cpm' | 'cpc' | 'cpv';
   bidPaise: number;
   dailyBudgetPaise: number;
@@ -263,6 +293,15 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
         fallbackHtml: unit.noFill?.fallbackHtml ?? null,
       },
       interests: interestList(unit.interests),
+      native: unit.native
+        ? {
+            layout: unit.native.layout,
+            count: unit.native.count,
+            label: unit.native.label,
+            title: unit.native.title ?? null,
+            css: unit.native.css ?? null,
+          }
+        : null,
     });
   }
 
@@ -274,6 +313,8 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
   for (const ad of ads) {
     const video = ad.video;
     if (ad.format === 'video' && (!video || video.processing !== 'ready')) continue;
+    const native = ad.native;
+    if (ad.format === 'native' && !native?.image.small.url) continue;
     const snap: SnapAd = {
       id: ad._id.toString(),
       categorySlug: ad.categorySlug,
@@ -294,6 +335,19 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
             companion: video.companionBanner ? toBanner(video.companionBanner) : null,
           }
         : null,
+      native:
+        ad.format === 'native' && native
+          ? {
+              headline: native.headline,
+              body: native.body,
+              brandName: native.brandName,
+              ctaLabel: nativeCtaLabel(native.ctaKey),
+              imageUrl: native.image.file.url ?? '',
+              imageSmallUrl: native.image.small.url ?? '',
+              squareUrl: native.squareImage?.small.url ?? null,
+              logoUrl: native.logo.small.url ?? '',
+            }
+          : null,
     };
     const key = ad.campaignId.toString();
     adsByCampaign.set(key, [...(adsByCampaign.get(key) ?? []), snap]);

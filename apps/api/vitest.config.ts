@@ -8,7 +8,7 @@ const testEnv = parseEnv(readFileSync(new URL('./.env.test', import.meta.url), '
 
 /**
  * Test files run in parallel. The ad server tests empty their Redis database between tests, so
- * each of them gets a database of its own (db 2 to 7); the other files use db 1.
+ * each of them gets a database of its own (db 2 to 8); the other files use db 1.
  */
 const redisDb = (db: number) =>
   `${(testEnv.REDIS_URL ?? 'redis://localhost:6379').replace(/\/\d*$/, '')}/${String(db)}`;
@@ -19,6 +19,7 @@ const OWN_REDIS = {
   'test/moneyout.test.ts': 5,
   'test/experiments.test.ts': 6,
   'test/interests.test.ts': 7,
+  'test/native.test.ts': 8,
 } as const;
 
 export default defineConfig({

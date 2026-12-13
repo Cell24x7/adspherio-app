@@ -118,8 +118,8 @@ interface FieldContextValue {
 const FieldContext = createContext<FieldContextValue | null>(null);
 
 /** One controlled field: `render={({ field }) => <Input {...field} />}`. */
-export function FormField<T extends FieldValues, N extends FieldPath<T>>(
-  props: ControllerProps<T, N>,
+export function FormField<T extends FieldValues, N extends FieldPath<T>, O = T>(
+  props: ControllerProps<T, N, O>,
 ) {
   const id = useId();
   return (

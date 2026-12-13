@@ -4,8 +4,8 @@
  *
  * Creates:
  * - 2 advertisers and 2 publishers (one active and one waiting for approval of each)
- * - publisher sites and ad units
- * - campaigns with banner and video ads
+ * - publisher sites and ad units (banner, video and an in-feed native unit per live site)
+ * - campaigns with banner, video and native ads
  * - a wallet with ledger entries
  * - 8 metro cities
  * - 7 days of events, with matching hourly and daily stats and publisher earnings
@@ -26,6 +26,8 @@ import {
   EventType,
   InvalidTrafficReason,
   LedgerEntryType,
+  NativeLabel,
+  NativeLayout,
   NoFillBehavior,
   PaymentStatus,
   PlacementLabel,
@@ -419,6 +421,22 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
         noFill: { behavior: NoFillBehavior.Collapse },
         status: AdUnitStatus.Active,
       },
+      {
+        siteId: site._id,
+        publisherId: publisher!._id,
+        publicId: publicId(),
+        name: `${site.name} – In-feed native`,
+        format: AdFormat.Native,
+        placement: PlacementLabel.InContent,
+        noFill: { behavior: NoFillBehavior.Collapse },
+        native: {
+          layout: NativeLayout.InFeed,
+          count: 2,
+          label: NativeLabel.Sponsored,
+          css: '.adsp-card{border-bottom:1px solid #e2e8f0;padding:0 0 12px}',
+        },
+        status: AdUnitStatus.Active,
+      },
     ]),
   );
 
@@ -429,7 +447,7 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
     { status: CampaignStatus.PendingReview, at },
     { status: CampaignStatus.Active, at },
   ];
-  const [bannerCampaign, videoCampaign] = await CampaignModel.create([
+  const [bannerCampaign, videoCampaign, , nativeCampaign] = await CampaignModel.create([
     {
       advertiserId: advertiser!._id,
       name: 'Diwali Sale – Banners',
@@ -494,6 +512,27 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
       placement: { type: PlacementType.All },
       status: CampaignStatus.Draft,
       statusHistory: [{ status: CampaignStatus.Draft, at: now }],
+    },
+    {
+      advertiserId: advertiser!._id,
+      name: 'Festive Offers – Native',
+      format: AdFormat.Native,
+      pricingModel: PricingModel.Cpc,
+      bidPaise: 400,
+      totalBudgetPaise: 2_00_000,
+      dailyBudgetPaise: 20_000,
+      pacing: DeliveryPacing.Even,
+      schedule: { startAt: start },
+      placement: { type: PlacementType.All },
+      targeting: {
+        geoInclude: [{ level: 'country', code: 'IN', label: 'India' }],
+        devices: [],
+        os: [],
+        languages: [],
+      },
+      status: CampaignStatus.Active,
+      statusHistory: live(start),
+      submittedAt: start,
     },
   ]);
 
@@ -576,6 +615,60 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
       submittedAt: start,
     },
   ]);
+  // Native ads (NAT-01): two ads, so a two-card unit shows both.
+  const nativeImage = (name: string, width: number, height: number, small: string) => ({
+    file: demoFile(name, name.endsWith('.png') ? 'image/png' : 'image/jpeg', 40_000),
+    size: { width, height },
+    small: demoFile(small, small.endsWith('.png') ? 'image/png' : 'image/jpeg', 12_000),
+  });
+  const logo = nativeImage('native-logo-256.png', 256, 256, 'native-logo-96.png');
+  const nativeAds = await AdModel.create([
+    {
+      campaignId: nativeCampaign!._id,
+      advertiserId: advertiser!._id,
+      name: 'Silk sarees – native',
+      format: AdFormat.Native,
+      native: {
+        headline: 'Silk sarees for the festive season',
+        body: 'Hand-woven Banarasi and Kanjivaram sarees, up to 40% off. Free delivery across India.',
+        brandName: 'Shree Fashion',
+        ctaKey: 'shop_now',
+        image: nativeImage('native-silk-1200x628.jpg', 1200, 628, 'native-silk-600x314.jpg'),
+        squareImage: nativeImage('native-silk-600x600.jpg', 600, 600, 'native-silk-300x300.jpg'),
+        logo,
+      },
+      landingUrl: 'https://shreefashion.example/sarees?utm_source=adspherio',
+      landingDomain: 'shreefashion.example',
+      categorySlug: 'fashion',
+      policyAcceptedAt: start,
+      policyVersion: AD_POLICY_VERSION,
+      status: AdStatus.Approved,
+      statusHistory: adStatusHistory(start),
+      submittedAt: start,
+    },
+    {
+      campaignId: nativeCampaign!._id,
+      advertiserId: advertiser!._id,
+      name: 'Diwali gift box – native',
+      format: AdFormat.Native,
+      native: {
+        headline: 'A Diwali gift box they will remember',
+        body: 'Handmade diyas, dry fruits and sweets in one box. Order by 25 October for Diwali delivery.',
+        brandName: 'Shree Fashion',
+        ctaKey: 'order_now',
+        image: nativeImage('native-diya-1200x628.jpg', 1200, 628, 'native-diya-600x314.jpg'),
+        logo,
+      },
+      landingUrl: 'https://shreefashion.example/diwali-gifts?utm_source=adspherio',
+      landingDomain: 'shreefashion.example',
+      categorySlug: 'fashion',
+      policyAcceptedAt: start,
+      policyVersion: AD_POLICY_VERSION,
+      status: AdStatus.Approved,
+      statusHistory: adStatusHistory(start),
+      submittedAt: start,
+    },
+  ]);
   // No `review` block: demo ads have no reviewing admin (the status history shows the approval).
 
   // --- Traffic: events plus matching hourly / daily stats and earnings ---
@@ -588,6 +681,7 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
   };
   const cpmCost = cpmBidToMicrosPerImpression(paise(bannerCampaign!.bidPaise!));
   const cpvCost = bidToMicrosPerEvent(paise(videoCampaign!.bidPaise!));
+  const cpcCost = bidToMicrosPerEvent(paise(nativeCampaign!.bidPaise!));
   const expiresAfterMs = DEFAULT_SETTINGS.rawEventRetentionDays * DAY_MS;
 
   const events: Record<string, unknown>[] = [];
@@ -608,12 +702,13 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
     const traffic = istHourOfDay >= 1 && istHourOfDay <= 6 ? 0.25 : 1;
     for (const unit of adUnits) {
       const isVideo = unit.format === AdFormat.Video;
-      const ad = isVideo ? videoAd! : bannerAd!;
-      const campaign = isVideo ? videoCampaign! : bannerCampaign!;
+      const isNative = unit.format === AdFormat.Native;
+      const campaign = isVideo ? videoCampaign! : isNative ? nativeCampaign! : bannerCampaign!;
       const site = liveSites.find((item) => item._id.equals(unit.siteId))!;
       const impressions = random.int(0, Math.round((isVideo ? 3 : 6) * traffic));
       for (let i = 0; i < impressions; i++) {
         const at = new Date(hourStart + random.int(0, HOUR_MS - 1));
+        const ad = isVideo ? videoAd! : isNative ? random.pick(nativeAds) : bannerAd!;
         const city = random.pick(DEMO_CITIES);
         const device = random.pick(devices);
         const os = random.pick(osFor[device]);
@@ -685,11 +780,12 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
             if (!invalid) metrics.videoViews = 1;
           }
         } else if (random.chance(0.8)) {
-          push(EventType.Viewable, 1_000, cpmCost);
+          // Native is CPC here: its viewable impressions are free.
+          push(EventType.Viewable, 1_000, isNative ? 0 : cpmCost);
           if (!invalid) metrics.viewableImpressions = 1;
         }
-        if (random.chance(isVideo ? 0.02 : 0.015)) {
-          push(EventType.Click, random.int(2_000, 20_000));
+        if (random.chance(isVideo ? 0.02 : isNative ? 0.03 : 0.015)) {
+          push(EventType.Click, random.int(2_000, 20_000), isNative ? cpcCost : 0);
           if (invalid) metrics.invalidClicks = 1;
           else metrics.clicks = 1;
         }
@@ -879,8 +975,8 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
     users: 4,
     sites: sites.length,
     adUnits: adUnits.length,
-    campaigns: 3,
-    ads: 2,
+    campaigns: 4,
+    ads: 4,
     events: events.length,
     statsHourly: hourly.size,
     statsDaily: daily.size,

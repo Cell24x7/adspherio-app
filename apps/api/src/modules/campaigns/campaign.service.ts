@@ -3,6 +3,7 @@
  * Campaigns of other advertisers are reported as not found.
  */
 import {
+  AdFormat,
   AdStatus,
   CampaignStatus,
   ConversionGoalStatus,
@@ -312,6 +313,21 @@ export async function listCampaigns(
 // Checks
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Native ads switched off (plan 14 S7): no new native campaigns, and no draft turned native.
+ * Existing native campaigns can still be edited (they do not serve while the switch is off).
+ */
+export async function assertNativeAllowed(
+  format: Campaign['format'],
+  path = 'basics.format',
+): Promise<void> {
+  if (format !== AdFormat.Native) return;
+  if (!(await getSettings('business')).nativeAdsEnabled)
+    throw badRequest('Native ads are not available right now', [
+      { path, message: 'Choose banner or video' },
+    ]);
+}
+
 async function assertBid(input: {
   format: Campaign['format'];
   pricingModel: Campaign['pricingModel'];
@@ -549,6 +565,7 @@ export async function createCampaign(
   ctx: RequestContext,
   now = new Date(),
 ): Promise<CampaignInfo> {
+  await assertNativeAllowed(basics.format);
   await assertBid(basics);
   const campaign = await CampaignModel.create({
     advertiserId: oid(advertiserId),
@@ -592,6 +609,7 @@ export async function updateCampaign(
         'The format and pricing cannot change after submitting. Duplicate the campaign instead.',
         [{ path: 'basics.format', message: 'Fixed after submit' }],
       );
+    if (basics.format !== campaign.format) await assertNativeAllowed(basics.format);
     await assertBid(basics);
     if (basics.format !== campaign.format) {
       const ads = await AdModel.countDocuments({
@@ -886,6 +904,7 @@ export async function duplicateCampaign(
   now = new Date(),
 ): Promise<CampaignInfo> {
   const source = await ownCampaign(advertiserId, campaignId);
+  await assertNativeAllowed(source.format, 'format');
   const startAt =
     source.schedule.startAt && source.schedule.startAt > now ? source.schedule.startAt : undefined;
   const endAt =
@@ -921,6 +940,7 @@ export async function duplicateCampaign(
         format: ad.format,
         banners: ad.banners,
         ...(ad.video ? { video: ad.video } : {}),
+        ...(ad.native ? { native: ad.native } : {}),
         landingUrl: ad.landingUrl,
         landingDomain: ad.landingDomain,
         ...(ad.altText ? { altText: ad.altText } : {}),

@@ -172,6 +172,7 @@ export function eligibleAds(
     if (snapshot.blockedDomains.has(ad.landingDomain.toLowerCase())) return false;
     if (!brandSafetyCheck(site, campaign, ad, snapshot.sensitiveCategories).allowed) return false;
     if (unit.format === 'video') return ad.video !== null && Boolean(ad.video.url);
+    if (unit.format === 'native') return ad.native !== null && Boolean(ad.native.imageSmallUrl);
     return fittingBanners(ad, unit, slotWidth).length > 0;
   });
 }

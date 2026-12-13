@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
-/** Ad formats. Native and interstitial are added in Phase 2. */
+/** Ad formats. Native came in M12 (NAT-01); interstitial comes with the app SDK. */
 export const AdFormat = {
   Banner: 'banner',
   Video: 'video',
+  Native: 'native',
 } as const;
 export type AdFormat = (typeof AdFormat)[keyof typeof AdFormat];
 export const AdFormatSchema = z.enum(AdFormat);
@@ -21,9 +22,10 @@ export const PricingModelSchema = z.enum(PricingModel);
 export const PRICING_MODELS_BY_FORMAT = {
   [AdFormat.Banner]: [PricingModel.Cpm, PricingModel.Cpc],
   [AdFormat.Video]: [PricingModel.Cpm, PricingModel.Cpv],
+  [AdFormat.Native]: [PricingModel.Cpm, PricingModel.Cpc],
 } as const satisfies Record<AdFormat, readonly PricingModel[]>;
 
-/** True when `model` can be used with `format` (banner: CPM/CPC, video: CPM/CPV). */
+/** True when `model` can be used with `format` (banner, native: CPM/CPC; video: CPM/CPV). */
 export function isPricingModelAllowed(format: AdFormat, model: PricingModel): boolean {
   return (PRICING_MODELS_BY_FORMAT[format] as readonly PricingModel[]).includes(model);
 }
