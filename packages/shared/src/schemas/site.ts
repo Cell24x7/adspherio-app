@@ -172,6 +172,7 @@ export const nativeUnitConfigSchema = z
         (value) => !/[<>\u0000-\u001F\u007F]/.test(value),
         'Remove < > and control characters',
       )
+      .nullable()
       .optional(),
     css: z
       .string()
@@ -181,6 +182,7 @@ export const nativeUnitConfigSchema = z
         for (const message of result.errors) ctx.addIssue({ code: 'custom', message });
         return result.errors.length > 0 ? z.NEVER : result.css;
       })
+      .nullable()
       .optional(),
   })
   .transform((value) => ({
@@ -200,12 +202,14 @@ export type NativeUnitConfig = z.output<typeof nativeUnitConfigSchema>;
 /**
  * Video unit settings (VST-01, plan 14 V1). Outstream units need none (left out = outstream).
  * In-stream units get a position, the skip time (null = cannot be skipped) and the longest ad;
+ * null in the other fields means "not given", so the schema accepts its own output (the web form
+ * sends parsed values);
  * the defaults are pre-roll, skip after 5 s and 30 s. Only in-stream units take those three.
  */
 export const videoUnitConfigSchema = z
   .strictObject({
     placement: VideoPlacementSchema,
-    position: InstreamPositionSchema.optional(),
+    position: InstreamPositionSchema.nullable().optional(),
     skipAfterSeconds: z
       .number()
       .int()
@@ -227,14 +231,15 @@ export const videoUnitConfigSchema = z
         INSTREAM_RULES.maxMaxDurationSeconds,
         `At most ${String(INSTREAM_RULES.maxMaxDurationSeconds)} seconds`,
       )
+      .nullable()
       .optional(),
   })
   .refine(
     (value) =>
       value.placement === VideoPlacement.Instream ||
-      (value.position === undefined &&
-        value.skipAfterSeconds === undefined &&
-        value.maxDurationSeconds === undefined),
+      ([value.position, value.skipAfterSeconds, value.maxDurationSeconds] as unknown[]).every(
+        (field) => field === undefined || field === null,
+      ),
     { path: ['placement'], message: 'Only in-stream units have a position, skip and length' },
   )
   .transform((value) =>

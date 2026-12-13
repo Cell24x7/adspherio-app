@@ -220,17 +220,17 @@ Revisit with the mobile SDK (M13), where an app can report its own installs and 
 
 ### NAT-01 · Native creative · M
 
-- [ ] `AdFormat.Native`: headline (≤ 50 characters), body (≤ 120), brand name, image 1200×628 (and optional 1:1), logo, call-to-action label from a fixed list
-- [ ] Pricing models CPM and CPC; floor prices in settings
-- [ ] Review screen shows the native preview; brand safety and policy checks as for banners
+- [x] `AdFormat.Native`: headline (≤ 50 characters), body (≤ 120), brand name, image 1200×628 (and optional 1:1), logo, call-to-action label from a fixed list
+- [x] Pricing models CPM and CPC; floor prices in settings
+- [x] Review screen shows the native preview; brand safety and policy checks as for banners
 
 **Done when:** an advertiser can upload a native ad and an admin can approve it.
 
 ### NAT-02 · Native ad units and rendering on websites · M · Needs: NAT-01
 
-- [ ] Publisher creates a native unit: layout (`in_feed`, `content_recommendation`, `side_card`), number of ads (1–4), optional CSS overrides (sanitised)
-- [ ] The tag reads the host page's font, text colour and link colour and renders the ad with a clear "Ad" / "Sponsored" label (required)
-- [ ] Viewability, click and fraud rules as for banners
+- [x] Publisher creates a native unit: layout (`in_feed`, `content_recommendation`, `side_card`), number of ads (1–4), optional CSS overrides (sanitised)
+- [x] The tag reads the host page's font, text colour and link colour and renders the ad with a clear "Ad" / "Sponsored" label (required)
+- [x] Viewability, click and fraud rules as for banners
 
 **Done when:** a native unit on the demo site blends in, shows the label, and counts views and clicks.
 
@@ -240,17 +240,17 @@ Revisit with the mobile SDK (M13), where an app can report its own installs and 
 
 ### INT-01 · Interest list and page topics · M
 
-- [ ] Fixed interest list in shared code (from the PDF: sports, fashion, tech, food and more; about 25 in total), mapped from site categories
-- [ ] Page topic: the tag sends the page's title, meta description and keywords; the ad server maps them to interests with a keyword dictionary (English and Hindi), cached per URL for 24 hours
-- [ ] Publishers can set interests per site or ad unit by hand, which wins over the automatic match
-- [ ] No profile of the person is ever built or stored
+- [x] Fixed interest list in shared code (from the PDF: sports, fashion, tech, food and more; about 25 in total), mapped from site categories
+- [x] Page topic: the tag sends the page's title, meta description and keywords; the ad server maps them to interests with a keyword dictionary (English and Hindi), cached per URL for 24 hours
+- [x] Publishers can set interests per site or ad unit by hand, which wins over the automatic match
+- [x] No profile of the person is ever built or stored
 
 **Done when:** a cricket article on the demo site is matched to "Sports" and a recipe page to "Food".
 
 ### INT-02 · Interest targeting in campaigns · S · Needs: INT-01
 
-- [ ] Wizard step "Interests" (optional, include only); estimated reach takes it into account
-- [ ] Ad server eligibility check; reports break down by interest
+- [x] Wizard step "Interests" (optional, include only); estimated reach takes it into account
+- [x] Ad server eligibility check; reports break down by interest
 
 **Done when:** a campaign targeting Sports shows only on pages matched to Sports.
 
@@ -260,17 +260,17 @@ Revisit with the mobile SDK (M13), where an app can report its own installs and 
 
 ### VST-01 · VAST endpoint · M
 
-- [ ] `GET /ad-server/vast?unit=…` returns VAST 4.2 XML (and VAST 3 on request) with the media file, impression, quartile, click and skip tracking URLs
-- [ ] New ad unit type `video_instream` with position (`pre_roll`, `mid_roll`), skippable after N seconds, max duration
-- [ ] Same targeting, budget, frequency cap and fraud checks; viewable impression = the VAST impression plus 2 seconds of play
-- [ ] Empty VAST when there is no ad
+- [x] `GET /ad-server/vast?unit=…` returns VAST 4.2 XML (and VAST 3 on request) with the media file, impression, quartile, click and skip tracking URLs
+- [x] New ad unit type `video_instream` with position (`pre_roll`, `mid_roll`), skippable after N seconds, max duration
+- [x] Same targeting, budget, frequency cap and fraud checks; viewable impression = the VAST impression plus 2 seconds of play
+- [x] Empty VAST when there is no ad
 
 **Done when:** the IAB VAST validator accepts the response and a Video.js + IMA test page plays the ad and counts the events.
 
 ### VST-02 · Instream setup and help · S · Needs: VST-01
 
-- [ ] Publisher screen shows the VAST tag URL and copy-paste examples for Video.js, JW Player and Google IMA
-- [ ] Reports split instream from outstream video
+- [x] Publisher screen shows the VAST tag URL and copy-paste examples for Video.js, JW Player and Google IMA
+- [x] Reports split instream from outstream video
 
 **Done when:** following the help page, a new player plays Adspherio ads.
 
@@ -439,8 +439,8 @@ Behind the feature flag `SOCIAL_ADS_ENABLED` until Meta and Google approve the a
 
 ### WEB-01 · Ship features on the public site · S (per feature)
 
-- [ ] Move each shipped feature from "Coming soon" to its page (formats, targeting, reports, publishers → apps, advertisers → AI and A/B). M10 done: reports page, conversions and email reports; M11 done: A/B testing on the advertisers page
-- [ ] New help pages: conversion setup, VAST setup, Android and iOS install guides. M10 done: conversion setup (`/help/conversion-tracking`)
+- [ ] Move each shipped feature from "Coming soon" to its page (formats, targeting, reports, publishers → apps, advertisers → AI and A/B). M10 done: reports page, conversions and email reports; M11 done: A/B testing on the advertisers page; M12 done: native, in-stream video and interests on the formats and targeting pages
+- [ ] New help pages: conversion setup, VAST setup, Android and iOS install guides. M10 done: conversion setup (`/help/conversion-tracking`); M12 done: `/help/vast-setup`, `/help/native-ads`
 - [ ] Site facts updated (new floors, formats, SDK sizes); website quality checks stay green
 
 **Done when:** every shipped Phase 2 feature is described on the site and nothing unshipped is shown as available.

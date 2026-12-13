@@ -404,4 +404,27 @@ describe('native unit settings (N7)', () => {
       }).success,
     ).toBe(false);
   });
+
+  it('accepts its own output again (the web form sends parsed values)', () => {
+    for (const input of [
+      { ...unit, native: { layout: 'in_feed' } },
+      { ...unit, native: { layout: 'content_recommendation', title: 'You may like' } },
+      { ...unit, format: 'video', video: { placement: 'outstream' } },
+      { ...unit, format: 'video', video: { placement: 'instream' } },
+      { ...unit, format: 'video', video: { placement: 'instream', skipAfterSeconds: null } },
+    ]) {
+      const once = adUnitRequestSchema.parse(input);
+      const twice = adUnitRequestSchema.safeParse(once);
+      expect(twice.success, JSON.stringify(input)).toBe(true);
+      expect(twice.data).toEqual(once);
+    }
+    // Outstream units still refuse in-stream values.
+    expect(
+      adUnitRequestSchema.safeParse({
+        ...unit,
+        format: 'video',
+        video: { placement: 'outstream', position: 'pre_roll' },
+      }).success,
+    ).toBe(false);
+  });
 });

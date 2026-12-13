@@ -159,7 +159,11 @@ export function FileUpload({
           type="file"
           className="sr-only"
           accept={rule.allowedMimeTypes.join(',')}
-          aria-describedby={describedBy}
+          aria-describedby={
+            [describedBy, state.step === 'error' ? `${inputId}-error` : null]
+              .filter(Boolean)
+              .join(' ') || undefined
+          }
           disabled={disabled || busy}
           onChange={(event) => {
             const file = event.target.files?.[0];
@@ -197,7 +201,7 @@ export function FileUpload({
           role="alert"
           className="flex items-center justify-between gap-2 rounded-control bg-error/10 px-3 py-2 text-sm text-error"
         >
-          <span>{state.message}</span>
+          <span id={`${inputId}-error`}>{state.message}</span>
           {state.file ? (
             <Button
               type="button"

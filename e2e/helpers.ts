@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { expect, type Page } from '@playwright/test';
+import { expect, type Browser, type Page } from '@playwright/test';
 import { MongoClient, type Db } from 'mongodb';
 import { Secret, TOTP } from 'otpauth';
 
@@ -160,7 +160,7 @@ export async function countEmails(to: string, subject: RegExp): Promise<number> 
 const API_DIR = fileURLToPath(new URL('../apps/api/', import.meta.url));
 
 /** Runs a few lines of the API's own code with tsx in apps/api (its .env, local Redis). */
-async function runApiCode(lines: string[]): Promise<void> {
+export async function runApiCode(lines: string[]): Promise<void> {
   await promisify(execFile)(
     'pnpm',
     ['exec', 'tsx', '--env-file-if-exists=.env', '--input-type=module', '--eval', lines.join('\n')],
@@ -227,4 +227,170 @@ export async function eventually<T>(
     await sleep(2_000);
   }
   throw new Error(`Timed out waiting for ${what}`);
+}
+
+/** The local ad server (tag, /ad/v1/request, VAST). */
+export const AD_SERVER = process.env.E2E_AD_SERVER_URL ?? 'http://localhost:4000';
+
+/** A real visitor, not an automated one: the tag and the ad server drop automated traffic. */
+export const VISITOR_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+/** The fields of a signed ad token the tests read (apps/api/src/modules/serving/token.ts). */
+export interface AdToken {
+  /** Impression id. */
+  i: string;
+  /** Campaign, ad, unit, site, publisher, advertiser ids (empty for test ads). */
+  c: string;
+  a: string;
+  u: string;
+  s: string;
+  p: string;
+  v: string;
+  m: 'cpm' | 'cpc' | 'cpv';
+  b: number;
+  /** Issued at (ms). */
+  t: number;
+  /** First 12 characters of the visitor's keyed IP hash. */
+  h: string;
+  f: 'banner' | 'video' | 'native';
+  k: 'paid' | 'house' | 'test';
+  q: string;
+  /** 1 when the visitor's IP is one the publisher logged in from (self-traffic). */
+  o?: 1;
+  z?: string;
+  /** Interest of the page (plan 14 I10). */
+  n?: string;
+  /** Own lifetime in seconds (VAST). */
+  l?: number;
+}
+
+/** The payload of a signed ad token (base64url JSON before the dot; the signature is not checked). */
+export function decodeAdToken(token: string): AdToken {
+  const [body] = token.split('.');
+  return JSON.parse(Buffer.from(body ?? '', 'base64url').toString('utf8')) as AdToken;
+}
+
+/**
+ * Locally the visitor and the publisher share one IP, and ads served to the publisher's own login
+ * IPs are self-traffic (FRD-04): move the publisher's logins elsewhere and tell the ad server to
+ * rebuild its snapshot (it reads the login IPs from it).
+ */
+export async function moveLoginsAway(userId: unknown): Promise<void> {
+  await (
+    await db()
+  )
+    .collection('sessions')
+    .updateMany({ userId }, { $set: { ipHash: 'e2e-elsewhere' } });
+  await signalServingChanged();
+}
+
+/**
+ * Publishes the "serving data changed" signal the API's models send on every write
+ * (serving/changes.ts), so the ad server rebuilds its snapshot now rather than within 30 s.
+ */
+export async function signalServingChanged(): Promise<void> {
+  await runApiCode([
+    "import { getRedis, closeRedis } from '@/lib/redis';",
+    "import { SERVING_CHANNEL } from '@/modules/serving/changes';",
+    'await getRedis().publish(SERVING_CHANNEL, String(Date.now()));',
+    'await closeRedis();',
+  ]);
+}
+
+/** A PNG of the given size, drawn by the browser: a colour with a short centred text. */
+export async function imagePng(
+  browser: Browser,
+  width: number,
+  height: number,
+  colour: string,
+  text = '',
+): Promise<Buffer> {
+  const page = await browser.newPage({
+    viewport: { width: Math.max(width + 50, 400), height: Math.max(height + 50, 300) },
+  });
+  await page.setContent(
+    `<div id="b" style="width:${String(width)}px;height:${String(height)}px;background:${colour};` +
+      `display:flex;align-items:center;justify-content:center;color:#fff;` +
+      `font:700 ${String(Math.round(height / 6))}px system-ui">${text}</div>`,
+  );
+  const buffer = await page.locator('#b').screenshot();
+  await page.close();
+  return buffer;
+}
+
+/** The plan 14 S7 switches on the admin settings page ("New features"). */
+export const FEATURE_SWITCHES = {
+  nativeAdsEnabled: 'Native ads',
+  interestTargetingEnabled: 'Interest targeting',
+  instreamVideoEnabled: 'Video in publishers’ players (in-stream)',
+} as const;
+export type FeatureSwitch = keyof typeof FEATURE_SWITCHES;
+
+/**
+ * Turns a plan 14 switch on or off on the admin settings page (the admin must be logged in).
+ * Settings are cached for up to 30 s in each process, and the ad server's snapshot for 30 s more.
+ */
+export async function setFeatureSwitch(page: Page, key: FeatureSwitch, on: boolean) {
+  await page.goto('/admin/settings');
+  const toggle = page.getByRole('switch', { name: FEATURE_SWITCHES[key], exact: true });
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute('aria-checked')) === String(on)) return;
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', String(on));
+  await page
+    .getByPlaceholder('Why are you changing this? (optional)')
+    .fill(`E2E: ${key} ${on ? 'on' : 'off'}`);
+  await page.getByRole('button', { name: 'Save changes' }).first().click();
+  await expect(page.getByText('Settings saved')).toBeVisible();
+}
+
+/**
+ * Safety net for afterAll: a switch a failed step left off is turned on again in the local
+ * database (the settings cache clears itself within 30 s).
+ */
+export async function restoreFeatureSwitch(key: FeatureSwitch): Promise<boolean> {
+  const settings = (await db()).collection<{ _id: string; values: Record<string, unknown> }>(
+    'settings',
+  );
+  const result = await settings.updateOne(
+    { _id: 'business', [`values.${key}`]: false },
+    { $set: { [`values.${key}`]: true, updatedAt: new Date() } },
+  );
+  return result.modifiedCount === 1;
+}
+
+/** The current value of a business setting switch (missing = the default, on). */
+export async function featureSwitchOn(key: FeatureSwitch): Promise<boolean> {
+  const row = await (
+    await db()
+  )
+    .collection<{ _id: string; values: Record<string, unknown> }>('settings')
+    .findOne({ _id: 'business' });
+  return row?.values[key] !== false;
+}
+
+/**
+ * Reruns (E2E_RUN): the campaign (and the ad units) an earlier run paused and archived in its
+ * afterAll run again, so its later steps can be repeated, and the ad server is told to rebuild its
+ * snapshot. Local data only; returns the campaign as it is now.
+ */
+export async function resumeForRerun(name: string, unitNames: string[] = []) {
+  const database = await db();
+  const campaigns = database.collection('campaigns');
+  if (process.env.E2E_RUN) {
+    const now = new Date();
+    const resumed = await campaigns.updateOne(
+      { name, status: 'paused' },
+      { $set: { status: 'active', updatedAt: now } },
+    );
+    const units = await database
+      .collection('adUnits')
+      .updateMany(
+        { name: { $in: unitNames }, status: 'archived' },
+        { $set: { status: 'active', updatedAt: now } },
+      );
+    if (resumed.modifiedCount + units.modifiedCount > 0) await signalServingChanged();
+  }
+  return campaigns.findOne({ name });
 }
