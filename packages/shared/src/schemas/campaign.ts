@@ -339,10 +339,9 @@ export interface CampaignLimits {
   instreamVideoEnabled: boolean;
   /**
    * False while interest targeting is switched off (plan 14 S7): campaigns cannot save a new
-   * interest list, and campaigns that list interests do not serve. The API always sends it;
-   * optional only for clients written before it (missing = on).
+   * interest list, and campaigns that list interests do not serve.
    */
-  interestTargetingEnabled?: boolean;
+  interestTargetingEnabled: boolean;
   skipAfterSeconds: number;
   cpvViewSeconds: number;
   adPolicyVersion: string;

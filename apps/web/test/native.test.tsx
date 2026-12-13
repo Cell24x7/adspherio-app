@@ -1,11 +1,24 @@
 /** Plan 14 batch 4: native ads in the ad editor, the previews, ad review and the unit dialog. */
-import type { AdInfo, AdNativeInfo, AdUnitInfo } from '@adspherio/shared';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import {
+  sanitiseNativeCss,
+  type AdInfo,
+  type AdNativeInfo,
+  type AdUnitInfo,
+} from '@adspherio/shared';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resetSessionForTests } from '@/lib/auth/session';
-import { checkNativeImage, nativeLength, nativeSizeProblem } from '@/lib/native';
+import {
+  NATIVE_CSS_EXAMPLE,
+  checkNativeImage,
+  nativeLength,
+  nativeSizeProblem,
+} from '@/lib/native';
 import { queryClient } from '@/lib/queryClient';
 import { AdEditor } from '@/pages/campaigns/AdEditor';
 import { NativePreview } from '@/pages/campaigns/NativePreview';
@@ -111,6 +124,34 @@ describe('native preview (plan 14 N6, N11, N12)', () => {
       );
     }
     expect(hosts[2]!.shadowRoot!.querySelector('.adsp-side_card')).toBeTruthy();
+  });
+});
+
+describe('native preview styles match the ad tag (plan 14 N11, N12)', () => {
+  it('uses the same base and label CSS as packages/ad-tag/src/native.ts', () => {
+    const constant = (source: string, name: string) => {
+      const match = new RegExp(`const ${name} =([\\s\\S]*?);\\n`).exec(source);
+      return [...(match?.[1] ?? '').matchAll(/'([^']*)'/g)].map((part) => part[1]).join('');
+    };
+    const read = (path: string) =>
+      readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
+    const tag = read('../../../packages/ad-tag/src/native.ts');
+    const web = read('../src/pages/campaigns/NativePreview.tsx');
+    for (const name of ['BASE', 'LABEL']) {
+      expect(constant(web, name)).not.toBe('');
+      expect(constant(web, name)).toBe(constant(tag, name));
+    }
+    // The label: own rule, all:initial, grey on white, 11 px system font, inline block, above the card.
+    expect(constant(web, 'LABEL')).toMatch(
+      /^\.adsp-label\{all:initial!important;display:inline-block!important;.*z-index:2!important;.*background:#fff!important;color:#5f6368!important;font:400 11px\/16px system-ui/,
+    );
+  });
+
+  it('suggests CSS that the sanitiser accepts', () => {
+    expect(sanitiseNativeCss(NATIVE_CSS_EXAMPLE)).toEqual({
+      css: '.adsp-title{color:#1d4ed8}\n.adsp-cta{border-radius:8px}',
+      errors: [],
+    });
   });
 });
 

@@ -231,10 +231,9 @@ export const publicConfigSchema = z.object({
   gstRateBps: z.number(),
   /**
    * The plan 14 S7 switches, so the publisher's unit dialog can hide native and in-stream units
-   * while they are off (the API refuses them anyway). Not secret. The API always sends them;
-   * optional only so the web app's offline fallback stays valid (missing = on).
+   * while they are off (the API refuses them anyway). Not secret.
    */
-  nativeAdsEnabled: z.boolean().optional(),
-  instreamVideoEnabled: z.boolean().optional(),
+  nativeAdsEnabled: z.boolean(),
+  instreamVideoEnabled: z.boolean(),
 });
 export type PublicConfig = z.infer<typeof publicConfigSchema>;

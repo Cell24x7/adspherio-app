@@ -34,13 +34,10 @@ export function automaticInterestNames(site: {
 }
 
 /**
- * Whether advertisers may add interests (setting `interestTargetingEnabled`, plan 14 S7).
- *
- * `/advertiser/campaigns/limits` does not send this switch yet, so a missing value counts as on;
- * the API still refuses a new interest list while the switch is off, and that error shows on the
- * field. Once the API sends `interestTargetingEnabled`, this follows it.
+ * Whether advertisers may add interests (setting `interestTargetingEnabled`, plan 14 S7), from
+ * `/advertiser/campaigns/limits`. While the limits load, the field counts as on (the API refuses a
+ * new list while the switch is off, and that error shows on the step).
  */
 export function interestTargetingOn(limits: CampaignLimits | undefined): boolean {
-  if (!limits || !('interestTargetingEnabled' in limits)) return true;
-  return limits.interestTargetingEnabled !== false;
+  return limits?.interestTargetingEnabled ?? true;
 }

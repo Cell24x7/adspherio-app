@@ -26,7 +26,7 @@ export interface NativeCardContent {
   logoUrl: string;
 }
 
-// Kept in step with BASE and LABEL in packages/ad-tag/src/native.ts.
+// Kept in step with BASE and LABEL in packages/ad-tag/src/native.ts (test/native.test.tsx checks).
 const BASE =
   '.adsp-unit{display:block;font:inherit;color:inherit;text-align:left}' +
   '.adsp-heading{display:block;font-weight:700;margin:0 0 8px}' +
@@ -52,7 +52,9 @@ const LABEL =
   'filter:none!important;box-sizing:border-box!important;margin:0 0 4px!important;' +
   'padding:1px 6px!important;border-radius:3px!important;background:#fff!important;' +
   'color:#5f6368!important;font:400 11px/16px system-ui,sans-serif!important;' +
-  'text-decoration:none!important;white-space:nowrap!important}';
+  'text-decoration:none!important;white-space:nowrap!important}' +
+  '.adsp-label a{all:initial!important;color:#5f6368!important;font:inherit!important;' +
+  'text-decoration:none!important;cursor:pointer!important;visibility:visible!important}';
 
 /** Sample host page: dark text on white, a serif font and a blue link colour (≥ 4.5:1). */
 const HOST_STYLE: CSSProperties = {

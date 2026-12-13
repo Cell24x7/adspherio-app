@@ -54,6 +54,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { apiRequest } from '@/lib/api/client';
 import { applyFieldErrors } from '@/lib/api/errors';
 import { INTEREST_OPTIONS } from '@/lib/interests';
+import { NATIVE_CSS_EXAMPLE } from '@/lib/native';
+import { usePublicConfig } from '@/lib/publicConfig';
 import { siteUrl } from '@/lib/publicSite';
 import {
   INSTREAM_POSITION_LABELS,
@@ -203,6 +205,13 @@ export function AdUnitFormDialog({
   });
   const format = form.watch('format');
   const noFill = form.watch('noFill.behavior');
+  // Plan 14 S7: native units cannot be made while native ads are switched off. Saved units (and a
+  // choice already made before the setting arrived) stay as they are; the API refuses new ones.
+  const { nativeAdsEnabled } = usePublicConfig();
+  const nativeOff = !unit && !nativeAdsEnabled;
+  const formats = FORMAT_CHOICES.filter(
+    (choice) => choice.value !== 'native' || !nativeOff || format === 'native',
+  );
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -271,7 +280,10 @@ export function AdUnitFormDialog({
                 <FormControl>
                   <RadioGroup
                     aria-labelledby="unit-format-label"
-                    className="grid grid-cols-3 gap-2"
+                    className={cn(
+                      'grid gap-2',
+                      formats.length === 3 ? 'grid-cols-3' : 'grid-cols-2',
+                    )}
                     value={field.value}
                     disabled={Boolean(unit)}
                     onValueChange={(value: UnitForm['format']) => {
@@ -284,7 +296,7 @@ export function AdUnitFormDialog({
                       );
                     }}
                   >
-                    {FORMAT_CHOICES.map((choice) => (
+                    {formats.map((choice) => (
                       <label
                         key={choice.value}
                         className="flex cursor-pointer items-center gap-2 rounded-control border px-3 py-2 text-sm"
@@ -295,7 +307,13 @@ export function AdUnitFormDialog({
                     ))}
                   </RadioGroup>
                 </FormControl>
-                {unit ? <FormDescription>The format cannot change later.</FormDescription> : null}
+                {unit || nativeOff ? (
+                  <FormDescription>
+                    {unit
+                      ? 'The format cannot change later.'
+                      : 'Native ads are switched off for now, so new units can be banner or video.'}
+                  </FormDescription>
+                ) : null}
                 <FormMessage />
               </FormItem>
             )}
@@ -628,7 +646,7 @@ function NativeUnitFields() {
                 className="font-mono text-xs"
                 aria-invalid={cssErrors.length || fieldState.error ? true : undefined}
                 aria-describedby={describedBy}
-                placeholder={'.adsp-title { color: #1d4ed8; }\n.adsp-cta { border-radius: 8px; }'}
+                placeholder={NATIVE_CSS_EXAMPLE}
               />
               <p id="unit-native-css-hint" className="text-xs text-muted-foreground">
                 Optional: to match your page. Use .adsp-unit, .adsp-card, .adsp-img, .adsp-title,
@@ -694,6 +712,9 @@ function NativeUnitFields() {
 function VideoUnitFields({ editing }: { editing: boolean }) {
   const form = useFormContextOfUnit();
   const placement = useWatch({ control: form.control, name: 'video.placement' }) ?? 'outstream';
+  // Plan 14 S7: no new in-stream units while in-stream video is switched off.
+  const { instreamVideoEnabled } = usePublicConfig();
+  const instreamOff = !editing && !instreamVideoEnabled && placement !== 'instream';
   return (
     <div className="space-y-5 rounded-control border p-4">
       <FormField
@@ -725,14 +746,16 @@ function VideoUnitFields({ editing }: { editing: boolean }) {
                   value="instream"
                   label="In my own video player"
                   description="Before or during your videos, through a VAST tag (in-stream)."
-                  disabled={editing}
+                  disabled={editing || instreamOff}
                 />
               </RadioGroup>
             </FormControl>
             <FormDescription>
               {editing
                 ? 'This cannot change. Make a new unit to play video the other way.'
-                : 'This cannot change after the unit is made.'}
+                : instreamOff
+                  ? 'Video in your own player is switched off for now, so new video units play in the page. This cannot change after the unit is made.'
+                  : 'This cannot change after the unit is made.'}
             </FormDescription>
             <FormMessage />
           </FormItem>

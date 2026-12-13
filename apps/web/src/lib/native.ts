@@ -158,3 +158,7 @@ export function sampleImage(
     `<text x="50%" y="50%" fill="#ffffff" font-family="sans-serif" font-size="${Math.round(height / 6).toString()}" text-anchor="middle" dominant-baseline="middle">${text}</text></svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
+
+/** The example in the unit dialog's CSS box; it must pass `sanitiseNativeCss` (tested). */
+export const NATIVE_CSS_EXAMPLE =
+  '.adsp-title { color: #1d4ed8; }\n.adsp-cta { border-radius: 8px; }';

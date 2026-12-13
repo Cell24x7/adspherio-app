@@ -4,6 +4,7 @@ import type {
   CampaignDetail,
   CampaignLimits,
   Me,
+  PublicConfig,
   ReportMetrics,
   SiteInfo,
 } from '@adspherio/shared';
@@ -55,9 +56,22 @@ export const limits = (over: Partial<CampaignLimits> = {}): CampaignLimits => ({
   nativeImageMaxBytes: 300 * 1024,
   nativeAdsEnabled: true,
   instreamVideoEnabled: true,
+  interestTargetingEnabled: true,
   skipAfterSeconds: 5,
   cpvViewSeconds: 10,
   adPolicyVersion: '2026-12-08',
+  ...over,
+});
+
+export const publicConfig = (over: Partial<PublicConfig> = {}): PublicConfig => ({
+  supportEmail: 'support@adspherio.com',
+  supportPhone: '+91 00000 00000',
+  termsVersion: '2026-12-01',
+  privacyVersion: '2026-12-01',
+  minTopupPaise: 50_000,
+  gstRateBps: 1_800,
+  nativeAdsEnabled: true,
+  instreamVideoEnabled: true,
   ...over,
 });
 
@@ -204,7 +218,7 @@ export interface ApiCall {
 export function stubApi(
   role: Me['role'],
   extra: (call: ApiCall) => Promise<Response> | null = () => null,
-  options: { limits?: CampaignLimits | Record<string, unknown> } = {},
+  options: { limits?: CampaignLimits; publicConfig?: PublicConfig } = {},
 ) {
   const calls: ApiCall[] = [];
   vi.stubGlobal(
@@ -230,6 +244,7 @@ export function stubApi(
           { slug: 'fashion', name: 'Fashion', sensitive: false, active: true, sortOrder: 3 },
         ]);
       if (call.path === '/advertiser/campaigns/limits') return json(options.limits ?? limits());
+      if (call.path === '/public/config') return json(options.publicConfig ?? publicConfig());
       if (call.path === '/advertiser/conversions/goals') return json([]);
       if (call.path === '/advertiser/campaigns/estimate')
         return json({

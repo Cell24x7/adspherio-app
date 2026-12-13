@@ -11,9 +11,15 @@ const FALLBACK: PublicConfig = {
   privacyVersion: '',
   minTopupPaise: 50_000,
   gstRateBps: 1_800,
+  // Plan 14 S7 switches: on until the API says otherwise (the API refuses what is switched off).
+  nativeAdsEnabled: true,
+  instreamVideoEnabled: true,
 };
 
-/** Public settings from the API (ADM-05): support contact, minimum top-up, GST rate. */
+/**
+ * Public settings from the API (ADM-05): support contact, minimum top-up, GST rate, and the native
+ * and in-stream switches (plan 14 S7).
+ */
 export function usePublicConfig(): PublicConfig {
   const config = useQuery({
     queryKey: ['public-config'],

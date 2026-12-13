@@ -13,8 +13,10 @@ import { AdUnitFormDialog, UnitCodeDialog } from '@/pages/publisher/AdUnitDialog
 
 import {
   campaign,
+  fail,
   json,
   limits,
+  publicConfig,
   renderAt,
   renderWithProviders,
   site,
@@ -294,6 +296,96 @@ describe('publisher: in-stream video unit (VST-01, VST-02)', () => {
   });
 });
 
+describe('publisher unit dialog: the switches (plan 14 S7)', () => {
+  it('offers no Native and no in-stream for new units while they are switched off', async () => {
+    const calls = stubApi('publisher', () => null, {
+      publicConfig: publicConfig({ nativeAdsEnabled: false, instreamVideoEnabled: false }),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<AdUnitFormDialog siteId="s1" open onOpenChange={() => undefined} />);
+    expect(
+      await screen.findByText(
+        'Native ads are switched off for now, so new units can be banner or video.',
+      ),
+    ).toBeTruthy();
+    const formats = screen.getByRole('radiogroup', { name: 'Format' });
+    expect(within(formats).queryByRole('radio', { name: 'Native' })).toBeNull();
+    expect(within(formats).getAllByRole('radio')).toHaveLength(2);
+    // The note is linked to the choice.
+    const noteId = formats.getAttribute('aria-describedby')!.split(' ')[0]!;
+    expect(document.getElementById(noteId)?.textContent).toContain('switched off');
+
+    await user.click(within(formats).getByRole('radio', { name: 'Video' }));
+    const where = screen.getByRole('radiogroup', { name: 'Where does the video play?' });
+    expect(
+      within(where)
+        .getByRole('radio', { name: /In my own video player/ })
+        .hasAttribute('disabled'),
+    ).toBe(true);
+    expect(
+      within(where)
+        .getByRole('radio', { name: /In the page/ })
+        .getAttribute('aria-checked'),
+    ).toBe('true');
+    expect(screen.getByText(/Video in your own player is switched off for now/)).toBeTruthy();
+    expect(calls.some((call) => call.path === '/public/config')).toBe(true);
+  });
+
+  it('keeps saved native and in-stream units editable while switched off', async () => {
+    stubApi('publisher', () => null, {
+      publicConfig: publicConfig({ nativeAdsEnabled: false, instreamVideoEnabled: false }),
+    });
+    const { unmount } = renderWithProviders(
+      <AdUnitFormDialog
+        siteId="s1"
+        open
+        onOpenChange={() => undefined}
+        unit={unit({
+          name: 'Feed',
+          format: 'native',
+          sizes: [],
+          native: { layout: 'in_feed', count: 1, label: 'sponsored', title: null, css: null },
+        })}
+      />,
+    );
+    const native = await screen.findByRole('radio', { name: 'Native' });
+    expect(native.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radiogroup', { name: 'Layout' })).toBeTruthy();
+    expect(screen.getByLabelText(/Your CSS/).hasAttribute('disabled')).toBe(false);
+    expect(screen.queryByText(/Native ads are switched off/)).toBeNull();
+    unmount();
+
+    renderWithProviders(
+      <AdUnitFormDialog
+        siteId="s1"
+        open
+        onOpenChange={() => undefined}
+        unit={unit({
+          format: 'video',
+          sizes: [],
+          video: {
+            placement: 'instream',
+            position: 'pre_roll',
+            skipAfterSeconds: 5,
+            maxDurationSeconds: 30,
+          },
+        })}
+      />,
+    );
+    expect(await screen.findByRole('radiogroup', { name: 'When the ad plays' })).toBeTruthy();
+    expect(screen.queryByText(/Video in your own player is switched off/)).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>('Longest ad (seconds)').disabled).toBe(false);
+  });
+
+  it('offers both while the public settings cannot load (the API still checks)', async () => {
+    stubApi('publisher', ({ path }) =>
+      path === '/public/config' ? fail(500, { code: 'INTERNAL', message: 'Down' }) : null,
+    );
+    renderWithProviders(<AdUnitFormDialog siteId="s1" open onOpenChange={() => undefined} />);
+    expect(await screen.findByRole('radio', { name: 'Native' })).toBeTruthy();
+  });
+});
+
 describe('video funnel: where the video played (plan 14 V21)', () => {
   it('filters by in-stream and says when an in-stream ad is viewable', async () => {
     const calls = stubApi('advertiser', ({ path }) => {
@@ -370,7 +462,13 @@ describe('admin settings: native and the switches (plan 14 N5, S7)', () => {
       document.getElementById(interests.getAttribute('aria-describedby')!)?.textContent,
     ).toMatch(/campaigns that list interests stop showing/);
 
-    await user.click(native);
+    // Query again right before clicking, in case the page re-rendered meanwhile.
+    await user.click(screen.getByRole('switch', { name: 'Native ads' }));
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: 'Native ads' }).getAttribute('aria-checked')).toBe(
+        'false',
+      ),
+    );
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(

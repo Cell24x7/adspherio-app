@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MultiSelect } from '@/components/ui/combobox';
 import { resetSessionForTests } from '@/lib/auth/session';
-import { INTEREST_OPTIONS } from '@/lib/interests';
+import { INTEREST_OPTIONS, interestTargetingOn } from '@/lib/interests';
 import { queryClient } from '@/lib/queryClient';
 
 import { campaign, json, limits, metrics, renderAt, site, stubApi } from './fixtures/m12';
@@ -77,8 +77,7 @@ describe('campaign wizard: interests (INT-02)', () => {
         if (path === '/advertiser/campaigns/c1/ads') return json([]);
         return null;
       },
-      // The API does not send this switch yet (see lib/interests.ts); the page follows it when sent.
-      { limits: { ...limits(), interestTargetingEnabled: false } },
+      { limits: limits({ interestTargetingEnabled: false }) },
     );
     const user = userEvent.setup();
     renderAt('/advertiser/campaigns/c1/setup?step=targeting');
@@ -118,6 +117,33 @@ describe('campaign wizard: interests (INT-02)', () => {
     });
     renderAt('/advertiser/campaigns/c1/setup');
     expect(await screen.findByText('Health & Fitness, Travel')).toBeTruthy();
+  });
+});
+
+describe('interest switch from the limits (plan 14 S7)', () => {
+  it('follows interestTargetingEnabled, and counts as on while the limits load', () => {
+    expect(interestTargetingOn(undefined)).toBe(true);
+    expect(interestTargetingOn(limits())).toBe(true);
+    expect(interestTargetingOn(limits({ interestTargetingEnabled: false }))).toBe(false);
+  });
+
+  it('hides the picker for a campaign without interests while it is off', async () => {
+    stubApi(
+      'advertiser',
+      ({ path }) => {
+        if (path === '/advertiser/campaigns/c1') return json(campaign());
+        if (path === '/advertiser/campaigns/c1/ads') return json([]);
+        return null;
+      },
+      { limits: limits({ interestTargetingEnabled: false }) },
+    );
+    renderAt('/advertiser/campaigns/c1/setup?step=targeting');
+    expect(
+      await screen.findByText(
+        'Interest targeting is switched off for now. The ads show on pages about any topic.',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /Interests/ })).toBeNull();
   });
 });
 
