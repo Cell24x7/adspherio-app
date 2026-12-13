@@ -3,6 +3,7 @@ import {
   EXPERIMENT_MAX_IMPRESSIONS,
   EXPERIMENT_MIN_IMPRESSIONS,
   EXPERIMENT_VARIANT_LABELS,
+  ExperimentApplySkipReason,
   ExperimentGoal,
   ExperimentStatus,
   ExperimentStopReason,
@@ -112,10 +113,29 @@ const experimentSchema = new Schema(
     leaderAdId: { type: Schema.Types.ObjectId, ref: 'Ad' },
     leaderSince: { type: Date },
     lastCheckedAt: { type: Date },
+    /**
+     * Trials per variant (label order) at the last check, and of which epoch: an hour in which no
+     * variant got a new trial does not count towards the 24 hours (review L8).
+     */
+    lastTrials: { type: [Number], default: undefined },
+    lastTrialsEpoch: { type: Number, min: 1 },
+    /** Since when no variant could be shown; stopped after 24 hours in a row (review L1). */
+    noServableSince: { type: Date },
+    /** Traffic of the current (or decided) epoch was reversed as invalid at this time (L4). */
+    trafficReversedAt: { type: Date },
     result: { type: resultSchema },
     stopReason: { type: String, enum: Object.values(ExperimentStopReason) },
+    /** The variant whose rejection or removal stopped the experiment (for the notification). */
+    stopAdId: { type: Schema.Types.ObjectId, ref: 'Ad' },
     /** When the losing ads were paused. */
     appliedAt: { type: Date },
+    /** Why auto-apply did not pause the losing ads (L2, L4). */
+    applySkipReason: { type: String, enum: Object.values(ExperimentApplySkipReason) },
+    /**
+     * Set in the same write as a decision or an automatic stop; cleared once auto-apply (if any)
+     * and the notification are done. The hourly job finishes what a crash left (review L3).
+     */
+    pendingFollowUp: { type: Boolean },
   },
   { collection: 'experiments', timestamps: true },
 );

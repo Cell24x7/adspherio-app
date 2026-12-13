@@ -7,6 +7,8 @@
  *   `invalidDeductionMicros`, and the events are marked `admin_reversal`. Every click of the site
  *   in the range, billable or not (CPM and CPV campaigns, budget-capped clicks), is marked invalid
  *   too, without money, and the conversions of those clicks are marked invalid (CNV-02)
+ * - A/B tests whose counted traffic was reversed are flagged (plan 13, security review L4): a
+ *   running one restarts its leader streak, a decided one tells the advertiser
  */
 import {
   EarningStage,
@@ -29,6 +31,10 @@ import { CampaignModel } from '@/modules/campaigns/campaign.model';
 import { PublisherEarningModel } from '@/modules/earnings/publisherEarning.model';
 import { EventModel } from '@/modules/events/event.model';
 import { onWalletChanged } from '@/modules/events/spend.service';
+import {
+  flagReversedTraffic,
+  type ReversedEpoch,
+} from '@/modules/experiments/experiment.lifecycle';
 import { notifyAdmins } from '@/modules/notifications/notification.service';
 import { getSettings } from '@/modules/settings/settings.service';
 import { SiteModel } from '@/modules/sites/site.model';
@@ -105,6 +111,24 @@ export async function checkCtrAnomalies(now = new Date()): Promise<number> {
   return raised;
 }
 
+/** The distinct (experiment, epoch) pairs of the events a reversal touched. */
+class EpochSet {
+  private readonly items = new Map<string, ReversedEpoch>();
+
+  add(experimentId: Types.ObjectId | null | undefined, epoch: number | null | undefined): void {
+    if (!experimentId || !epoch) return;
+    this.items.set(`${experimentId.toString()}:${epoch.toString()}`, { experimentId, epoch });
+  }
+
+  clear(): void {
+    this.items.clear();
+  }
+
+  list(): ReversedEpoch[] {
+    return [...this.items.values()];
+  }
+}
+
 export interface ReversalInput {
   siteId: string;
   from: Date;
@@ -152,10 +176,14 @@ export async function reverseSiteTraffic(
     advertisers: 0,
   };
   const advertiserIds = new Set<string>();
+  const experimentEpochs = new EpochSet();
   await inTransaction(async (session) => {
     advertiserIds.clear();
+    experimentEpochs.clear();
     const events = await EventModel.find(match)
-      .select('_id advertiserId campaignId costMicros at billingBatchId')
+      .select(
+        '_id advertiserId campaignId costMicros at billingBatchId experimentId experimentEpoch',
+      )
       .session(session)
       .lean();
     if (events.length === 0) {
@@ -166,6 +194,7 @@ export async function reverseSiteTraffic(
     const perCampaign = new Map<string, { advertiserId: Types.ObjectId; micros: number }>();
     const perDay = new Map<string, number>();
     for (const event of events) {
+      experimentEpochs.add(event.experimentId, event.experimentEpoch);
       if (!event.billingBatchId || !event.campaignId || !event.advertiserId) continue;
       const key = event.campaignId.toString();
       const entry = perCampaign.get(key) ?? { advertiserId: event.advertiserId, micros: 0 };
@@ -233,7 +262,12 @@ export async function reverseSiteTraffic(
   });
 
   // Outside the money transaction: it may touch many events, and it is safe to run again.
-  const conversions = await invalidateClickConversions(site._id, input.from, input.to);
+  const conversions = await invalidateClickConversions(
+    site._id,
+    input.from,
+    input.to,
+    experimentEpochs,
+  );
 
   await audit(ctx, {
     action: 'fraud.reversal',
@@ -259,6 +293,8 @@ export async function reverseSiteTraffic(
     const until = latest && latest > input.to ? latest : input.to;
     await rebuildSiteStats(site._id, input.from, until);
   }
+  // After the rebuild, so the experiment numbers no longer include the reversed traffic.
+  await flagReversedTraffic(experimentEpochs.list(), ctx);
   return result;
 }
 
@@ -273,16 +309,30 @@ async function invalidateClickConversions(
   siteId: Types.ObjectId,
   from: Date,
   to: Date,
+  experimentEpochs: EpochSet,
 ): Promise<{ clicks: number; conversions: number; lastConversionAt: Date | null }> {
   const outcome = { clicks: 0, conversions: 0, lastConversionAt: null as Date | null };
-  const handle = async (page: { _id: Types.ObjectId; clickId: string; valid: boolean }[]) => {
-    const stillValid = page.filter((click) => click.valid).map((click) => click._id);
+  type PageClick = {
+    _id: Types.ObjectId;
+    clickId: string;
+    valid: boolean;
+    experimentId?: Types.ObjectId | null;
+    experimentEpoch?: number | null;
+  };
+  const handle = async (page: PageClick[]) => {
+    const stillValid = page.filter((click) => click.valid);
     if (stillValid.length > 0) {
       const marked = await EventModel.updateMany(
-        { _id: trusted({ $in: stillValid }), invalidReason: trusted({ $exists: false }) },
+        {
+          _id: trusted({ $in: stillValid.map((click) => click._id) }),
+          invalidReason: trusted({ $exists: false }),
+        },
         { $set: { invalidReason: InvalidTrafficReason.AdminReversal } },
       );
       outcome.clicks += marked.modifiedCount;
+      if (marked.modifiedCount > 0)
+        for (const click of stillValid)
+          experimentEpochs.add(click.experimentId, click.experimentEpoch);
     }
     const conversionMatch = {
       type: EventType.Conversion,
@@ -292,6 +342,16 @@ async function invalidateClickConversions(
     const latest = await EventModel.findOne(conversionMatch).sort({ at: -1 }).select('at').lean();
     if (latest && (!outcome.lastConversionAt || latest.at > outcome.lastConversionAt))
       outcome.lastConversionAt = latest.at;
+    if (latest) {
+      // Conversions carry the experiment of their click (plan 13 D7).
+      const tested = await EventModel.aggregate<{
+        _id: { experimentId: Types.ObjectId; epoch: number };
+      }>([
+        { $match: { ...conversionMatch, experimentId: { $exists: true } } },
+        { $group: { _id: { experimentId: '$experimentId', epoch: '$experimentEpoch' } } },
+      ]);
+      for (const row of tested) experimentEpochs.add(row._id.experimentId, row._id.epoch);
+    }
     const marked = await EventModel.updateMany(conversionMatch, {
       $set: { reversedAt: new Date(), invalidReason: InvalidTrafficReason.AdminReversal },
     });
@@ -304,14 +364,20 @@ async function invalidateClickConversions(
     type: EventType.Click,
     clickId: trusted({ $exists: true }),
   })
-    .select('_id clickId invalidReason')
+    .select('_id clickId invalidReason experimentId experimentEpoch')
     .sort({ at: 1 })
     .lean()
     .cursor({ batchSize: CONVERSION_PAGE });
-  let page: { _id: Types.ObjectId; clickId: string; valid: boolean }[] = [];
+  let page: PageClick[] = [];
   for await (const click of cursor) {
     if (!click.clickId) continue;
-    page.push({ _id: click._id, clickId: click.clickId, valid: !click.invalidReason });
+    page.push({
+      _id: click._id,
+      clickId: click.clickId,
+      valid: !click.invalidReason,
+      experimentId: click.experimentId,
+      experimentEpoch: click.experimentEpoch,
+    });
     if (page.length >= CONVERSION_PAGE) {
       await handle(page);
       page = [];

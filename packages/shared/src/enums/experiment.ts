@@ -34,6 +34,22 @@ export const ExperimentStopReason = {
   VariantArchived: 'variant_archived',
   CampaignCompleted: 'campaign_completed',
   CampaignStopped: 'campaign_stopped',
+  /** No variant could be shown for 24 hours in a row, so the campaign was not delivering. */
+  NoServableVariant: 'no_servable_variant',
 } as const;
 export type ExperimentStopReason = (typeof ExperimentStopReason)[keyof typeof ExperimentStopReason];
 export const ExperimentStopReasonSchema = z.enum(ExperimentStopReason);
+
+/**
+ * Why auto-apply did not pause the losing ads (security review L2, L4). The advertiser can still
+ * apply the winner by hand once the reason is gone.
+ */
+export const ExperimentApplySkipReason = {
+  /** The winning ad was paused, on hold or removed when the winner was found. */
+  WinnerNotRunning: 'winner_not_running',
+  /** Some traffic of the epoch was reversed as invalid within the last 24 hours. */
+  TrafficReversed: 'traffic_reversed',
+} as const;
+export type ExperimentApplySkipReason =
+  (typeof ExperimentApplySkipReason)[keyof typeof ExperimentApplySkipReason];
+export const ExperimentApplySkipReasonSchema = z.enum(ExperimentApplySkipReason);

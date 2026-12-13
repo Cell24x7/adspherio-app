@@ -41,6 +41,7 @@ import { CampaignPerformance } from './CampaignPerformance';
 import { BudgetBar } from './CampaignsPage';
 import { ConversionGoalsField } from './ConversionGoalsField';
 import { DeliveryStats } from './DeliveryStats';
+import { CampaignExperiments } from './Experiments';
 import { TargetingEditor } from './TargetingEditor';
 import { VideoFunnelCard } from './VideoFunnel';
 
@@ -300,6 +301,7 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
           <TabsList className="h-auto flex-wrap justify-start">
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="ads">Ads ({campaign.ads.total})</TabsTrigger>
+            <TabsTrigger value="ab-test">A/B test</TabsTrigger>
             <TabsTrigger value="history">History</TabsTrigger>
           </TabsList>
           <TabsContent value="overview" className="space-y-4">
@@ -407,6 +409,9 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
                 }
               />
             ))}
+          </TabsContent>
+          <TabsContent value="ab-test">
+            <CampaignExperiments campaign={campaign} />
           </TabsContent>
           <TabsContent value="history">
             <Card>

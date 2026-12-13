@@ -76,6 +76,16 @@
 - Stopping a test yourself sends no notification; automatic stops do. An admin hold on a variant only stops counting, and its release starts a new epoch.
 - Notification types are `experiment.*` in the existing `campaigns` category.
 
+Security review fixes (2026-12-13):
+
+- The winner is checked hourly, so the "24 hours in a row" counts only hours with new evidence: when no variant got a new trial since the last check (campaign paused, out of budget, rollup behind), that hour does not count and `leaderSince` moves forward by it. A winner is declared only at a check with new data.
+- The job reads each experiment fresh just before checking it; the winner update only matches while epoch, leader, `leaderSince`, `autoApply` and `minImpressions` are what the decision used. Auto-apply follows from the stored document.
+- No variant servable for 24 hours in a row (`noServableSince`) → `stopped` with `no_servable_variant`, audited, `experiment.stopped` sent.
+- Applying the winner needs the winning ad approved and not held (`409` for the button; the job stores `applySkipReason: winner_not_running`). Losers are paused first, then `appliedAt` is set, so an interrupted apply can run again. Decisions and automatic stops set `pendingFollowUp`; the hourly job finishes auto-apply and the notification if a crash left them.
+- An invalid-traffic reversal that touches an experiment's current (or decided) epoch sets `trafficReversedAt`: a running test restarts its leader streak, a decided one sends `experiment.traffic_reversed`. Auto-apply waits while a reversal is less than 24 hours old (`applySkipReason: traffic_reversed`).
+- At most 50 experiments per campaign; lists show the newest 50; start, edit, pause, resume, stop and apply share a limit of 60 per hour per user.
+- The events indexes for experiments, click ids and invalid reasons are partial (`$exists: true`), not sparse (migration 20261212-003).
+
 ## Part C: Out of scope here
 
 - Uneven splits, more than 3 variants, multi-armed bandits.

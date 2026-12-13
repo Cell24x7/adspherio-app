@@ -85,12 +85,30 @@ eventSchema.index({ impressionId: 1, type: 1 });
 eventSchema.index({ campaignId: 1, at: -1 });
 eventSchema.index({ siteId: 1, at: -1 });
 eventSchema.index({ adUnitId: 1, at: -1 });
-eventSchema.index({ invalidReason: 1, at: -1 }, { sparse: true });
+// Partial, not sparse: a sparse compound index still holds every event that has any of its fields
+// (each event has `type` and `at`). Queries must say the field exists or compare it with a value
+// (security review M2, migration 20261212-003).
+eventSchema.index(
+  { invalidReason: 1, at: -1 },
+  {
+    name: 'invalidReason_1_at_-1_partial',
+    partialFilterExpression: { invalidReason: { $exists: true } },
+  },
+);
 eventSchema.index({ ipHash: 1, at: -1 });
 // Conversions find their click by the click id (CNV-02).
-eventSchema.index({ clickId: 1, type: 1 }, { sparse: true });
+eventSchema.index(
+  { clickId: 1, type: 1 },
+  { name: 'clickId_1_type_1_partial', partialFilterExpression: { clickId: { $exists: true } } },
+);
 // A/B test converted clicks are counted from the raw conversions of an epoch (plan 13 D7, D8).
-eventSchema.index({ experimentId: 1, experimentEpoch: 1, type: 1 }, { sparse: true });
+eventSchema.index(
+  { experimentId: 1, experimentEpoch: 1, type: 1 },
+  {
+    name: 'experimentId_1_experimentEpoch_1_type_1_partial',
+    partialFilterExpression: { experimentId: { $exists: true } },
+  },
+);
 // Billing batches claim billed events that have no batch yet.
 eventSchema.index({ billable: 1, billingBatchId: 1, at: 1 });
 eventSchema.index({ billingBatchId: 1, campaignId: 1 }, { sparse: true });

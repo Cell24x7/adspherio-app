@@ -1071,6 +1071,33 @@ export const NOTIFICATION_TYPES = {
       },
     }),
   }),
+  'experiment.traffic_reversed': define<{
+    experimentName: string;
+    campaignName: string;
+    campaignId: string;
+    /** The test had a winner (else it ended without one). */
+    winnerFound: boolean;
+  }>({
+    label: 'A/B test traffic found invalid',
+    category: 'campaigns',
+    emailRequired: false,
+    audience: ['advertiser'],
+    build: (data) => ({
+      title: `Some traffic of "${data.experimentName}" was invalid`,
+      body: 'Part of the traffic behind this result was later found invalid and removed.',
+      link: `/advertiser/campaigns/${data.campaignId}`,
+      level: 'warning',
+      email: {
+        paragraphs: [
+          `Part of the traffic behind the result of your A/B test "${data.experimentName}" in "${data.campaignName}" was later found to be invalid and was removed from your reports.`,
+          data.winnerFound
+            ? 'The winner was picked with that traffic included, so it may be less certain than it looked. You can start a new test to check it.'
+            : 'The test ended without a winner; the numbers on the campaign page no longer include that traffic.',
+        ],
+        ctaLabel: 'See the numbers',
+      },
+    }),
+  }),
   'admin.ad_review_needed': define<{ count: number; advertiser: string }>({
     label: 'Ads waiting for review',
     category: 'campaigns',

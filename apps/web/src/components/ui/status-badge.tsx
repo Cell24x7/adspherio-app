@@ -8,6 +8,8 @@ type Tone = NonNullable<BadgeProps['variant']>;
  */
 const TONES: Record<string, Tone> = {
   active: 'success',
+  running: 'success',
+  winner_found: 'success',
   approved: 'success',
   verified: 'success',
   captured: 'success',
@@ -41,6 +43,8 @@ const TONES: Record<string, Tone> = {
   refunded: 'outline',
   partially_refunded: 'outline',
   paused: 'outline',
+  paused_by_experiment: 'outline',
+  no_winner: 'outline',
   draft: 'outline',
   archived: 'outline',
 };
@@ -54,6 +58,8 @@ const LABELS: Record<string, string> = {
   not_submitted: 'Not submitted',
   paused_insufficient_funds: 'Paused: low balance',
   paused_by_admin: 'Paused by admin',
+  paused_by_experiment: 'Paused by A/B test',
+  winner_found: 'Winner found',
   daily_budget_reached: 'Daily budget reached',
   on_hold: 'On hold',
   partially_refunded: 'Partly refunded',

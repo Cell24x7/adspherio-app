@@ -8,6 +8,8 @@ import {
   AdStatus,
   CampaignStatus,
   ConversionGoalStatus,
+  EXPERIMENT_LIST_LIMIT,
+  EXPERIMENT_MAX_PER_CAMPAIGN,
   EXPERIMENT_VARIANT_LABELS,
   ExperimentGoal,
   ExperimentStatus,
@@ -136,6 +138,9 @@ export async function toExperimentDtos(
               }
             : null,
         appliedAt: iso(experiment.appliedAt),
+        applySkipReason: experiment.applySkipReason ?? null,
+        trafficReversedAt: iso(experiment.trafficReversedAt),
+        noServableSince: iso(experiment.noServableSince),
         result: experiment.result ? resultDto(experiment.result) : null,
         live,
         createdAt: experiment.createdAt.toISOString(),
@@ -173,8 +178,10 @@ export async function listExperiments(
   campaignId: string,
 ): Promise<ExperimentDto[]> {
   const campaign = await ownCampaign(advertiserId, campaignId);
+  // The newest ones only (review L7): each open one is evaluated live.
   const experiments = await ExperimentModel.find({ campaignId: campaign._id })
     .sort({ createdAt: -1 })
+    .limit(EXPERIMENT_LIST_LIMIT)
     .lean<Experiment[]>();
   return toExperimentDtos(experiments);
 }
@@ -184,6 +191,7 @@ export async function listExperimentsForAdmin(campaignId: string): Promise<Exper
   if (!(await CampaignModel.exists({ _id: oid(campaignId) }))) throw notFound('Campaign not found');
   const experiments = await ExperimentModel.find({ campaignId: oid(campaignId) })
     .sort({ createdAt: -1 })
+    .limit(EXPERIMENT_LIST_LIMIT)
     .lean<Experiment[]>();
   return toExperimentDtos(experiments);
 }
@@ -224,6 +232,13 @@ export async function startExperiment(
     })
   )
     throw conflict('This campaign already has an A/B test. Stop it before starting another.');
+  if (
+    (await ExperimentModel.countDocuments({ campaignId: campaign._id })) >=
+    EXPERIMENT_MAX_PER_CAMPAIGN
+  )
+    throw conflict(
+      `A campaign can have at most ${EXPERIMENT_MAX_PER_CAMPAIGN.toString()} A/B tests. Copy the campaign to test more.`,
+    );
 
   const found = await AdModel.find({
     _id: trusted({ $in: input.adIds.map(oid) }),
@@ -350,7 +365,18 @@ export async function updateExperiment(
     if (input.minImpressions !== undefined) set.minImpressions = input.minImpressions;
     if (input.autoApply !== undefined) set.autoApply = input.autoApply;
   }
-  await ExperimentModel.updateOne({ _id: experiment._id }, { $set: set });
+  // The sample and auto-apply only change while the test is open: the hourly check may end it
+  // between the read above and this write (review L5).
+  const settingsChange = 'minImpressions' in set || 'autoApply' in set;
+  const result = await ExperimentModel.updateOne(
+    {
+      _id: experiment._id,
+      ...(settingsChange ? { status: trusted({ $in: [...OPEN_EXPERIMENT_STATUSES] }) } : {}),
+    },
+    { $set: set },
+  );
+  if (result.matchedCount !== 1)
+    throw conflict('This A/B test has ended meanwhile: only its name can change. Reload the page.');
   await audit(ctx, {
     action: 'experiment.update',
     targetType: 'experiment',
@@ -378,7 +404,7 @@ export async function pauseExperiment(
     {
       $set: { status: ExperimentStatus.Paused, pausedAt: now },
       // The 24-hour leader streak needs checks in a row: it starts again after the pause.
-      $unset: { leaderAdId: 1, leaderSince: 1 },
+      $unset: { leaderAdId: 1, leaderSince: 1, noServableSince: 1 },
       $push: { statusHistory: { status: ExperimentStatus.Paused, at: now, ...by(ctx) } },
     },
   );
@@ -442,7 +468,11 @@ export async function stopExperimentByAdvertiser(
   return toDto(await reload(experiment._id));
 }
 
-/** D11: "Apply winner" when auto-apply was off: pauses the losing ads. */
+/**
+ * D11: "Apply winner" when auto-apply was off or was skipped: pauses the losing ads. Only while
+ * the winning ad runs (review L2). An apply that a crash cut short (losers paused, `appliedAt` not
+ * yet set) can be run again (L3).
+ */
 export async function applyWinner(
   advertiserId: string,
   experimentId: string,
@@ -457,6 +487,16 @@ export async function applyWinner(
   const campaign = await CampaignModel.findById(experiment.campaignId).select('status').lean();
   if (!campaign || ENDED_CAMPAIGN.includes(campaign.status))
     throw conflict('This campaign has ended');
-  await pauseLosers(experiment, winner, ctx, now);
+  const outcome = await pauseLosers(experiment, winner, ctx, now);
+  if (!outcome.applied) {
+    if (outcome.reason === 'winner_not_running') {
+      const label =
+        experiment.variants.find((variant) => variant.adId.equals(winner))?.label ?? 'A';
+      throw conflict(
+        `Ad ${label}, the winner, is not running (paused, on hold or removed), so the other ads were not paused. Resume it first.`,
+      );
+    }
+    throw conflict('The winner was already applied');
+  }
   return toDto(await reload(experiment._id));
 }

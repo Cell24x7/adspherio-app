@@ -16,6 +16,7 @@ import type { AdPausedBy, AdStatus } from '../enums/ad';
 import {
   ExperimentGoal,
   ExperimentGoalSchema,
+  type ExperimentApplySkipReason,
   type ExperimentStatus,
   type ExperimentStopReason,
 } from '../enums/experiment';
@@ -162,6 +163,18 @@ export interface ExperimentDto {
   leader: { adId: string; since: string } | null;
   /** When the losing ads were paused (automatically or with "Apply winner"). */
   appliedAt: string | null;
+  /**
+   * Why auto-apply did not pause the losing ads (the winner can still be applied by hand once the
+   * reason is gone). Optional: added after the first release of this DTO.
+   */
+  applySkipReason?: ExperimentApplySkipReason | null;
+  /**
+   * When traffic of this experiment's epoch was last reversed as invalid (fraud review). A decided
+   * result may rest on traffic that was later found invalid. Optional: added later.
+   */
+  trafficReversedAt?: string | null;
+  /** Since when no variant could be shown (the campaign is not delivering); stopped after 24 h. */
+  noServableSince?: string | null;
   /** Final numbers, once a winner was found or the test ended without one. */
   result: ExperimentResultDto | null;
   /** Live numbers of the current epoch, while the experiment is open. */

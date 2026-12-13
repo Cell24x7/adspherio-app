@@ -17,6 +17,7 @@ import { ALL_MODELS } from '@/models';
 import { ISO_COUNTRY_CODES } from '@/migrations/20261207-003-seed-geo';
 import { capConversionValue } from '@/migrations/20261212-001-cap-conversion-value';
 import { experiments } from '@/migrations/20261212-002-experiments';
+import { partialEventIndexes } from '@/migrations/20261212-003-partial-event-indexes';
 import { AuditLogModel } from '@/modules/audit/auditLog.model';
 import { CategoryModel } from '@/modules/categories/category.model';
 import { EventModel } from '@/modules/events/event.model';
@@ -157,9 +158,82 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
     });
     const eventIndexes = await db().collection('events').indexes();
     expect(
-      eventIndexes.some((index) => index.name === 'experimentId_1_experimentEpoch_1_type_1'),
-    ).toBe(true);
+      eventIndexes.find(
+        (index) => index.name === 'experimentId_1_experimentEpoch_1_type_1_partial',
+      ),
+    ).toMatchObject({ partialFilterExpression: { experimentId: { $exists: true } } });
+    expect(eventIndexes.map((index) => index.name)).not.toContain(
+      'experimentId_1_experimentEpoch_1_type_1',
+    );
     await ads.deleteMany({});
+  });
+
+  it('replaces the sparse compound event indexes with partial ones (review M2)', async () => {
+    const events = db().collection('events');
+    const context = () => ({
+      db: db(),
+      client: mongoose.connection.getClient(),
+      session: mongoose.connection.getClient().startSession(),
+    });
+    const partial = [
+      'clickId_1_type_1_partial',
+      'invalidReason_1_at_-1_partial',
+      'experimentId_1_experimentEpoch_1_type_1_partial',
+    ];
+    const old = [
+      'clickId_1_type_1',
+      'invalidReason_1_at_-1',
+      'experimentId_1_experimentEpoch_1_type_1',
+    ];
+    // A database as the earlier code left it: the sparse indexes, no partial ones.
+    for (const name of partial) await events.dropIndex(name);
+    await events.createIndex({ clickId: 1, type: 1 }, { sparse: true });
+    await events.createIndex({ invalidReason: 1, at: -1 }, { sparse: true });
+    await events.createIndex({ experimentId: 1, experimentEpoch: 1, type: 1 }, { sparse: true });
+    await partialEventIndexes.up(context());
+    await partialEventIndexes.up(context());
+    let names = (await events.indexes()).map((index) => index.name);
+    for (const name of partial) expect(names).toContain(name);
+    for (const name of old) expect(names).not.toContain(name);
+    expect(
+      (await events.indexes()).find((index) => index.name === 'clickId_1_type_1_partial'),
+    ).toMatchObject({ partialFilterExpression: { clickId: { $exists: true } } });
+    expect((await EventModel.diffIndexes()).toCreate).toEqual([]);
+
+    // The queries that relied on them still use them.
+    const plan = async (filter: object) =>
+      JSON.stringify((await events.find(filter).explain('queryPlanner')).queryPlanner);
+    expect(await plan({ clickId: 'abc', type: 'click' })).toContain('clickId_1_type_1_partial');
+    expect(
+      await plan({
+        type: 'conversion',
+        clickId: { $in: ['a', 'b'] },
+        invalidReason: { $exists: false },
+      }),
+    ).toContain('clickId_1_type_1_partial');
+    expect(
+      await plan({
+        at: { $gte: new Date(0) },
+        invalidReason: { $exists: true },
+        ipHash: { $exists: true },
+      }),
+    ).toContain('invalidReason_1_at_-1_partial');
+    expect(
+      await plan({
+        experimentId: new mongoose.Types.ObjectId(),
+        experimentEpoch: 1,
+        type: 'conversion',
+      }),
+    ).toContain('experimentId_1_experimentEpoch_1_type_1_partial');
+
+    // down restores the sparse click and invalid-reason indexes; up replaces them again.
+    await partialEventIndexes.down!(context());
+    names = (await events.indexes()).map((index) => index.name);
+    expect(names).toEqual(expect.arrayContaining(['clickId_1_type_1', 'invalidReason_1_at_-1']));
+    expect(names).not.toContain('clickId_1_type_1_partial');
+    await partialEventIndexes.up(context());
+    names = (await events.indexes()).map((index) => index.name);
+    for (const name of partial) expect(names).toContain(name);
   });
 
   it('the lock stops a parallel run, and a crashed lock is reported', async () => {
@@ -171,7 +245,8 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
   });
 
   it('down rolls back the last migration, and up runs it again', async () => {
-    expect(await createMigrator().down(4)).toEqual([
+    expect(await createMigrator().down(5)).toEqual([
+      '20261212-003-partial-event-indexes',
       '20261212-002-experiments',
       '20261212-001-cap-conversion-value',
       '20261208-001-publisher-seller-ids',
@@ -183,6 +258,7 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
       '20261208-001-publisher-seller-ids',
       '20261212-001-cap-conversion-value',
       '20261212-002-experiments',
+      '20261212-003-partial-event-indexes',
     ]);
     expect(await GeoCountryModel.countDocuments()).toBe(249);
   });

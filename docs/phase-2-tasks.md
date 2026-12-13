@@ -208,9 +208,9 @@ Revisit with the mobile SDK (M13), where an app can report its own installs and 
 
 ### ABT-04 · Experiment screens · M · Needs: ABT-03
 
-- [ ] Campaign → "A/B test": choose variants and goal, see a live table (impressions, goal events, rate, uplift, confidence) and a progress bar to the minimum sample
-- [ ] Plain words: "Ad B gets 23% more clicks than Ad A. We are 97% sure this is not chance."
-- [ ] Admin sees experiments in the campaign detail
+- [x] Campaign → "A/B test": choose variants and goal, see a live table (impressions, goal events, rate, uplift, confidence) and a progress bar to the minimum sample
+- [x] Plain words: "Ad B gets 23% more clicks than Ad A. We are 97% sure this is not chance."
+- [x] Admin sees experiments in the campaign detail
 
 **Done when:** an advertiser can start a test, watch it, and see the winner applied.
 

@@ -3,6 +3,7 @@
  * - GET/POST /api/v1/advertiser/campaigns/:id/experiments (mounted on the campaigns router)
  * - GET/PATCH /api/v1/advertiser/experiments/:id, POST …/:id/{pause,resume,stop,apply}
  * - GET /api/v1/admin/campaigns/:id/experiments (read only)
+ * Every change is rate limited per user (`LIMITS.experimentActionsPerUser`).
  */
 import {
   Role,
@@ -14,6 +15,7 @@ import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 
 import { created, ok } from '@/lib/http';
+import { LIMITS, rateLimit } from '@/lib/rateLimit';
 import { requestContext } from '@/lib/requestContext';
 import { authOf, authorize } from '@/middleware/auth';
 import { valid, validate } from '@/middleware/validate';
@@ -24,6 +26,7 @@ const h = (fn: RequestHandler) => fn;
 const idParams = { params: z.strictObject({ id: objectIdSchema }) };
 const createSchemas = { ...idParams, body: createExperimentRequestSchema };
 const updateSchemas = { ...idParams, body: updateExperimentRequestSchema };
+const actionLimit = rateLimit(LIMITS.experimentActionsPerUser, (req) => authOf(req).userId);
 
 /** Adds the campaign's experiment routes to the advertiser campaigns router (role checked there). */
 export function addCampaignExperimentRoutes(router: Router): void {
@@ -37,6 +40,7 @@ export function addCampaignExperimentRoutes(router: Router): void {
   );
   router.post(
     '/:id/experiments',
+    actionLimit,
     validate(createSchemas),
     h(async (req, res) => {
       const { params, body } = valid(req, createSchemas);
@@ -71,6 +75,7 @@ advertiserExperimentsRouter.get(
 );
 advertiserExperimentsRouter.patch(
   '/:id',
+  actionLimit,
   validate(updateSchemas),
   h(async (req, res) => {
     const { params, body } = valid(req, updateSchemas);
@@ -96,17 +101,25 @@ const action =
 
 advertiserExperimentsRouter.post(
   '/:id/pause',
+  actionLimit,
   validate(idParams),
   action(experiments.pauseExperiment),
 );
 advertiserExperimentsRouter.post(
   '/:id/resume',
+  actionLimit,
   validate(idParams),
   action(experiments.resumeExperiment),
 );
 advertiserExperimentsRouter.post(
   '/:id/stop',
+  actionLimit,
   validate(idParams),
   action(experiments.stopExperimentByAdvertiser),
 );
-advertiserExperimentsRouter.post('/:id/apply', validate(idParams), action(experiments.applyWinner));
+advertiserExperimentsRouter.post(
+  '/:id/apply',
+  actionLimit,
+  validate(idParams),
+  action(experiments.applyWinner),
+);

@@ -23,6 +23,13 @@ export const EXPERIMENT_SIGNIFICANCE = 0.05;
 export const EXPERIMENT_LEADER_HOURS = 24;
 /** Running this long without a winner ends the experiment as `no_winner` (D5). */
 export const EXPERIMENT_MAX_DAYS = 30;
+/** While no variant can be shown for this long, the experiment is stopped (review L1). */
+export const EXPERIMENT_NO_SERVABLE_STOP_HOURS = 24;
+/** Auto-apply waits when traffic of the epoch was reversed as invalid this recently (review L4). */
+export const EXPERIMENT_REVERSAL_APPLY_HOLD_HOURS = 24;
+/** Experiments kept per campaign (ended ones included); the list shows the newest this many. */
+export const EXPERIMENT_MAX_PER_CAMPAIGN = 50;
+export const EXPERIMENT_LIST_LIMIT = 50;
 /** Confidence is shown as (1 − p) × 100, never above this (D13). */
 export const EXPERIMENT_MAX_CONFIDENCE_PERCENT = 99.9;
 

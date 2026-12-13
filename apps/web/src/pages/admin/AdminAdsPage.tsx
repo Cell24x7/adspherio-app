@@ -20,6 +20,7 @@ import { PageHeader } from '@/layouts/PanelLayout';
 import { apiList, apiRequest } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
 import { REJECTION_OPTIONS, adminCampaignKeys } from '@/lib/campaigns';
+import { adStatusKey } from '@/lib/experiments';
 import { formatDateTime, timeAgo } from '@/lib/format';
 import { categoryName, useCategories } from '@/lib/sites';
 import { CreativePreview } from '@/pages/campaigns/AdPreview';
@@ -148,7 +149,11 @@ export function AdminAdsPage() {
           header: 'Waiting',
           cell: (row) => (row.queuedAt ? timeAgo(row.queuedAt) : '—'),
         }
-      : { key: 'status', header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
+      : {
+          key: 'status',
+          header: 'Status',
+          cell: (row) => <StatusBadge status={adStatusKey(row)} />,
+        },
   ];
 
   return (
@@ -310,7 +315,7 @@ export function AdminAdDetailPage() {
         title={ad.name}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            <StatusBadge status={ad.status} />
+            <StatusBadge status={adStatusKey(ad)} />
             {ad.isChange ? <StatusBadge status="pending_review" /> : null}
             <span className="text-muted-foreground">
               {ad.advertiser.businessName ?? ad.advertiser.name} ·{' '}

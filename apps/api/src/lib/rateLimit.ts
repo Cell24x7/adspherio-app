@@ -56,6 +56,12 @@ export const LIMITS = {
    */
   reportConfirmPerAddress: { name: 'report_confirm_to', points: 3, durationSeconds: 24 * 60 * 60 },
   reportConfirmPerUser: { name: 'report_confirm_user', points: 20, durationSeconds: 24 * 60 * 60 },
+  /** A/B test changes (start, edit, pause, resume, stop, apply), per user (plan 13, review L7). */
+  experimentActionsPerUser: {
+    name: 'experiment_action_user',
+    points: 60,
+    durationSeconds: 60 * 60,
+  },
 } as const satisfies Record<string, LimitRule>;
 
 const limiters = new Map<string, RateLimiterAbstract>();

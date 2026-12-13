@@ -25,9 +25,16 @@ import { processConversion } from '@/modules/conversions/conversion.processor';
 import { ConversionGoalModel } from '@/modules/conversions/conversionGoal.model';
 import { EventModel } from '@/modules/events/event.model';
 import { processEvents } from '@/modules/events/event.processor';
-import { checkExperiments } from '@/modules/experiments/experiment.jobs';
+import {
+  checkExperiment,
+  checkExperiments,
+  declareWinner,
+} from '@/modules/experiments/experiment.jobs';
+import { followUpExperiment } from '@/modules/experiments/experiment.lifecycle';
 import { ExperimentModel, type Experiment } from '@/modules/experiments/experiment.model';
-import { startExperiment } from '@/modules/experiments/experiment.service';
+import { evaluateEpoch } from '@/modules/experiments/experiment.results';
+import { startExperiment, updateExperiment } from '@/modules/experiments/experiment.service';
+import { reverseSiteTraffic } from '@/modules/fraud/fraud.service';
 import { NotificationModel } from '@/modules/notifications/notification.model';
 import { counterKeys } from '@/modules/serving/counters';
 import { decide, type AdRequest } from '@/modules/serving/decide';
@@ -749,8 +756,8 @@ describe('winner detection with known data (ABT-03, D9–D11, D13)', () => {
     const setup = await setUp();
     const experiment = await start(setup);
     await setStats(setup, experiment, [
-      { impressions: 10_000, clicks: 150 },
-      { impressions: 10_000, clicks: 200 },
+      { impressions: 9_000, clicks: 135 },
+      { impressions: 9_000, clicks: 180 },
     ]);
     const t0 = new Date(Date.now() + HOUR);
     expect(await checkExperiments(t0)).toMatchObject({ leading: 1, winner_found: 0 });
@@ -759,16 +766,25 @@ describe('winner detection with known data (ABT-03, D9–D11, D13)', () => {
     expect(leading.leaderAdId?.equals(setup.ads[1]!._id)).toBe(true);
     expect(leading.leaderSince?.getTime()).toBe(t0.getTime());
 
-    // 23 hours later: still the leader, not yet the winner.
+    // 23 hours later (with new data): still the leader, not yet the winner.
+    await setStats(setup, experiment, [
+      { impressions: 9_500, clicks: 142 },
+      { impressions: 9_500, clicks: 190 },
+    ]);
     expect(await checkExperiments(new Date(t0.getTime() + 23 * HOUR))).toMatchObject({
       leading: 1,
     });
     expect((await reload(experiment._id)).leaderSince?.getTime()).toBe(t0.getTime());
 
+    await setStats(setup, experiment, [
+      { impressions: 10_000, clicks: 150 },
+      { impressions: 10_000, clicks: 200 },
+    ]);
     const decidedAt = new Date(t0.getTime() + 24 * HOUR);
     expect(await checkExperiments(decidedAt)).toMatchObject({ winner_found: 1 });
     const won = await reload(experiment._id);
     expect(won).toMatchObject({ status: 'winner_found' });
+    expect(won.pendingFollowUp).toBeUndefined();
     expect(won.appliedAt?.getTime()).toBe(decidedAt.getTime());
     expect(won.result?.winnerAdId?.equals(setup.ads[1]!._id)).toBe(true);
     // The numbers used are stored.
@@ -832,11 +848,11 @@ describe('winner detection with known data (ABT-03, D9–D11, D13)', () => {
   it('the 24 hours must be in a row: a check without significance starts again', async () => {
     const setup = await setUp();
     const experiment = await start(setup);
-    const clear = [
-      { impressions: 10_000, clicks: 150 },
-      { impressions: 10_000, clicks: 200 },
+    const clear = (impressions: number) => [
+      { impressions, clicks: impressions * 0.015 },
+      { impressions, clicks: impressions * 0.02 },
     ];
-    await setStats(setup, experiment, clear);
+    await setStats(setup, experiment, clear(10_000));
     const t0 = new Date(Date.now() + HOUR);
     await checkExperiments(t0);
     // Twelve hours later the difference has shrunk to noise.
@@ -849,12 +865,14 @@ describe('winner detection with known data (ABT-03, D9–D11, D13)', () => {
     });
     expect((await reload(experiment._id)).leaderAdId).toBeUndefined();
     // Clear again: the streak starts at this check, so 24 hours after t0 is not enough.
-    await setStats(setup, experiment, clear);
+    await setStats(setup, experiment, clear(13_000));
     await checkExperiments(new Date(t0.getTime() + 13 * HOUR));
+    await setStats(setup, experiment, clear(14_000));
     expect(await checkExperiments(new Date(t0.getTime() + 24 * HOUR))).toMatchObject({
       leading: 1,
       winner_found: 0,
     });
+    await setStats(setup, experiment, clear(15_000));
     expect(await checkExperiments(new Date(t0.getTime() + 37 * HOUR))).toMatchObject({
       winner_found: 1,
     });
@@ -908,6 +926,11 @@ describe('winner detection with known data (ABT-03, D9–D11, D13)', () => {
       { impressions: 5_000, clicks: 90 },
     ]);
     await checkExperiments(new Date(t0.getTime() + HOUR));
+    await setStats(setup, experiment, [
+      { impressions: 5_200, clicks: 133 },
+      { impressions: 5_200, clicks: 94 },
+      { impressions: 5_200, clicks: 94 },
+    ]);
     expect(await checkExperiments(new Date(t0.getTime() + 25 * HOUR))).toMatchObject({
       winner_found: 1,
     });
@@ -933,6 +956,10 @@ describe('winner detection with known data (ABT-03, D9–D11, D13)', () => {
     await AdModel.updateOne({ _id: setup.ads[0]!._id }, { $set: { status: 'approved' } });
 
     await checkExperiments(t0);
+    await setStats(setup, experiment, [
+      { impressions: 10_500, clicks: 158 },
+      { impressions: 10_500, clicks: 210 },
+    ]);
     expect(await checkExperiments(new Date(t0.getTime() + 24 * HOUR))).toMatchObject({
       winner_found: 1,
     });
@@ -1039,5 +1066,393 @@ describe('winner detection with known data (ABT-03, D9–D11, D13)', () => {
     ]);
     expect(res.body.data.live.leaderAdId).toBe(experiment.variants[1]!.adId.toString());
     expect(res.body.data.live.leaderSignificant).toBe(true);
+  });
+});
+
+/** Drives an experiment to a significant leader at t0 with growing data (L8). */
+async function leadUntil(setup: SetUp, experiment: Experiment, t0: Date) {
+  await setStats(setup, experiment, [
+    { impressions: 9_000, clicks: 135 },
+    { impressions: 9_000, clicks: 180 },
+  ]);
+  await checkExperiments(t0);
+  await setStats(setup, experiment, [
+    { impressions: 10_000, clicks: 150 },
+    { impressions: 10_000, clicks: 200 },
+  ]);
+}
+
+const expUrl = (experiment: Experiment) =>
+  `/api/v1/advertiser/experiments/${experiment._id.toString()}`;
+
+describe('security review fixes (M11)', () => {
+  it('M1: a copy loaded before a change cannot decide with the old values', async () => {
+    const setup = await setUp();
+    const experiment = await start(setup);
+    const t0 = new Date(Date.now() + HOUR);
+    await leadUntil(setup, experiment, t0);
+    const decideAt = new Date(t0.getTime() + 24 * HOUR);
+
+    // Auto-apply switched off after the job loaded its copy.
+    const stale = await reload(experiment._id);
+    expect(stale.leaderSince?.getTime()).toBe(t0.getTime());
+    await request(app).patch(expUrl(experiment)).set(setup.auth).send({ autoApply: false });
+    expect(await declareWinner(stale, await evaluateEpoch(stale), decideAt)).toBe(false);
+    expect((await reload(experiment._id)).status).toBe('running');
+    // The check reads it again: the winner is found, but nothing is paused.
+    expect(await checkExperiment(stale, decideAt)).toBe('winner_found');
+    const won = await reload(experiment._id);
+    expect(won.autoApply).toBe(false);
+    expect(won.appliedAt).toBeUndefined();
+    expect(await AdModel.countDocuments({ status: 'approved' })).toBe(2);
+    expect(
+      (await NotificationModel.findOne({ type: 'experiment.winner_found' }).lean())?.title,
+    ).toBeTruthy();
+  });
+
+  it('M1: a raised minimum sample or a pause and resume in between is not ignored', async () => {
+    const setup = await setUp();
+    const experiment = await start(setup);
+    const t0 = new Date(Date.now() + HOUR);
+    await leadUntil(setup, experiment, t0);
+    const decideAt = new Date(t0.getTime() + 24 * HOUR);
+
+    const stale = await reload(experiment._id);
+    await request(app).patch(expUrl(experiment)).set(setup.auth).send({ minImpressions: 50_000 });
+    expect(await declareWinner(stale, await evaluateEpoch(stale), decideAt)).toBe(false);
+    expect(await checkExperiment(stale, decideAt)).toBe('waiting');
+    expect((await reload(experiment._id)).leaderAdId).toBeUndefined();
+
+    const other = await setUp();
+    const second = await start(other);
+    await leadUntil(other, second, t0);
+    const staleSecond = await reload(second._id);
+    expect(
+      (
+        await request(app)
+          .post(`${expUrl(second)}/pause`)
+          .set(other.auth)
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request(app)
+          .post(`${expUrl(second)}/resume`)
+          .set(other.auth)
+      ).status,
+    ).toBe(200);
+    expect(await declareWinner(staleSecond, await evaluateEpoch(staleSecond), decideAt)).toBe(
+      false,
+    );
+    // The streak starts again at this check.
+    expect(await checkExperiment(staleSecond, decideAt)).toBe('leading');
+    const fresh = await reload(second._id);
+    expect(fresh.status).toBe('running');
+    expect(fresh.leaderSince?.getTime()).toBe(decideAt.getTime());
+  });
+
+  it('L1: no variant servable for 24 hours in a row stops the test and tells the advertiser', async () => {
+    const setup = await setUp();
+    const experiment = await start(setup);
+    const ids = setup.ads.map((ad) => ad._id);
+    await AdModel.updateMany({ _id: trusted({ $in: ids }) }, { $set: { status: 'paused' } });
+    const t0 = new Date(Date.now() + HOUR);
+    expect(await checkExperiments(t0)).toMatchObject({ waiting: 1 });
+    expect((await reload(experiment._id)).noServableSince?.getTime()).toBe(t0.getTime());
+    const dto = await request(app).get(expUrl(experiment)).set(setup.auth);
+    expect(dto.body.data.noServableSince).toBe(t0.toISOString());
+
+    // One variant back for a while resets the clock.
+    await AdModel.updateOne({ _id: ids[0] }, { $set: { status: 'approved' } });
+    await checkExperiments(new Date(t0.getTime() + HOUR));
+    expect((await reload(experiment._id)).noServableSince).toBeUndefined();
+    await AdModel.updateOne({ _id: ids[0] }, { $set: { status: 'paused' } });
+    const t1 = new Date(t0.getTime() + 2 * HOUR);
+    await checkExperiments(t1);
+    expect(await checkExperiments(new Date(t1.getTime() + 23 * HOUR))).toMatchObject({
+      waiting: 1,
+    });
+    expect(await checkExperiments(new Date(t1.getTime() + 24 * HOUR))).toMatchObject({
+      stopped: 1,
+    });
+    expect(await reload(experiment._id)).toMatchObject({
+      status: 'stopped',
+      stopReason: 'no_servable_variant',
+    });
+    expect(
+      await AuditLogModel.countDocuments({
+        action: 'experiment.stop',
+        'after.reason': 'no_servable_variant',
+      }),
+    ).toBe(1);
+    const note = await NotificationModel.findOne({ type: 'experiment.stopped' }).lean();
+    expect(note?.body).toBe(
+      'None of its ads could be shown for 24 hours, so the campaign was not delivering.',
+    );
+  });
+
+  it('L2: the winner is only applied while the winning ad runs', async () => {
+    const setup = await setUp();
+    const experiment = await start(setup, { autoApply: false });
+    const t0 = new Date(Date.now() + HOUR);
+    await leadUntil(setup, experiment, t0);
+    expect(await checkExperiments(new Date(t0.getTime() + 24 * HOUR))).toMatchObject({
+      winner_found: 1,
+    });
+    const winner = setup.ads[1]!;
+    await pauseAd(setup.advertiserId, winner._id.toString(), setup.ctx);
+    const refused = await request(app)
+      .post(`${expUrl(experiment)}/apply`)
+      .set(setup.auth);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.message).toContain('Ad B, the winner, is not running');
+    expect((await AdModel.findById(setup.ads[0]!._id).lean())?.status).toBe('approved');
+    expect((await reload(experiment._id)).appliedAt).toBeUndefined();
+
+    // Auto-apply in the job: skipped, with the reason stored and audited.
+    await ExperimentModel.updateOne(
+      { _id: experiment._id },
+      { $set: { autoApply: true, pendingFollowUp: true } },
+    );
+    await NotificationModel.deleteMany({});
+    expect(await followUpExperiment(experiment._id)).toBe(true);
+    const skipped = await reload(experiment._id);
+    expect(skipped).toMatchObject({ applySkipReason: 'winner_not_running' });
+    expect(skipped.pendingFollowUp).toBeUndefined();
+    expect(await AuditLogModel.countDocuments({ action: 'experiment.apply_skipped' })).toBe(1);
+    expect((await AdModel.findById(setup.ads[0]!._id).lean())?.status).toBe('approved');
+    const note = await NotificationModel.findOne({ type: 'experiment.winner_found' }).lean();
+    expect(note).toBeTruthy();
+
+    // Once it runs again, the advertiser applies it by hand.
+    await resumeAd(setup.advertiserId, winner._id.toString(), setup.ctx);
+    const applied = await request(app)
+      .post(`${expUrl(experiment)}/apply`)
+      .set(setup.auth);
+    expect(applied.status).toBe(200);
+    expect(applied.body.data).toMatchObject({ applySkipReason: null });
+    expect(applied.body.data.appliedAt).toBeTruthy();
+    expect((await AdModel.findById(setup.ads[0]!._id).lean())?.status).toBe('paused');
+  });
+
+  it('L3: an apply or a notification a crash cut short is finished later', async () => {
+    const setup = await setUp();
+    const experiment = await start(setup, { autoApply: false });
+    const t0 = new Date(Date.now() + HOUR);
+    await leadUntil(setup, experiment, t0);
+    await checkExperiments(new Date(t0.getTime() + 24 * HOUR));
+    // A manual apply that stopped after pausing the loser: it can run again.
+    await AdModel.updateOne(
+      { _id: setup.ads[0]!._id },
+      { $set: { status: 'paused', pausedBy: 'experiment' } },
+    );
+    const retried = await request(app)
+      .post(`${expUrl(experiment)}/apply`)
+      .set(setup.auth);
+    expect(retried.status).toBe(200);
+    expect(retried.body.data.appliedAt).toBeTruthy();
+    expect(await AuditLogModel.countDocuments({ action: 'experiment.apply' })).toBe(1);
+
+    // An auto-apply decision whose follow-up never ran (crash after the decision).
+    const other = await setUp();
+    const second = await start(other);
+    await leadUntil(other, second, t0);
+    await ExperimentModel.updateOne(
+      { _id: second._id },
+      {
+        $set: {
+          status: 'winner_found',
+          pendingFollowUp: true,
+          result: (await reload(experiment._id)).result,
+        },
+      },
+    );
+    await ExperimentModel.updateOne(
+      { _id: second._id },
+      {
+        $set: {
+          'result.winnerAdId': other.ads[1]!._id,
+          'result.variants.0.adId': other.ads[0]!._id,
+          'result.variants.1.adId': other.ads[1]!._id,
+          'result.comparisons.0.adId': other.ads[0]!._id,
+        },
+      },
+    );
+    await NotificationModel.deleteMany({});
+    await checkExperiments(new Date(t0.getTime() + 25 * HOUR));
+    const finished = await reload(second._id);
+    expect(finished.appliedAt).toBeTruthy();
+    expect(finished.pendingFollowUp).toBeUndefined();
+    expect((await AdModel.findById(other.ads[0]!._id).lean())?.status).toBe('paused');
+    expect(await NotificationModel.countDocuments({ type: 'experiment.winner_found' })).toBe(1);
+    // A second run sends nothing more.
+    await checkExperiments(new Date(t0.getTime() + 26 * HOUR));
+    expect(await NotificationModel.countDocuments({ type: 'experiment.winner_found' })).toBe(1);
+  });
+
+  it('L4: reversed traffic restarts a running streak, holds auto-apply, and tells a decided one', async () => {
+    const setup = await setUp();
+    const experiment = await start(setup);
+    const click = (impressionId: string) => ({
+      type: 'click' as const,
+      at: new Date(Date.now() - HOUR),
+      impressionId,
+      advertiserId: setup.advertiser._id,
+      campaignId: setup.campaign._id,
+      adId: setup.ads[1]!._id,
+      publisherId: setup.publisher._id,
+      siteId: setup.site._id,
+      adUnitId: setup.unit._id,
+      billable: false,
+      costMicros: 0,
+      clickId: `${impressionId}-clickid-xxxxxxxx`.slice(0, 32),
+      experimentId: experiment._id,
+      experimentEpoch: 1,
+      expiresAt: new Date(Date.now() + DAY),
+    });
+    const reverse = () =>
+      reverseSiteTraffic(
+        {
+          siteId: setup.site._id.toString(),
+          from: new Date(Date.now() - 2 * HOUR),
+          to: new Date(Date.now() - 60_000),
+          reason: 'Click farm',
+        },
+        adminCtx,
+      );
+    await ExperimentModel.updateOne(
+      { _id: experiment._id },
+      { $set: { leaderAdId: setup.ads[1]!._id, leaderSince: new Date(Date.now() - DAY) } },
+    );
+    await EventModel.create(click('imp-rev-1'));
+    await reverse();
+    const flagged = await reload(experiment._id);
+    expect(flagged.trafficReversedAt).toBeTruthy();
+    expect(flagged.leaderAdId).toBeUndefined();
+    expect(await AuditLogModel.countDocuments({ action: 'experiment.traffic_reversed' })).toBe(1);
+    // Traffic of an old epoch only: nothing happens.
+    await ExperimentModel.updateOne({ _id: experiment._id }, { $inc: { epoch: 1 } });
+    await EventModel.create(click('imp-rev-2'));
+    await reverse();
+    expect(await AuditLogModel.countDocuments({ action: 'experiment.traffic_reversed' })).toBe(1);
+    await ExperimentModel.updateOne({ _id: experiment._id }, { $inc: { epoch: -1 } });
+
+    // A winner found within 24 hours of a reversal is not applied automatically.
+    const t0 = new Date(Date.now() + HOUR);
+    await leadUntil(setup, experiment, t0);
+    const decideAt = new Date(t0.getTime() + 24 * HOUR);
+    await ExperimentModel.updateOne(
+      { _id: experiment._id },
+      { $set: { trafficReversedAt: new Date(decideAt.getTime() - HOUR) } },
+    );
+    expect(await checkExperiments(decideAt)).toMatchObject({ winner_found: 1 });
+    const won = await reload(experiment._id);
+    expect(won).toMatchObject({ status: 'winner_found', applySkipReason: 'traffic_reversed' });
+    expect(won.appliedAt).toBeUndefined();
+    expect(await AdModel.countDocuments({ status: 'approved' })).toBe(2);
+
+    // Traffic behind the decided result is reversed later: the advertiser is told.
+    await EventModel.create(click('imp-rev-3'));
+    await reverse();
+    const note = await NotificationModel.findOne({ type: 'experiment.traffic_reversed' }).lean();
+    expect(note?.title).toBe('Some traffic of "Headline test" was invalid');
+    const dto = await request(app).get(expUrl(experiment)).set(setup.auth);
+    expect(dto.body.data.trafficReversedAt).toBeTruthy();
+    expect(dto.body.data.applySkipReason).toBe('traffic_reversed');
+  });
+
+  it('L5: settings cannot change once the test ended between the read and the write', async () => {
+    const setup = await setUp();
+    const experiment = await start(setup);
+    const stale = await reload(experiment._id);
+    await ExperimentModel.updateOne({ _id: experiment._id }, { $set: { status: 'no_winner' } });
+    const spy = vi
+      .spyOn(ExperimentModel, 'findOne')
+      .mockReturnValueOnce({ lean: () => Promise.resolve(stale) } as never);
+    await expect(
+      updateExperiment(
+        setup.advertiserId,
+        experiment._id.toString(),
+        { autoApply: false },
+        setup.ctx,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    spy.mockRestore();
+    expect((await reload(experiment._id)).autoApply).toBe(true);
+  });
+
+  it('L7: at most 50 tests per campaign, the list shows the newest 50, and changes are rate limited', async () => {
+    const setup = await setUp();
+    const base = await start(setup);
+    const { _id: _ignored, ...rest } = base;
+    await ExperimentModel.collection.insertMany(
+      Array.from({ length: 50 }, (_, index) => ({
+        ...rest,
+        name: `Old ${index.toString()}`,
+        status: 'stopped',
+        stopReason: 'advertiser',
+        createdAt: new Date(Date.now() - (index + 1) * DAY),
+      })),
+    );
+    await request(app)
+      .post(`${expUrl(base)}/stop`)
+      .set(setup.auth);
+    const refused = await request(app)
+      .post(`/api/v1/advertiser/campaigns/${setup.campaign._id.toString()}/experiments`)
+      .set(setup.auth)
+      .send({ name: 'One more', adIds: setup.ads.map((ad) => ad._id.toString()), goal: 'ctr' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.message).toContain('at most 50 A/B tests');
+    const list = await request(app)
+      .get(`/api/v1/advertiser/campaigns/${setup.campaign._id.toString()}/experiments`)
+      .set(setup.auth);
+    expect(list.body.data).toHaveLength(50);
+    expect(list.body.data[0].id).toBe(base._id.toString());
+
+    // 60 changes an hour per user (the stop and the refused start used two); the 61st is refused.
+    const statuses: number[] = [];
+    for (let i = 0; i < 58; i += 1)
+      statuses.push(
+        (
+          await request(app)
+            .patch(expUrl(base))
+            .set(setup.auth)
+            .send({ name: `Name ${i.toString()}` })
+        ).status,
+      );
+    expect(new Set(statuses)).toEqual(new Set([200]));
+    expect(
+      (await request(app).patch(expUrl(base)).set(setup.auth).send({ name: 'x1' })).status,
+    ).toBe(429);
+  });
+
+  it('L8: an hour without new trials does not count towards the 24 hours', async () => {
+    const setup = await setUp();
+    const experiment = await start(setup);
+    const t0 = new Date(Date.now() + HOUR);
+    await setStats(setup, experiment, [
+      { impressions: 10_000, clicks: 150 },
+      { impressions: 10_000, clicks: 200 },
+    ]);
+    await checkExperiments(t0);
+    // The campaign ran out of budget: no new data for 24 hours.
+    const idleUntil = new Date(t0.getTime() + 24 * HOUR);
+    expect(await checkExperiments(idleUntil)).toMatchObject({ leading: 1, winner_found: 0 });
+    expect((await reload(experiment._id)).leaderSince?.getTime()).toBe(idleUntil.getTime());
+    // Data again: 24 hours with data are still needed.
+    await setStats(setup, experiment, [
+      { impressions: 11_000, clicks: 165 },
+      { impressions: 11_000, clicks: 220 },
+    ]);
+    expect(await checkExperiments(new Date(idleUntil.getTime() + 12 * HOUR))).toMatchObject({
+      leading: 1,
+    });
+    await setStats(setup, experiment, [
+      { impressions: 12_000, clicks: 180 },
+      { impressions: 12_000, clicks: 240 },
+    ]);
+    expect(await checkExperiments(new Date(idleUntil.getTime() + 24 * HOUR))).toMatchObject({
+      winner_found: 1,
+    });
   });
 });

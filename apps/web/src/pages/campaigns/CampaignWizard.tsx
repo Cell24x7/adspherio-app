@@ -46,6 +46,7 @@ import {
   useCampaignLimits,
 } from '@/lib/campaigns';
 import { goalIdsOf } from '@/lib/conversions';
+import { adStatusKey } from '@/lib/experiments';
 import { categoryName, useCategories } from '@/lib/sites';
 
 import { AdEditor } from './AdEditor';
@@ -425,8 +426,10 @@ export function AdCard({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge status={ad.status} />
-          {ad.adminHold ? <StatusBadge status="paused_by_admin" /> : null}
+          <StatusBadge status={adStatusKey(ad)} />
+          {ad.adminHold && adStatusKey(ad) !== 'paused_by_admin' ? (
+            <StatusBadge status="paused_by_admin" />
+          ) : null}
           {onEdit ? (
             <Button size="sm" variant="outline" onClick={onEdit}>
               <Pencil /> Edit

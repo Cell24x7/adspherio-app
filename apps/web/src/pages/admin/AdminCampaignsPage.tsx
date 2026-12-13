@@ -16,8 +16,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { PageHeader } from '@/layouts/PanelLayout';
 import { apiList, apiRequest } from '@/lib/api/client';
 import { FORMAT_LABELS, PRICING_LABELS, adminCampaignKeys, isEnded, rupees } from '@/lib/campaigns';
+import { adStatusKey } from '@/lib/experiments';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { BudgetBar } from '@/pages/campaigns/CampaignsPage';
+import { AdminCampaignExperiments } from '@/pages/campaigns/Experiments';
 import { CampaignSummary } from '@/pages/campaigns/CampaignWizard';
 
 type Advertiser = { id: string; name: string; email: string; businessName: string | null };
@@ -237,13 +239,14 @@ export function AdminCampaignDetailPage() {
                     </Link>
                     <span className="flex items-center gap-2">
                       {ad.pendingChange ? <StatusBadge status="pending_review" /> : null}
-                      <StatusBadge status={ad.status} />
+                      <StatusBadge status={adStatusKey(ad)} />
                     </span>
                   </li>
                 ))}
               </ul>
             </CardContent>
           </Card>
+          <AdminCampaignExperiments campaignId={campaign.id} />
         </div>
         <Card>
           <CardHeader>
