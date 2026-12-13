@@ -159,6 +159,15 @@ export async function countEmails(to: string, subject: RegExp): Promise<number> 
 
 const API_DIR = fileURLToPath(new URL('../apps/api/', import.meta.url));
 
+/** Runs a few lines of the API's own code with tsx in apps/api (its .env, local Redis). */
+async function runApiCode(lines: string[]): Promise<void> {
+  await promisify(execFile)(
+    'pnpm',
+    ['exec', 'tsx', '--env-file-if-exists=.env', '--input-type=module', '--eval', lines.join('\n')],
+    { cwd: API_DIR, timeout: 120_000 },
+  );
+}
+
 /**
  * Queues one scheduled email report for the running worker, as the 08:00 IST job does
  * (reports.schedules → reports.scheduleSend, same job id). Runs the API's own queue code with tsx
@@ -166,7 +175,7 @@ const API_DIR = fileURLToPath(new URL('../apps/api/', import.meta.url));
  */
 export async function queueScheduledReport(scheduleId: string): Promise<void> {
   if (!/^[a-f0-9]{24}$/.test(scheduleId)) throw new Error('Not a schedule id');
-  const code = [
+  await runApiCode([
     "import { istDayKey } from '@adspherio/shared';",
     "import { SYSTEM_JOB, closeQueues, enqueueSystemJob } from '@/jobs/queues';",
     "import { closeRedis } from '@/lib/redis';",
@@ -175,12 +184,23 @@ export async function queueScheduledReport(scheduleId: string): Promise<void> {
     `  { jobId: 'report-schedule-${scheduleId}-' + day, attempts: 1 });`,
     'await closeQueues();',
     'await closeRedis();',
-  ].join('\n');
-  await promisify(execFile)(
-    'pnpm',
-    ['exec', 'tsx', '--env-file-if-exists=.env', '--input-type=module', '--eval', code],
-    { cwd: API_DIR, timeout: 120_000 },
-  );
+  ]);
+}
+
+/**
+ * Queues one run of the hourly A/B test check (`experiments.check`, the job the `20 * * * *`
+ * scheduler adds) for the running worker, with a job id of its own so it is never deduplicated.
+ * Like the real job it checks every running experiment in the local database.
+ */
+export async function queueExperimentsCheck(): Promise<void> {
+  const jobId = `experiments-check-e2e-${Date.now().toString(36)}`;
+  await runApiCode([
+    "import { SYSTEM_JOB, closeQueues, enqueueSystemJob } from '@/jobs/queues';",
+    "import { closeRedis } from '@/lib/redis';",
+    `await enqueueSystemJob(SYSTEM_JOB.experimentsCheck, {}, { jobId: '${jobId}', attempts: 1 });`,
+    'await closeQueues();',
+    'await closeRedis();',
+  ]);
 }
 
 /** The first link in an email that contains `path`. */

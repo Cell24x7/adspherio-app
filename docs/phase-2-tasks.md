@@ -439,7 +439,7 @@ Behind the feature flag `SOCIAL_ADS_ENABLED` until Meta and Google approve the a
 
 ### WEB-01 · Ship features on the public site · S (per feature)
 
-- [ ] Move each shipped feature from "Coming soon" to its page (formats, targeting, reports, publishers → apps, advertisers → AI and A/B). M10 done: reports page, conversions and email reports
+- [ ] Move each shipped feature from "Coming soon" to its page (formats, targeting, reports, publishers → apps, advertisers → AI and A/B). M10 done: reports page, conversions and email reports; M11 done: A/B testing on the advertisers page
 - [ ] New help pages: conversion setup, VAST setup, Android and iOS install guides. M10 done: conversion setup (`/help/conversion-tracking`)
 - [ ] Site facts updated (new floors, formats, SDK sizes); website quality checks stay green
 
