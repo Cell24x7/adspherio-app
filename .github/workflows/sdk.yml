@@ -158,6 +158,35 @@ jobs:
           -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}"
           -resultBundlePath "$RUNNER_TEMP/AdspherioTests.xcresult"
 
+      - name: Failing tests as annotations (job logs need a login; annotations are public)
+        if: failure()
+        run: |
+          bundle="$RUNNER_TEMP/AdspherioTests.xcresult"
+          if [ ! -d "$bundle" ]; then echo "::error title=iOS tests::no result bundle"; exit 0; fi
+          xcrun xcresulttool get test-results summary --path "$bundle" --compact > "$RUNNER_TEMP/summary.json" || true
+          xcrun xcresulttool get build-results --path "$bundle" --compact > "$RUNNER_TEMP/build.json" || true
+          python3 - "$RUNNER_TEMP/summary.json" "$RUNNER_TEMP/build.json" <<'PY'
+          import json, sys
+
+          def esc(text):
+              return str(text).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')[:900]
+
+          def load(path):
+              try:
+                  with open(path) as handle:
+                      return json.load(handle)
+              except Exception:
+                  return {}
+
+          summary = load(sys.argv[1])
+          for failure in summary.get('testFailures', [])[:30]:
+              print(f"::error title={esc(failure.get('testName', 'test'))}::{esc(failure.get('failureText', ''))}")
+          build = load(sys.argv[2])
+          for issue in build.get('errors', [])[:30]:
+              print(f"::error title=build::{esc(issue.get('message', issue))}")
+          print('result:', summary.get('result'), 'failed:', summary.get('failedTests'))
+          PY
+
       - name: Device build (arm64)
         run: >-
           xcodebuild build -scheme Adspherio -configuration Release
