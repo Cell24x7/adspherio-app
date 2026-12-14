@@ -14,6 +14,8 @@ export const queuedMedia: { adId: string; target: 'live' | 'pending'; key: strin
 export const queuedEvents: Record<string, unknown>[] = [];
 /** Conversion calls queued in this test file. */
 export const queuedConversions: Record<string, unknown>[] = [];
+/** AI review notes queued in this test file (plan 16 A11). */
+export const queuedAiReviews: { adId: string }[] = [];
 /** Billing jobs queued in this test file. */
 export const queuedBilling: { documentId: string; kind: string }[] = [];
 
@@ -36,6 +38,10 @@ export function mockEmailQueue(actual: typeof Queues): typeof Queues {
     enqueueConversion: (data: Record<string, unknown>) => {
       queuedConversions.push(data);
       return Promise.resolve(`conversion-${queuedConversions.length.toString()}`);
+    },
+    enqueueAiReview: (data: { adId: string }) => {
+      queuedAiReviews.push(data);
+      return Promise.resolve(`ai-review-${data.adId}`);
     },
     enqueueBilling: (data: { documentId: string; kind: string }) => {
       queuedBilling.push(data);

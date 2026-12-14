@@ -3,7 +3,7 @@
  * accepted and when. Change the version whenever the text changes.
  */
 export const TERMS_VERSION = '2026-12-01';
-export const PRIVACY_VERSION = '2026-12-13';
+export const PRIVACY_VERSION = '2026-12-14';
 
 /** Version of the ad content policy (REV-02) accepted on every ad. */
 export const AD_POLICY_VERSION = '2026-12-08';

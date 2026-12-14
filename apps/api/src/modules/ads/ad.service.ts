@@ -29,6 +29,7 @@ import { Types, trusted } from 'mongoose';
 import { enqueueMedia } from '@/jobs/queues';
 import { badRequest, conflict, notFound } from '@/lib/errors';
 import type { RequestContext } from '@/lib/requestContext';
+import { queueAiReviews } from '@/modules/ai/reviewQueue';
 import { audit } from '@/modules/audit/audit.service';
 import { CampaignModel } from '@/modules/campaigns/campaign.model';
 import { FINAL_STATUSES } from '@/modules/campaigns/campaign.status';
@@ -475,6 +476,7 @@ export async function createAd(
   if (toReview) {
     await syncCampaignWithAds(campaign._id, ctx, now);
     await adReviewNeeded(advertiserId);
+    await queueAiReviews([ad._id]);
   }
   return toAdInfo(ad.toObject());
 }
@@ -548,8 +550,10 @@ export async function updateAd(
       },
     });
     const pendingVideo = built.video as { processing?: string } | undefined;
-    if (changed && (!pendingVideo || pendingVideo.processing === 'ready'))
+    if (changed && (!pendingVideo || pendingVideo.processing === 'ready')) {
       await adReviewNeeded(advertiserId);
+      await queueAiReviews([ad._id]);
+    }
     return toAdInfo((await AdModel.findById(ad._id).lean<AdDoc>())!);
   }
 
@@ -576,6 +580,8 @@ export async function updateAd(
       $unset: {
         ...unsetAlt,
         review: 1,
+        // The texts may have changed: an AI note about the old ones is no longer valid (A11).
+        aiReview: 1,
         ...(built.video ? {} : { video: 1 }),
         ...(built.native ? {} : { native: 1 }),
       },
@@ -596,6 +602,7 @@ export async function updateAd(
     await syncCampaignWithAds(ad.campaignId, ctx, now);
     if (toReview) await adReviewNeeded(advertiserId);
   }
+  if (toReview) await queueAiReviews([ad._id]);
   return toAdInfo((await AdModel.findById(ad._id).lean<AdDoc>())!);
 }
 
@@ -702,5 +709,6 @@ export async function submitAd(
   await audit(ctx, { action: 'ad.submit', targetType: 'ad', targetId: ad._id });
   await syncCampaignWithAds(ad.campaignId, ctx, now);
   await adReviewNeeded(advertiserId);
+  await queueAiReviews([ad._id]);
   return toAdInfo((await AdModel.findById(ad._id).lean<AdDoc>())!);
 }

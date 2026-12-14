@@ -41,6 +41,7 @@ import type { z } from 'zod';
 import { badRequest, conflict, notFound } from '@/lib/errors';
 import type { RequestContext } from '@/lib/requestContext';
 import { AdModel } from '@/modules/ads/ad.model';
+import { queueAiReviews } from '@/modules/ai/reviewQueue';
 import { audit } from '@/modules/audit/audit.service';
 import { CategoryModel } from '@/modules/categories/category.model';
 import { ConversionGoalModel } from '@/modules/conversions/conversionGoal.model';
@@ -859,6 +860,7 @@ export async function submitCampaign(
     count: ads.length,
     advertiser: advertiser?.name ?? 'An advertiser',
   });
+  await queueAiReviews(ads.map((ad) => ad._id));
   return toCampaignDetail(await loadCampaign(campaignId));
 }
 

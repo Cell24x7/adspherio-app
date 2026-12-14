@@ -15,6 +15,8 @@ export const QUEUE = {
   events: 'events',
   /** Conversion calls from advertisers' sites and servers (CNV-02). */
   conversions: 'conversions',
+  /** AI review notes on ads waiting for review (AIA-04, plan 16 A11). */
+  ai: 'ai',
 } as const;
 export type QueueName = (typeof QUEUE)[keyof typeof QUEUE];
 
@@ -353,6 +355,30 @@ export async function enqueueConversion(
     backoff: { type: 'fixed', delay: 3_000 },
     removeOnComplete: { age: 3_600, count: 1_000 },
     removeOnFail: { age: 86_400 },
+  });
+  return job.id as string;
+}
+
+// ---------- AI review notes (AIA-04, plan 16 A11) ----------
+
+export const AI_JOB = { review: 'ai.review' } as const;
+export const aiReviewJobSchema = z.strictObject({ adId: objectIdSchema });
+export type AiReviewJobData = z.infer<typeof aiReviewJobSchema>;
+
+/**
+ * Queues an AI note for an ad that went to review. jobId = ad + time, so a quick second submit
+ * queues again; the job skips a version that already has its note.
+ */
+export async function enqueueAiReview(
+  data: AiReviewJobData,
+  queue: Queue = getQueue(QUEUE.ai),
+): Promise<string> {
+  const parsed = aiReviewJobSchema.parse(data);
+  const job = await queue.add(AI_JOB.review, parsed, {
+    jobId: `ai-review-${parsed.adId}-${Date.now().toString()}`,
+    attempts: 2,
+    backoff: { type: 'exponential', delay: 30_000 },
+    removeOnComplete: { age: 86_400, count: 1_000 },
   });
   return job.id as string;
 }

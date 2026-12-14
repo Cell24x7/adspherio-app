@@ -10,6 +10,7 @@ import {
   buildPageMeta,
   type AdInfo,
   type AdRejectionReason,
+  type AiReviewInfo,
   type PageMeta,
 } from '@adspherio/shared';
 import { Types, trusted, type PipelineStage } from 'mongoose';
@@ -18,6 +19,7 @@ import { badRequest, conflict, notFound } from '@/lib/errors';
 import type { RequestContext } from '@/lib/requestContext';
 import { SafeFetchError, safeFetch } from '@/lib/safeFetch';
 import { AdvertiserProfileModel } from '@/modules/accounts/advertiserProfile.model';
+import { aiReviewInfo, recordReviewOutcome } from '@/modules/ai/review.service';
 import { audit } from '@/modules/audit/audit.service';
 import { CampaignModel } from '@/modules/campaigns/campaign.model';
 import { syncCampaignWithAds } from '@/modules/campaigns/campaign.service';
@@ -41,6 +43,8 @@ export interface AdminAdItem extends AdInfo {
   queuedAt: string | null;
   /** True when this queue entry is a change to an approved ad. */
   isChange: boolean;
+  /** The AI review note (AIA-04), only a hint; `current` = about the version in review. */
+  aiReview: AiReviewInfo | null;
 }
 
 async function withContext(ads: AdDoc[]): Promise<AdminAdItem[]> {
@@ -80,6 +84,7 @@ async function withContext(ads: AdDoc[]): Promise<AdminAdItem[]> {
       },
       queuedAt: queuedAt ? queuedAt.toISOString() : null,
       isChange,
+      aiReview: aiReviewInfo(ad),
     };
   });
 }
@@ -296,6 +301,8 @@ export async function approveAd(
     },
     ...(input.note ? { note: input.note } : {}),
   });
+  // Plan 16 A11: did the reviewer agree with the AI note?
+  await recordReviewOutcome(ad, 'approved', now);
   // A/B test (plan 13 D4): an approved change is the new creative served, so a new epoch.
   if (ad.status !== AdStatus.PendingReview)
     await restartExperimentsOfAd(ad._id, 'creative_changed', ctx, now);
@@ -373,6 +380,8 @@ export async function rejectAd(
     ...(input.note ? { note: input.note } : {}),
     ...(changeOnly ? { changeOnly: true } : {}),
   });
+  // Plan 16 A11: did the reviewer agree with the AI note?
+  await recordReviewOutcome(ad, 'rejected', now);
   // A/B test (plan 13 D5): a rejected variant ends the test. A rejected change does not: the
   // approved creative keeps running.
   if (!changeOnly)

@@ -2,6 +2,7 @@ import type { Job } from 'bullmq';
 
 import { QUEUE, type QueueName } from '../queues';
 
+import { processAiJob } from './ai.processor';
 import { processBillingJob } from './billing.processor';
 import { processConversionsJob } from './conversions.processor';
 import { processEmailJob } from './email.processor';
@@ -27,4 +28,6 @@ export const processors: readonly ProcessorDefinition[] = [
   { queue: QUEUE.events, concurrency: 10, process: processEventsJob },
   // Conversion calls: one or two small reads and writes each.
   { queue: QUEUE.conversions, concurrency: 5, process: processConversionsJob },
+  // AI review notes: one Claude API call each (up to a minute), few at a time.
+  { queue: QUEUE.ai, concurrency: 2, process: processAiJob },
 ];

@@ -141,6 +141,15 @@ const baseSchema = z.object({
   /** Cloudflare Turnstile secret for the contact form. Empty = the check is skipped (local, test). */
   TURNSTILE_SECRET_KEY: z.string().min(1).optional(),
 
+  // M14 (plan 16 A1, A14): the AI assistant. Without a key it runs in test mode (fixed sample
+  // answers); the key is only ever read here and handed to the SDK client, never logged.
+  ANTHROPIC_API_KEY: z.string().min(10).optional(),
+  /** Claude model for every AI feature. */
+  AI_MODEL: z
+    .string()
+    .regex(/^[a-z0-9.-]{3,80}$/, 'must be a model id such as claude-opus-5-5')
+    .default('claude-opus-5-5'),
+
   // DB-03: first super admin (only read by `db:seed:admin`; leave empty to be asked)
   SEED_ADMIN_EMAIL: z.email().optional(),
   SEED_ADMIN_PASSWORD: z.string().min(8).optional(),

@@ -8,6 +8,8 @@ import { AdvertiserProfileModel } from '@/modules/accounts/advertiserProfile.mod
 import { PublisherProfileModel } from '@/modules/accounts/publisherProfile.model';
 import { AdModel } from '@/modules/ads/ad.model';
 import { AdminNoteModel } from '@/modules/admin/adminNote.model';
+import { AiReviewOutcomeModel } from '@/modules/ai/aiReviewOutcome.model';
+import { AiUsageModel } from '@/modules/ai/aiUsage.model';
 import { AuditLogModel } from '@/modules/audit/auditLog.model';
 import { AuthTokenModel } from '@/modules/auth/authToken.model';
 import { SessionModel } from '@/modules/auth/session.model';
@@ -108,4 +110,6 @@ export const ALL_MODELS: readonly Model<never>[] = [
   BlocklistModel,
   FraudAlertModel,
   ContactMessageModel,
+  AiUsageModel,
+  AiReviewOutcomeModel,
 ] as unknown as readonly Model<never>[];

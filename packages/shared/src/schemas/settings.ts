@@ -101,6 +101,16 @@ export const businessSettingsSchema = z
      * test ids still fill). Apps already added stay and can be edited.
      */
     appsEnabled: z.boolean().default(false),
+    /**
+     * AI assistant (M14, plan 16 A7). Off: the ad text writer and the targeting helper answer
+     * 403 and no review notes are made. On without an API key the assistant runs in test mode
+     * (fixed sample answers).
+     */
+    aiEnabled: z.boolean().default(true),
+    /** AI requests (ad text and targeting) one account may make per IST day. 0 = none. */
+    aiDailyRequestsPerAccount: count(0, 10_000).default(50),
+    /** Platform AI spend per IST month, in US cents (5,000 = $50). Reached: requests answer 429. */
+    aiMonthlyBudgetUsdCents: count(0, 100_000_000).default(5_000),
   })
   .refine((value) => value.maxTopupPaise >= value.minTopupPaise, {
     path: ['maxTopupPaise'],

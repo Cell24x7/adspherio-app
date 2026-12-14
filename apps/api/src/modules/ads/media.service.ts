@@ -15,6 +15,7 @@ import { MediaError, ffmpegTools, type MediaTools, type VideoProbe } from '@/lib
 import { logger } from '@/lib/logger';
 import { SYSTEM_CONTEXT } from '@/lib/requestContext';
 import { getObjectBuffer, publicUrl, putObject } from '@/lib/storage';
+import { queueAiReviews } from '@/modules/ai/reviewQueue';
 import { CampaignModel } from '@/modules/campaigns/campaign.model';
 import { syncCampaignWithAds } from '@/modules/campaigns/campaign.service';
 import { notifyAdmins } from '@/modules/notifications/notification.service';
@@ -175,6 +176,7 @@ async function afterReady(adId: string, target: 'live' | 'pending', now: Date): 
 
   if (target === 'pending') {
     await notifyReview();
+    await queueAiReviews([ad._id]);
     return;
   }
   const campaign = await CampaignModel.findById(ad.campaignId).select('status').lean();
@@ -191,5 +193,6 @@ async function afterReady(adId: string, target: 'live' | 'pending', now: Date): 
   if (moved.modifiedCount === 1) {
     await syncCampaignWithAds(ad.campaignId, SYSTEM_CONTEXT, now);
     await notifyReview();
+    await queueAiReviews([ad._id]);
   }
 }

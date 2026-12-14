@@ -51,13 +51,16 @@ export const bannerAdRequestSchema = z.strictObject({
     ),
 });
 
+/** The button text on a video ad (also checked on AI suggestions, plan 16 A9). */
+export const videoCtaTextSchema = z.string().trim().min(2).max(30);
+
 export const videoAdRequestSchema = z.strictObject({
   format: z.literal(AdFormat.Video),
   ...common,
   altText: z.string().trim().max(150).optional(),
   videoKey: fileKey,
   skippable: z.boolean(),
-  ctaText: z.string().trim().min(2).max(30).optional(),
+  ctaText: videoCtaTextSchema.optional(),
   /** Shown when the video cannot play. */
   companionBanner: bannerInputSchema.optional(),
 });
@@ -75,10 +78,13 @@ const NATIVE_TEXT_REFUSED =
   /[<>\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]|(?![\u200C\u200D])\p{Cf}/u;
 /* eslint-enable no-control-regex */
 
-/** Trimmed, inner white space collapsed to one space; length in characters (not UTF-16 units). */
-export const nativeTextSchema = (field: keyof typeof NATIVE_TEXT_LIMITS) => {
-  const { min, max } = NATIVE_TEXT_LIMITS[field];
-  return z
+/**
+ * Ad text: trimmed, inner white space collapsed to one space; length in characters (not UTF-16
+ * units). Refuses `<`, `>` and hidden or control characters. Native texts and the AI's text
+ * suggestions (plan 16 A9) use it.
+ */
+export const adTextSchema = (min: number, max: number) =>
+  z
     .string()
     .max(1_000)
     .refine((value) => !NATIVE_TEXT_REFUSED.test(value), {
@@ -88,7 +94,10 @@ export const nativeTextSchema = (field: keyof typeof NATIVE_TEXT_LIMITS) => {
     .refine((value) => [...value].length >= min && [...value].length <= max, {
       message: `Use ${String(min)}–${String(max)} characters`,
     });
-};
+
+/** A native ad text field within its limits (N2). */
+export const nativeTextSchema = (field: keyof typeof NATIVE_TEXT_LIMITS) =>
+  adTextSchema(NATIVE_TEXT_LIMITS[field].min, NATIVE_TEXT_LIMITS[field].max);
 
 export const nativeAdInputSchema = z.strictObject({
   headline: nativeTextSchema('headline'),

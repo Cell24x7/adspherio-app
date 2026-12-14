@@ -1,6 +1,8 @@
 import {
+  AI_POLICY_CATEGORY_KEYS,
   AdFormat,
   AdPausedBy,
+  AiReviewVerdict,
   AdRejectionReason,
   AdStatus,
   NATIVE_CTA_KEYS,
@@ -98,6 +100,40 @@ const pendingChangeSchema = new Schema(
 );
 
 /**
+ * The AI review note (AIA-04, plan 16 A11) on the version waiting for review: the ad itself, or
+ * its pending change. `forSubmittedAt` is that version's `submittedAt`: a note whose time no
+ * longer matches is about an older version. Written by the `ai.review` job, only a hint for the
+ * reviewer; never shown to the advertiser.
+ */
+const aiReviewSchema = new Schema(
+  {
+    verdict: { type: String, enum: Object.values(AiReviewVerdict), required: true },
+    flags: {
+      type: [
+        new Schema(
+          {
+            category: { type: String, enum: AI_POLICY_CATEGORY_KEYS, required: true },
+            reason: { type: String, required: true, maxlength: 300 },
+            source: { type: String, enum: ['ai', 'rule'], required: true },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
+    summary: { type: String, maxlength: 400 },
+    testMode: { type: Boolean, required: true },
+    model: { type: String, maxlength: 80 },
+    promptVersion: { type: String, maxlength: 40 },
+    /** True when the note is about a pending change of an approved ad. */
+    change: { type: Boolean, required: true },
+    forSubmittedAt: { type: Date, required: true },
+    at: { type: Date, required: true },
+  },
+  { _id: false },
+);
+
+/**
  * One ad inside a campaign (CRE-01..03, NAT-01). A banner ad has one image per size; a video ad
  * has the video, its poster and an optional companion banner; a native ad has its texts, image,
  * optional square image and logo. Every ad is reviewed before it runs (REV-01).
@@ -143,6 +179,7 @@ const adSchema = new Schema(
     },
     submittedAt: { type: Date },
     pendingChange: { type: pendingChangeSchema },
+    aiReview: { type: aiReviewSchema },
     /** Admin pause or removal (ADM-04). The advertiser cannot undo it. */
     adminHold: {
       type: new Schema(
