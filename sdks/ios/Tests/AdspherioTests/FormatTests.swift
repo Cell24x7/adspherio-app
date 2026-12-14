@@ -273,6 +273,15 @@ final class FormatTests: XCTestCase {
         }
         _ = await waitUntil { await core.events.count + StubProtocol.requests(Contract.Path.events).count > 0 && !core.hasPendingEvents }
         await core.events.flush(force: true)
+        // A flush already on its way (the size or timer trigger) may still be sending on a slow
+        // machine: wait until the events have reached the stub server.
+        _ = await waitUntil(timeout: 30) {
+            if !sentEvents().contains(where: { $0.type == "video_view" }) {
+                await core.events.flush(force: true)
+                return false
+            }
+            return true
+        }
         let types = sentEvents().map(\.type)
         XCTAssertEqual(Array(types.prefix(2)), ["rendered", "video_start"])
         XCTAssertTrue(types.contains("video_q25") && types.contains("video_q50") && types.contains("video_q75"))
