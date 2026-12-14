@@ -114,10 +114,14 @@ export function decodeEntities(text: string): string {
   });
 }
 
-/** Store text, safe to keep: no tags or control characters, spaces folded, cut to `max`. */
+/**
+ * Store text, safe to keep: no tags or control characters, spaces folded, cut to `max`. Entities
+ * are decoded first, so an encoded tag (`&lt;script&gt;`) is removed too.
+ */
 export function cleanText(value: unknown, max: number): string | null {
   if (typeof value !== 'string') return null;
-  const text = decodeEntities(value.replace(/<[^>]*>/g, ' '))
+  const text = decodeEntities(value)
+    .replace(/<[^>]*>/g, ' ')
     // eslint-disable-next-line no-control-regex -- control characters are removed
     .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -181,6 +185,21 @@ const TWO_PART_SUFFIXES = new Set([
   'com.lk',
 ]);
 
+/**
+ * A link to an app store (Apple, Google Play) rather than a developer's own website: store pages
+ * link to themselves, and such a domain must never become the developer domain (review L2).
+ */
+export function isStoreUrl(url: string | null): boolean {
+  if (!url) return false;
+  try {
+    return /(^|\.)(apple\.com|itunes\.com|google\.com|android\.com|goo\.gl|g\.co)$/.test(
+      new URL(url).hostname.toLowerCase().replace(/\.$/, ''),
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** The developer domain of a store's developer URL: its host without `www.` or `m.`. */
 export function developerDomainOf(developerUrl: string | null): string | null {
   if (!developerUrl) return null;
@@ -191,8 +210,8 @@ export function developerDomainOf(developerUrl: string | null): string | null {
     return null;
   }
   host = host.replace(/^(www|m)\./, '');
-  // App stores and social sites are not a developer's own website.
-  if (/(^|\.)(play\.google\.com|apps\.apple\.com|itunes\.apple\.com)$/.test(host)) return null;
+  // App stores are not a developer's own website.
+  if (isStoreUrl(developerUrl)) return null;
   const parsed = domainSchema.safeParse(host);
   return parsed.success ? parsed.data : null;
 }
@@ -232,7 +251,8 @@ export function appStoreDeveloperUrl(html: string): string | null {
     if (!/developer website/i.test(text)) continue;
     const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(match[1] ?? '')?.[1];
     const url = cleanUrl(href);
-    if (url) return url;
+    // A link back to the store is not the developer website: keep looking (review L2).
+    if (url && !isStoreUrl(url)) return url;
   }
   return null;
 }
@@ -265,7 +285,9 @@ async function lookupIos(ref: StoreRef): Promise<StoreListing> {
   if (!result)
     return { ...base, status: reached ? AppStoreStatus.NotFound : AppStoreStatus.Unknown };
 
+  // iTunes' sellerUrl first; the App Store page only when it is missing or a store link.
   let developerUrl = cleanUrl(result.sellerUrl);
+  if (isStoreUrl(developerUrl)) developerUrl = null;
   if (!developerUrl) {
     try {
       const page = await deps.fetch(`https://apps.apple.com/${country}/app/id${ref.storeId}`, {
@@ -312,15 +334,6 @@ interface PlayFacts {
   developerUrl: string | null;
 }
 
-const isPlayHost = (url: string | null) => {
-  if (!url) return false;
-  try {
-    return /(^|\.)google\.com$/.test(new URL(url).hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-};
-
 /** Reads the name, icon, genre and developer website from a Google Play page (or nulls). */
 export function parsePlayPage(html: string): PlayFacts {
   const facts: PlayFacts = {
@@ -348,7 +361,7 @@ export function parsePlayPage(html: string): PlayFacts {
       const author = data.author as { name?: unknown; url?: unknown } | undefined;
       facts.developerName ??= cleanText(author?.name, 200);
       const authorUrl = cleanUrl(author?.url);
-      if (authorUrl && !isPlayHost(authorUrl)) facts.developerUrl ??= authorUrl;
+      if (authorUrl && !isStoreUrl(authorUrl)) facts.developerUrl ??= authorUrl;
     } catch {
       // not JSON: try the next block
     }
@@ -369,14 +382,15 @@ export function parsePlayPage(html: string): PlayFacts {
   facts.genre ??= category ?? null;
   const genreText = /itemprop=["']genre["'][^>]*>([^<]{1,100})</i.exec(html)?.[1];
   facts.genreText = cleanText(genreText, 100);
-  // 3. The developer website in "App support": a link whose text is "Website".
+  // 3. The developer website in "App support": a link whose text is "Website" (only without one
+  // in the structured data). Store links are skipped and the scan goes on (review L2).
   if (!facts.developerUrl)
     for (const match of html.matchAll(/<a\b([^>]*)>([\s\S]{0,400}?)<\/a>/gi)) {
       const text = cleanText(match[2], 200) ?? '';
       if (!/^(website|visit website)\b/i.test(text)) continue;
       const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(match[1] ?? '')?.[1];
       const url = cleanUrl(href);
-      if (url && !isPlayHost(url)) {
+      if (url && !isStoreUrl(url)) {
         facts.developerUrl = url;
         break;
       }

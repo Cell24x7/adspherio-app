@@ -192,6 +192,26 @@
 | SDK CI as required checks                                    | No (D2)                                                                                                                                                                                      |
 | Code location                                                | Monorepo plus an iOS mirror for releases (D1, D6)                                                                                                                                            |
 
+**Security review fixes (2026-12-14)**
+
+- H1: a `rendered` stored invalid (for example `interstitial_too_often`) keeps its reason in the
+  dedupe value (`ev:<i>:rendered = "x:<reason>"`); its views and clicks are stored invalid with
+  that reason and never billed.
+- M1: `sdk-release.yml` runs only on `main`, in the `sdk-release` environment (required reviewers,
+  docs/sdk/release.md); the Maven Central and signing secrets go only to the stage and upload steps.
+- L1: the admin developer domain needs a note (at least 10 characters), only when the store gave
+  no developer website, and moves the app back to pending verification (`verifiedAt` cleared).
+- L2: store links (Apple, Google) are skipped when reading the developer website; iTunes
+  `sellerUrl` and the Play JSON-LD author come first.
+- L3: app-ads.txt proves ownership only with a DIRECT line; website ads.txt still accepts RESELLER.
+- L4: iOS `accessibilityActivate()` clicks only while VoiceOver or Switch Control runs; every
+  format allows one click a second, like Android's `CLICK_GAP_MS`.
+- L5: the public test app's `/ad/v1/app/request` counts against the per-IP request limit.
+- L6: docs/sdk/privacy.md and docs/data-retention.md say the rounded point and fix time stay in
+  Redis (`al:<site>:<person>`) for 24 hours for the jump check.
+- L7: the `appSignature.ts` comment on server time corrected; `cleanText` decodes entities before
+  removing tags.
+
 ## Part B: Steps
 
 **Batch 1: apps in the API, the ad server for apps and the contract (APP-01, APP-02, APP-03, SDK-01)**

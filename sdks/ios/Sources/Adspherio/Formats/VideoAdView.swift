@@ -217,6 +217,7 @@ public final class VideoAdView: UIView, AdspherioAd {
     private var clickURL: URL?
     private var loadTask: Task<Void, Never>?
     private var shown = false
+    private var clickGap = ClickGap()
 
     public init(unitId: String) {
         self.unitId = unitId
@@ -339,7 +340,7 @@ public final class VideoAdView: UIView, AdspherioAd {
     }
 
     private func click() {
-        guard let url = clickURL, shown else { return }
+        guard let url = clickURL, shown, clickGap.allow() else { return }
         delegate?.adClicked(self)
         playback?.pause()
         ClickOpener.open(url, from: self)

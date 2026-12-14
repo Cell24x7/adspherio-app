@@ -122,8 +122,15 @@ export const appSdkVersionsSchema = z.object({
 });
 export type AppSdkVersions = z.infer<typeof appSdkVersionsSchema>;
 
-/** Admin fallback when the store page cannot be read (P9): the developer domain, audited. */
+/**
+ * Admin fallback when the store page cannot be read (P9): the developer domain, audited with a
+ * note saying how it was checked (security review L1).
+ */
 export const developerDomainRequestSchema = z.strictObject({
   domain: domainSchema,
-  note: z.string().trim().max(500).optional(),
+  note: z
+    .string()
+    .trim()
+    .min(10, 'Say how you checked the domain (at least 10 characters)')
+    .max(500),
 });

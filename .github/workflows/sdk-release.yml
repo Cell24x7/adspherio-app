@@ -7,6 +7,8 @@
 #            secret IOS_MIRROR_DEPLOY_KEY) and tagged with the plain version, for SwiftPM and
 #            CocoaPods.
 # A real release also tags this repo sdk-android-v<version> / sdk-ios-v<version> (D3).
+# Both jobs run only on main and in the `sdk-release` environment, whose required reviewers must
+# approve each run before any secret is handed out (docs/sdk/release.md).
 name: SDK release
 
 on:
@@ -32,7 +34,9 @@ concurrency:
 jobs:
   android:
     name: Android SDK → Maven Central
-    if: inputs.platform == 'android' || inputs.platform == 'both'
+    # Only from main, and only after the owner approves the run (environment `sdk-release`).
+    if: github.ref == 'refs/heads/main' && (inputs.platform == 'android' || inputs.platform == 'both')
+    environment: sdk-release
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -41,12 +45,10 @@ jobs:
     defaults:
       run:
         working-directory: sdks/android
+    # The Maven Central and signing secrets are given only to the steps that use them, never to
+    # the tests or third-party actions.
     env:
       VERSION: ${{ inputs.version }}
-      ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-      ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-      ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_IN_MEMORY_KEY }}
-      ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_IN_MEMORY_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
 
@@ -65,9 +67,15 @@ jobs:
 
       - name: Publish or stage only
         id: mode
+        # Only whether each secret is set, never its value.
+        env:
+          HAS_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME != '' }}
+          HAS_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD != '' }}
+          HAS_KEY: ${{ secrets.SIGNING_IN_MEMORY_KEY != '' }}
+          HAS_KEY_PASSWORD: ${{ secrets.SIGNING_IN_MEMORY_KEY_PASSWORD != '' }}
         run: |
-          if [ -n "$ORG_GRADLE_PROJECT_mavenCentralUsername" ] && [ -n "$ORG_GRADLE_PROJECT_mavenCentralPassword" ] \
-            && [ -n "$ORG_GRADLE_PROJECT_signingInMemoryKey" ] && [ -n "$ORG_GRADLE_PROJECT_signingInMemoryKeyPassword" ]; then
+          if [ "$HAS_USERNAME" = true ] && [ "$HAS_PASSWORD" = true ] \
+            && [ "$HAS_KEY" = true ] && [ "$HAS_KEY_PASSWORD" = true ]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
             echo "All four Maven Central secrets are set: building, signing and publishing $VERSION."
           else
@@ -90,6 +98,9 @@ jobs:
         run: ./gradlew --stacktrace :adspherio:testDebugUnitTest :adspherio:apiCheck :adspherio:checkAarSize
 
       - name: Stage the bundle (signed when the signing key is set)
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_IN_MEMORY_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_IN_MEMORY_KEY_PASSWORD }}
         run: ./gradlew --stacktrace :adspherio:publishToMavenLocal -Dmaven.repo.local="$RUNNER_TEMP/maven-staging"
 
       - name: Keep the staged bundle
@@ -103,6 +114,11 @@ jobs:
         if: steps.mode.outputs.publish == 'true'
         # Uploads and validates the deployment; the owner presses Publish in the Central Portal.
         # The plugin's upload does not support the configuration cache.
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_IN_MEMORY_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_IN_MEMORY_KEY_PASSWORD }}
         run: ./gradlew --stacktrace --no-configuration-cache :adspherio:publishToMavenCentral
 
       - name: Tag this repo
@@ -113,7 +129,9 @@ jobs:
 
   ios:
     name: iOS SDK → mirror repo
-    if: inputs.platform == 'ios' || inputs.platform == 'both'
+    # Only from main, and only after the owner approves the run (environment `sdk-release`).
+    if: github.ref == 'refs/heads/main' && (inputs.platform == 'ios' || inputs.platform == 'both')
+    environment: sdk-release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

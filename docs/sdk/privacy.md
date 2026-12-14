@@ -14,7 +14,7 @@ the person's location consent before turning on location sharing.
 | Languages                                                                                                   | Language targeting                       | Not stored                                                                                                                                                |
 | Connection type (Wi-Fi, mobile)                                                                             | Choosing a smaller video on mobile data  | Not stored                                                                                                                                                |
 | Emulator, root/jailbreak signals                                                                            | Fraud prevention                         | A `rooted` flag on events                                                                                                                                 |
-| Approximate location (only when the publisher turned it on **and** the app already has location permission) | Location targeting                       | Rounded to 2 decimals (about 1 km) on the phone and again on the server; stored only as the nearest pincode                                               |
+| Approximate location (only when the publisher turned it on **and** the app already has location permission) | Location targeting                       | Rounded to 2 decimals (about 1 km) by phone and server; point and fix time kept 24 h in Redis (jump check); events store only the nearest pincode         |
 | Ad events (shown, viewable, video progress, closed)                                                         | Billing, reports, fraud                  | Raw events for the retention period, then totals                                                                                                          |
 | IP address (from the connection)                                                                            | Fraud prevention, coarse location        | Never stored raw: a keyed hash                                                                                                                            |
 
@@ -50,5 +50,7 @@ child is anyone under 18).
 Used only when `shareLocation` is on for the app **and** the app already holds
 `ACCESS_COARSE_LOCATION`/`ACCESS_FINE_LOCATION` (Android) or location authorisation (iOS). The SDK
 reads the last known location (never requests one, never prompts), drops fixes older than 30
-minutes, and rounds to 2 decimals. The server rounds again, ignores impossible jumps, and stores
-only the nearest pincode.
+minutes, and rounds to 2 decimals. The server rounds again and ignores impossible jumps. For that
+jump check it keeps the last rounded point (about 1 km) and the time of the fix in Redis under
+`al:<site>:<person>` (the person is a keyed hash of the install id, never the id itself), with a
+24-hour expiry; events and the database store only the nearest pincode.

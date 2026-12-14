@@ -69,6 +69,14 @@ export function tokenMaxAgeMs(
   return defaultTtlSeconds * 1_000;
 }
 const DEDUPE_TTL_SECONDS = 2 * 3_600;
+/** Prefix of the rendered dedupe value when the impression was stored invalid (review H1). */
+const INVALID_RENDERED = 'x:';
+
+/** The reason a stored-invalid impression carries to its views and clicks, or null. */
+const inheritedReason = (rendered: string): InvalidTrafficReason | null =>
+  rendered.startsWith(INVALID_RENDERED)
+    ? (rendered.slice(INVALID_RENDERED.length) as InvalidTrafficReason)
+    : null;
 const TAG_HEALTH_EVERY_SECONDS = 60;
 
 /** Events that count as a view: they need their impression first (plan 14 review M3). */
@@ -198,8 +206,11 @@ async function fraudReason(
     return InvalidTrafficReason.PublisherSelfTraffic;
   if (VIEW_TYPES.has(type)) {
     // No view without its impression, and none sooner than it can happen (review M3).
-    if (!(await redis.get(keys.seen(payload.i, EventType.Rendered))))
-      return InvalidTrafficReason.ViewWithoutImpression;
+    const rendered = await redis.get(keys.seen(payload.i, EventType.Rendered));
+    if (!rendered) return InvalidTrafficReason.ViewWithoutImpression;
+    // An invalid impression is never billed through its views (review H1).
+    const inherited = inheritedReason(rendered);
+    if (inherited) return inherited;
     const campaign = snapshot.campaignsById.get(payload.c);
     const durationMs = campaign?.ads.find((ad) => ad.id === payload.a)?.video?.durationMs ?? null;
     // When the API received it, not when it is processed: a queue backlog must not help.
@@ -229,6 +240,8 @@ async function fraudReason(
 
   const renderedAt = await redis.get(keys.seen(payload.i, EventType.Rendered));
   if (!renderedAt) return InvalidTrafficReason.ClickWithoutImpression;
+  const inherited = inheritedReason(renderedAt);
+  if (inherited) return inherited;
   if (ctx.now - Number(renderedAt) < snapshot.fraud.minClickDelayMs)
     return InvalidTrafficReason.ClickTooFast;
   const repeat = await redis.set(
@@ -383,6 +396,10 @@ export async function processEvents(
     const invalidReason: InvalidTrafficReason | null = check.ok
       ? await fraudReason(ctx, payload, type)
       : InvalidTrafficReason.ExpiredToken;
+    // Views and clicks only check that the impression was seen: an invalid one carries its
+    // reason in the dedupe value so they are stored invalid too (review H1).
+    if (type === EventType.Rendered && invalidReason)
+      await redis.set(keys.seen(payload.i, type), `${INVALID_RENDERED}${invalidReason}`, 'KEEPTTL');
 
     // The token holds the first 12 characters of the IP hash it was served to. Another IP is
     // not proof of fraud (phones change networks, browsers switch between IPv6 and IPv4), so the

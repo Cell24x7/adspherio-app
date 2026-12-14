@@ -319,7 +319,7 @@ function DeveloperDomainCard({
   const [confirming, setConfirming] = useState(false);
   const parsed = developerDomainRequestSchema.safeParse({
     domain: value.trim().toLowerCase(),
-    ...(note.trim() ? { note: note.trim() } : {}),
+    note: note.trim(),
   });
   const save = async () => {
     setError(null);
@@ -347,7 +347,8 @@ function DeveloperDomainCard({
         <CardDescription>
           Normally read from the store. Set it by hand only when the store page cannot be read: open
           the store page, check the developer website listed there, and enter its domain. It is
-          recorded in the audit log.
+          recorded in the audit log, and the app goes back to pending verification until app-ads.txt
+          is found there.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4 sm:grid-cols-2">
@@ -376,14 +377,20 @@ function DeveloperDomainCard({
           ) : null}
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="developer-domain-note">Note for the audit log (optional)</Label>
+          <Label htmlFor="developer-domain-note">How you checked it (for the audit log)</Label>
           <Textarea
             id="developer-domain-note"
             rows={2}
+            required
+            minLength={10}
             maxLength={500}
+            aria-describedby="developer-domain-note-hint"
             value={note}
             onChange={(event) => setNote(event.target.value)}
           />
+          <p id="developer-domain-note-hint" className="text-xs text-muted-foreground">
+            Required, at least 10 characters.
+          </p>
         </div>
         <div className="sm:col-span-2">
           <Button
@@ -616,7 +623,7 @@ export function AdminSiteDetailPage() {
             </ol>
           </CardContent>
         </Card>
-        {store ? (
+        {store && (store.storeStatus === 'unknown' || !store.developerUrl) ? (
           <DeveloperDomainCard
             siteId={site.id}
             domain={site.domain}

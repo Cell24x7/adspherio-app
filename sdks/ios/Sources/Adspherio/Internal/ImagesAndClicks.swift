@@ -87,3 +87,26 @@ enum RealTap {
         return touches.contains { $0.phase == .ended }
     }
 }
+
+/// Assistive technology (F6): `accessibilityActivate()` is a click only while VoiceOver or Switch
+/// Control runs, so app code cannot click an ad by calling it (security review L4).
+@MainActor
+enum AssistiveTech {
+    /// Tests replace this.
+    static var isRunning: () -> Bool = {
+        UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+    }
+}
+
+/// At most one click a second per ad (F6), like Android's `AdSession.CLICK_GAP_MS`.
+struct ClickGap {
+    static let seconds: TimeInterval = 1
+    private var lastAt: TimeInterval?
+
+    /// True, and the click is counted, when the last allowed click was at least a second ago.
+    mutating func allow(now: TimeInterval = Uptime.seconds) -> Bool {
+        if let lastAt, now - lastAt < Self.seconds { return false }
+        lastAt = now
+        return true
+    }
+}

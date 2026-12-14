@@ -61,9 +61,11 @@ The Android and iOS SDKs collect as little as they can:
 - The install id is a random id the SDK makes on the phone. The server never stores it: only a
   keyed hash of it travels in the ad token and in the Redis keys above, which expire.
 - Location only when the publisher turned on `shareLocation` and the app already has location
-  permission. The phone rounds it before sending and the server rounds it again; it is kept only
-  in the 24-hour Redis jump check, and events store just the nearest pincode
-  (`geoSource: device`), like IP-based locations.
+  permission. The phone rounds it before sending and the server rounds it again (2 decimals,
+  about 1 km). The last rounded point and the time of the fix are kept in Redis under
+  `al:<site>:<person>` (the person is a keyed hash of the install id) for 24 hours, only for the
+  jump check; events store just the nearest pincode (`geoSource: device`), like IP-based
+  locations.
 - App events are ordinary raw events: the same 90 days, with `rooted` and `ipMismatch` flags.
 - App keys are stored encrypted (`encryptField`); a revoked key stops working at once. Store
   details (name, developer, genre, our icon copy) are public store data, kept with the app.

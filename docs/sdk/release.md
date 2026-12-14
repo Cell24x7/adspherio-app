@@ -14,6 +14,21 @@ builds everything and keeps it as a workflow artifact, but publishes nothing.
 Add secrets and variables in this repo under **Settings → Secrets and variables → Actions**. Never
 put them in a file or a commit.
 
+### The `sdk-release` environment (required reviewers)
+
+Both release jobs run in the GitHub environment `sdk-release` and only from `main`. Set it up once:
+
+1. **Settings → Environments → New environment** `sdk-release`.
+2. Tick **Required reviewers** and add yourself (and anyone else allowed to release). Tick
+   **Prevent self-review** if more than one person can approve.
+3. Under **Deployment branches and tags** choose **Selected branches and tags** and add `main`.
+4. Optional but safer: add the Maven Central, signing and mirror secrets below as **environment
+   secrets** of `sdk-release` instead of repository secrets, so only an approved release run can
+   read them.
+
+Each run then waits for an approval in the run's page before it starts. The Maven Central and
+signing secrets are given only to the steps that stage and upload the bundle, never to the tests.
+
 ### Android: Maven Central
 
 1. Create an account at the [Sonatype Central Portal](https://central.sonatype.com).
@@ -79,9 +94,10 @@ The workflow pushes to the mirror only when the secret and the variable are both
    (`sdkVersion`) and `SDK_VERSIONS` in `packages/shared/src/constants/apps.ts` (both SDKs keep
    the same version, D3). Move the `Unreleased` notes in both `CHANGELOG.md` files under the new
    version with today's date. Merge to `main` with CI green.
-2. **Actions → SDK release → Run workflow** on `main`: pick `android`, `ios` or `both` and type the
+2. **Actions → SDK release → Run workflow** on `main` (from another branch the jobs are skipped): pick `android`, `ios` or `both` and type the
    version (for example `1.0.1`). The workflow stops when the version differs from the code, or
-   when the release tag exists already.
+   when the release tag exists already. Approve the run under **Review deployments** (environment
+   `sdk-release`).
 3. Android: the workflow runs the tests, the API check and the size check, stages the signed
    bundle as the artifact `android-sdk-<version>`, uploads it to the Central Portal and tags this
    repo `sdk-android-v<version>`. Open **Central Portal → Deployments**, check the deployment and

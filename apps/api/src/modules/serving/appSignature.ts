@@ -32,8 +32,10 @@ export function signSdkRequest(
 export type SignatureCheck = 'ok' | 'bad_signature' | 'clock_skew';
 
 /**
- * Checks a signed SDK call against the app's active keys. The signature is checked first, so the
- * server's time is only told (`clock_skew`) to a caller that holds a key.
+ * Checks a signed SDK call against the app's active keys. The signature is checked first, so only
+ * a caller that holds a key learns that its clock is off (`clock_skew`); others get
+ * `bad_signature`. The server time itself is no secret: every SDK response carries `serverTime`
+ * so the SDK can correct its clock.
  */
 export function checkSdkSignature(
   keys: readonly string[],

@@ -27,6 +27,7 @@ public final class NativeAd: AdspherioAd {
     let expiresInSeconds: Int
     let events: AdEvents
     private(set) var shown = false
+    private var clickGap = ClickGap()
 
     init(unitId: String, card: NativeCardBody, label: String, rules: RulesBody?, clickURL: URL?, image: UIImage?, logo: UIImage?, expiresInSeconds: Int) {
         self.unitId = unitId
@@ -56,7 +57,7 @@ public final class NativeAd: AdspherioAd {
     }
 
     func click(from view: UIView?) {
-        guard shown, let clickURL else { return }
+        guard shown, let clickURL, clickGap.allow() else { return }
         delegate?.adClicked(self)
         ClickOpener.open(clickURL, from: view)
     }

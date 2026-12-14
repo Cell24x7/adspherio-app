@@ -848,6 +848,7 @@ describe('admin: apps in review (plan 15 P9–P11)', () => {
               status: 'pending_approval',
               domain: '',
               adsTxt: { status: 'error', lastCheckedAt: null, line: 'x' },
+              app: { ...app().app, storeStatus: 'unknown', developerUrl: null },
             }),
             publisher: { id: 'p1', name: 'Riya', email: 'r@example.com', displayName: null },
           },
@@ -880,10 +881,12 @@ describe('admin: apps in review (plan 15 P9–P11)', () => {
     expect(screen.getByRole('button', { name: 'Save domain' }).hasAttribute('disabled')).toBe(true);
     await user.clear(domain);
     await user.type(domain, 'example-games.in');
-    await user.type(
-      screen.getByLabelText(/Note for the audit log/),
-      'Checked the Play page by hand',
-    );
+    // The note is required (security review L1).
+    const note = screen.getByLabelText(/How you checked it/);
+    await user.type(note, 'short');
+    expect(screen.getByRole('button', { name: 'Save domain' }).hasAttribute('disabled')).toBe(true);
+    await user.clear(note);
+    await user.type(note, 'Checked the Play page by hand');
     await user.click(screen.getByRole('button', { name: 'Save domain' }));
     const confirm = await screen.findByRole('dialog', { name: 'Set the developer domain?' });
     await user.click(within(confirm).getByRole('button', { name: 'Save domain' }));
@@ -893,6 +896,30 @@ describe('admin: apps in review (plan 15 P9–P11)', () => {
         note: 'Checked the Play page by hand',
       }),
     );
+  });
+
+  it('hides the developer domain form when the store gives the developer website', async () => {
+    stubApi('admin', ({ method, path }) =>
+      path === '/admin/sites/a1' && method === 'GET'
+        ? json({
+            site: {
+              ...app({ status: 'approved' }),
+              publisher: { id: 'p1', name: 'Riya', email: 'r@example.com', displayName: null },
+            },
+            otherPublishersWithDomain: 0,
+            otherClaims: [],
+            statusHistory: [],
+            block: null,
+            units: [],
+          })
+        : null,
+    );
+    renderAt('/admin/sites/a1');
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Cricket Quiz (Android)' }),
+    ).toBeTruthy();
+    expect(screen.queryByText('Developer domain')).toBeNull();
+    expect(screen.queryByLabelText('Domain')).toBeNull();
   });
 
   it('has the apps switch and the app fraud settings, each explained', async () => {

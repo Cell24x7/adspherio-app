@@ -29,9 +29,15 @@ import { buildSellersDocument } from '@/modules/sellers/sellers.service';
 import { updateSettings, getSettingsGroup } from '@/modules/settings/settings.service';
 import { recheckAppStores } from '@/modules/sites/app.service';
 import { SiteModel } from '@/modules/sites/site.model';
-import { reverifyAllSites, setSiteCheckDepsForTests } from '@/modules/sites/site.service';
+import {
+  hasAdsTxtLine,
+  reverifyAllSites,
+  setSiteCheckDepsForTests,
+} from '@/modules/sites/site.service';
 import {
   appAdsTxtDomains,
+  appStoreDeveloperUrl,
+  cleanText,
   developerDomainOf,
   parsePlayPage,
   setStoreLookupDepsForTests,
@@ -239,6 +245,48 @@ describe('store lookups (plan 15 P5–P9)', () => {
     expect(parsePlayPage('<html><body>new layout</body></html>').name).toBeNull();
   });
 
+  it('skips store links for the developer website and keeps looking (review L2)', () => {
+    // The JSON-LD author is preferred over the "Website" link.
+    expect(parsePlayPage(playPage({ author: 'https://author-studio.example/' })).developerUrl).toBe(
+      'https://author-studio.example/',
+    );
+    // A "Website" link back to a store is skipped; the next one is used.
+    const page = playPage({
+      author: null,
+      website: 'https://play.google.com/store/apps/dev?id=1',
+    }).replace(
+      '<a href="mailto:',
+      '<a href="https://apps.apple.com/in/developer/x"><div>Website</div></a><a href="https://www.real-studio.example/"><div>Website</div></a><a href="mailto:',
+    );
+    expect(parsePlayPage(page).developerUrl).toBe('https://www.real-studio.example/');
+    expect(
+      appStoreDeveloperUrl(
+        '<a href="https://apps.apple.com/in/developer/id1">Developer Website</a>' +
+          '<a href="https://itunes.apple.com/x">Developer Website</a>' +
+          '<a href="https://studio.example/support">Developer Website</a>',
+      ),
+    ).toBe('https://studio.example/support');
+    expect(
+      appStoreDeveloperUrl('<a href="https://apps.apple.com/x">Developer Website</a>'),
+    ).toBeNull();
+    expect(developerDomainOf('https://support.apple.com/x')).toBeNull();
+  });
+
+  it('app-ads.txt ownership needs DIRECT; a website ads.txt still accepts RESELLER (review L3)', () => {
+    const reseller = 'adspherio.com, seller01, RESELLER\n';
+    expect(hasAdsTxtLine(reseller, 'seller01')).toBe(true);
+    expect(hasAdsTxtLine(reseller, 'seller01', true)).toBe(false);
+    expect(hasAdsTxtLine('adspherio.com, SELLER01, direct # us', 'seller01', true)).toBe(true);
+  });
+
+  it('cleans store text: entities decoded before tags are removed (review L7)', () => {
+    expect(cleanText('Puzzle &amp; Quest <b>Pro</b>', 100)).toBe('Puzzle & Quest Pro');
+    expect(cleanText('Hi &lt;script&gt;alert(1)&lt;/script&gt; there', 100)).toBe(
+      'Hi alert(1) there',
+    );
+    expect(cleanText('a&#x3C;img src=x onerror=y&#x3E;b', 100)).toBe('a b');
+  });
+
   it('previews an iOS app with a re-encoded icon, and an Android app from the Play page', async () => {
     const { token } = await publisher();
     const ios = await request(app)
@@ -296,6 +344,17 @@ describe('store lookups (plan 15 P5–P9)', () => {
       .set(bearer(token))
       .send({ store: '1234567890' });
     expect(res.body.data.developerDomain).toBe('studio.example');
+
+    // A sellerUrl that is a store link is not used: the App Store page is read instead (L2).
+    store[ITUNES('1234567890')] = ok(
+      'x',
+      itunesResult({ sellerUrl: 'https://apps.apple.com/in/developer/id9' }),
+    );
+    const again = await request(app)
+      .post('/api/v1/publisher/apps/lookup')
+      .set(bearer(token))
+      .send({ store: '1234567890' });
+    expect(again.body.data.developerDomain).toBe('studio.example');
   });
 
   it('refuses removed apps and apps for children; asks for the name when Play cannot be read', async () => {
@@ -410,6 +469,12 @@ describe('add, verify and approve an app (APP-01 done when)', () => {
     expect(res.body.data.message).toContain(`adspherio.com, ${sellerId}, DIRECT`);
     pages['https://cricket-example.in/app-ads.txt'] = 'adspherio.com, someoneelse01, DIRECT\n';
     expect((await verify()).body.data.ok).toBe(false);
+    // RESELLER does not prove ownership of an app (security review L3).
+    pages['https://cricket-example.in/app-ads.txt'] = `adspherio.com, ${sellerId}, RESELLER\n`;
+    expect((await verify()).body.data).toMatchObject({
+      ok: false,
+      site: { status: 'pending_verification' },
+    });
     pages['https://cricket-example.in/app-ads.txt'] =
       `google.com, pub-1, DIRECT\nadspherio.com, ${sellerId}, DIRECT # us\n`;
     res = await verify();
@@ -490,6 +555,37 @@ describe('add, verify and approve an app (APP-01 done when)', () => {
     ]);
 
     const unread = await addApp(second.token, { store: 'com.unread.app', name: 'Unread' });
+    const put = (id: string, body: object) =>
+      request(app)
+        .put(`/api/v1/admin/sites/${id}/developer-domain`)
+        .set(bearer(adminToken))
+        .send(body);
+    // A note is required (security review L1).
+    expect((await put(String(unread.body.data.id), { domain: 'x.example' })).status).toBe(400);
+    expect(
+      (await put(String(unread.body.data.id), { domain: 'x.example', note: 'too short' })).status,
+    ).toBe(400);
+    // A domain the store listing gives is never overridden by hand.
+    expect(
+      (
+        await put(String(a.body.data.id), {
+          domain: 'other.example',
+          note: 'Checked the Play page by hand',
+        })
+      ).status,
+    ).toBe(400);
+    // An app verified and approved earlier goes back to pending verification on a new domain.
+    await SiteModel.updateOne(
+      { _id: unread.body.data.id },
+      {
+        $set: {
+          status: 'approved',
+          domain: 'old-studio.example',
+          'verification.verifiedAt': new Date(),
+          'verification.lastCheckOk': true,
+        },
+      },
+    );
     const res = await request(app)
       .put(`/api/v1/admin/sites/${String(unread.body.data.id)}/developer-domain`)
       .set(bearer(adminToken))
@@ -498,9 +594,22 @@ describe('add, verify and approve an app (APP-01 done when)', () => {
         note: 'Checked the Play page by hand',
       });
     expect(res.status).toBe(204);
-    expect((await SiteModel.findById(unread.body.data.id).lean())?.domain).toBe(
-      'unread-studio.example',
-    );
+    const moved = (await SiteModel.findById(unread.body.data.id).lean())!;
+    expect(moved.domain).toBe('unread-studio.example');
+    expect(moved.status).toBe('pending_verification');
+    expect(moved.verification.verifiedAt).toBeUndefined();
+    expect(moved.verification.lastCheckOk).toBeUndefined();
+    expect(moved.statusHistory.at(-1)).toMatchObject({
+      status: 'pending_verification',
+      reason: 'developer_domain_changed',
+    });
+    expect(await AuditLogModel.findOne({ action: 'app.developer_domain' }).lean()).toMatchObject({
+      note: 'Checked the Play page by hand',
+      changes: {
+        before: { domain: 'old-studio.example', status: 'approved' },
+        after: { domain: 'unread-studio.example', status: 'pending_verification' },
+      },
+    });
     expect(await AuditLogModel.countDocuments({ action: 'app.developer_domain' })).toBe(1);
     // Websites have no developer domain.
     const site = await SiteModel.create({
@@ -517,7 +626,7 @@ describe('add, verify and approve an app (APP-01 done when)', () => {
         await request(app)
           .put(`/api/v1/admin/sites/${site._id.toString()}/developer-domain`)
           .set(bearer(adminToken))
-          .send({ domain: 'x.example' })
+          .send({ domain: 'x.example', note: 'Checked the Play page by hand' })
       ).status,
     ).toBe(400);
   });

@@ -163,6 +163,7 @@ final class InterstitialViewController: UIViewController {
     private var playback: VideoPlaybackView?
     private var tracker: ViewabilityTracker?
     private var shown = false
+    private var clickGap = ClickGap()
     private var closing = false
     let closeAfterMs: Int
 
@@ -290,7 +291,7 @@ final class InterstitialViewController: UIViewController {
     }
 
     private func click() {
-        guard let clickURL, shown else { return }
+        guard let clickURL, shown, clickGap.allow() else { return }
         ad.didClick()
         playback?.pause()
         ClickOpener.open(clickURL, from: view)

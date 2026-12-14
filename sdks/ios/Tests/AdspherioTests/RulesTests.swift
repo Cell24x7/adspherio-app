@@ -114,6 +114,35 @@ final class ClickTests: XCTestCase {
         view.viewabilityTracker?.stop()
     }
 
+    func testClicksAreAtLeastASecondApart() {
+        var gap = ClickGap()
+        XCTAssertTrue(gap.allow(now: 100))
+        XCTAssertFalse(gap.allow(now: 100.5), "a second click within 1 s is ignored")
+        XCTAssertFalse(gap.allow(now: 100.99))
+        XCTAssertTrue(gap.allow(now: 101))
+        XCTAssertFalse(gap.allow(now: 101.2), "the gap counts from the last allowed click")
+    }
+
+    func testNativeCardClicksAreAtLeastASecondApart() {
+        var opened: [URL] = []
+        ClickOpener.handler = { url, _ in opened.append(url) }
+        defer { ClickOpener.handler = nil }
+        let card = NativeCardBody(
+            token: Fixtures.token, clickUrl: "https://ads.adspherio.com/ad/v1/click?t=x", headline: "H", body: "B",
+            brandName: "Brand", ctaLabel: "Shop now", imageUrl: "", imageSmallUrl: "", squareUrl: nil, logoUrl: "")
+        let ad = NativeAd(
+            unitId: "Unit12345678", card: card, label: "ad", rules: nil,
+            clickURL: URL(string: "https://ads.adspherio.com/ad/v1/click?t=x"), image: nil, logo: nil,
+            expiresInSeconds: 3_300)
+        let delegate = RecordingDelegate()
+        ad.delegate = delegate
+        ad.markShown()
+        ad.click(from: nil)
+        ad.click(from: nil)
+        XCTAssertEqual(opened.count, 1)
+        XCTAssertEqual(delegate.clicked, 1)
+    }
+
     func testClickURLsFollowTheTransportRule() {
         XCTAssertNotNil(URLPolicy.allowed("https://ads.adspherio.com/ad/v1/click?t=x", serverIsHttp: false))
         XCTAssertNil(URLPolicy.allowed("http://ads.adspherio.com/ad/v1/click?t=x", serverIsHttp: false))

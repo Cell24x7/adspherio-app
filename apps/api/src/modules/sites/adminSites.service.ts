@@ -1,5 +1,6 @@
 /** Admin website review and management (PUB-03, ADM-03). Every action is audit logged. */
 import {
+  AppStoreStatus,
   SITE_REJECTION_REASON_LABELS,
   SiteKind,
   SiteStatus,
@@ -284,31 +285,67 @@ export async function unblockSite(
 
 /**
  * Apps (plan 15 P9): the developer domain, set by an admin after checking the store page by hand
- * when it cannot be read. Verification (app-ads.txt) then runs as usual. Audited.
+ * when it cannot be read. Audited with the admin's note. Only when the store gave no developer
+ * website: a domain read from the store is never overridden (security review L1). A new domain
+ * needs app-ads.txt there again, so the app goes back to pending verification (a blocked or
+ * rejected app keeps its status).
  */
 export async function setDeveloperDomain(
   siteId: string,
-  input: { domain: string; note?: string | undefined },
+  input: { domain: string; note: string },
   ctx: RequestContext,
+  now = new Date(),
 ): Promise<void> {
   const site = await loadSite(siteId);
   if (!isApp(site)) throw badRequest('Only apps have a developer domain');
+  const app = site.app!;
+  if (app.storeStatus !== AppStoreStatus.Unknown && app.developerUrl)
+    throw badRequest('The store listing gives the developer website: it cannot be changed by hand');
+  const changed = input.domain !== (site.domain ?? null);
+  const backToVerification =
+    changed && site.status !== SiteStatus.Blocked && site.status !== SiteStatus.Rejected;
   await SiteModel.updateOne(
     { _id: site._id },
     {
       $set: {
         domain: input.domain,
         ...(ctx.actorId ? { 'app.developerDomainSetBy': ctx.actorId } : {}),
+        ...(backToVerification ? { status: SiteStatus.PendingVerification } : {}),
       },
+      // The old domain's check says nothing about the new one.
+      ...(changed
+        ? {
+            $unset: {
+              'verification.verifiedAt': 1,
+              'verification.lastCheckOk': 1,
+              'verification.failingSince': 1,
+            },
+          }
+        : {}),
+      ...(backToVerification && site.status !== SiteStatus.PendingVerification
+        ? {
+            $push: {
+              statusHistory: {
+                status: SiteStatus.PendingVerification,
+                at: now,
+                by: ctx.actorId,
+                reason: 'developer_domain_changed',
+              },
+            },
+          }
+        : {}),
     },
   );
   await audit(ctx, {
     action: 'app.developer_domain',
     targetType: 'site',
     targetId: site._id,
-    before: { domain: site.domain ?? null },
-    after: { domain: input.domain },
-    ...(input.note ? { note: input.note } : {}),
+    before: { domain: site.domain ?? null, status: site.status },
+    after: {
+      domain: input.domain,
+      status: backToVerification ? SiteStatus.PendingVerification : site.status,
+    },
+    note: input.note,
   });
 }
 

@@ -16,6 +16,7 @@ public final class BannerView: UIView, AdspherioAd {
     private var clickURL: URL?
     private var loadTask: Task<Void, Never>?
     private var shown = false
+    private var clickGap = ClickGap()
 
     public init(unitId: String, size: AdSize = .banner320x50) {
         self.unitId = unitId
@@ -127,13 +128,15 @@ public final class BannerView: UIView, AdspherioAd {
         click()
     }
 
+    /// A click only from VoiceOver or Switch Control, never from app code (L4).
     override public func accessibilityActivate() -> Bool {
+        guard AssistiveTech.isRunning() else { return false }
         click()
         return true
     }
 
     private func click() {
-        guard let url = clickURL, shown else { return }
+        guard let url = clickURL, shown, clickGap.allow() else { return }
         delegate?.adClicked(self)
         ClickOpener.open(url, from: self)
     }

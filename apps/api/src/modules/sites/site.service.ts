@@ -190,15 +190,19 @@ export async function checkOwnership(
       };
 }
 
-/** True when an ads.txt or app-ads.txt file has our line for the seller (DIRECT or RESELLER). */
-export function hasAdsTxtLine(file: string, sellerId: string): boolean {
+/**
+ * True when an ads.txt or app-ads.txt file has our line for the seller: DIRECT or RESELLER, or
+ * only DIRECT with `directOnly`. App ownership needs DIRECT (security review L3): a RESELLER line
+ * says someone else sells the inventory, not that the publisher owns the app.
+ */
+export function hasAdsTxtLine(file: string, sellerId: string, directOnly = false): boolean {
   return file.split(/\r?\n/).some((raw) => {
     const line = raw.split('#')[0]!.trim().toLowerCase();
     const [system, account, relation] = line.split(',').map((part) => part.trim());
     return (
       system === env.ADS_TXT_DOMAIN &&
       account === sellerId.toLowerCase() &&
-      (relation === 'direct' || relation === 'reseller')
+      (relation === 'direct' || (!directOnly && relation === 'reseller'))
     );
   });
 }
@@ -222,7 +226,8 @@ export async function checkAdsTxt(
       }
       if (page.status < 200 || page.status >= 300) continue;
       reached = true;
-      if (hasAdsTxtLine(page.body, sellerId)) return 'found';
+      // app-ads.txt proves ownership of the app: DIRECT only (L3).
+      if (hasAdsTxtLine(page.body, sellerId, file === 'app-ads.txt')) return 'found';
     } catch {
       // try the next address
     }

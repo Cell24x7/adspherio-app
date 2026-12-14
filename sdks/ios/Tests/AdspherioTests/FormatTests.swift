@@ -11,6 +11,7 @@ final class FormatTests: XCTestCase {
         SdkCore.shared?.stop()
         SdkCore.shared = nil
         ClickOpener.handler = nil
+        AssistiveTech.isRunning = { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning }
     }
 
     private func requestBodies() -> [[String: Any]] {
@@ -57,6 +58,18 @@ final class FormatTests: XCTestCase {
         banner.destroy()
     }
 
+    /// Flushes until `count` events have reached the stub server: a flush already on its way (the
+    /// size or timer trigger) may still be sending on a slow machine (CI runners).
+    private func flushUntilSent(_ core: SdkCore, count: Int, timeout: TimeInterval = 30) async {
+        _ = await waitUntil(timeout: timeout) {
+            if sentEvents().count < count {
+                await core.events.flush(force: true)
+                return false
+            }
+            return true
+        }
+    }
+
     func testBannerRendersBecomesViewableAndSendsSignedEvents() async throws {
         StubProtocol.reset(Fixtures.standard { _, _ in .json(Fixtures.banner()) })
         let core = TestCore.make()
@@ -72,7 +85,7 @@ final class FormatTests: XCTestCase {
         XCTAssertTrue(shown, "\(delegate.errors)")
         let viewable = await waitUntil(timeout: 4) { banner.viewabilityTracker?.isViewable == true }
         XCTAssertTrue(viewable)
-        await core.events.flush(force: true)
+        await flushUntilSent(core, count: 2)
         let events = sentEvents()
         XCTAssertEqual(events.map(\.type), ["rendered", "viewable"])
         XCTAssertEqual(Set(events.map(\.token)), [Fixtures.token])
@@ -86,9 +99,19 @@ final class FormatTests: XCTestCase {
             eventCall.headers[Contract.Header.signature],
             Signer.signature(key: testKey, timestampMs: ts, method: "POST", path: Contract.Path.events, body: eventCall.body))
         XCTAssertEqual(body["sdk"] as? NSDictionary, ["platform": "ios", "version": Adspherio.sdkVersion])
-        // A programmatic activation of the recognizer is not a click; an accessibility activation is.
+        // accessibilityActivate() from app code is not a click (L4): only with VoiceOver or Switch
+        // Control running.
+        AssistiveTech.isRunning = { false }
+        XCTAssertFalse(banner.accessibilityActivate())
+        XCTAssertTrue(opened.isEmpty)
+        XCTAssertEqual(delegate.clicked, 0)
+        AssistiveTech.isRunning = { true }
         XCTAssertTrue(banner.accessibilityActivate())
         XCTAssertEqual(opened.first?.absoluteString, "\(Fixtures.server)/ad/v1/click?t=\(Fixtures.token)")
+        XCTAssertEqual(delegate.clicked, 1)
+        // At most one click a second (F6).
+        XCTAssertTrue(banner.accessibilityActivate())
+        XCTAssertEqual(opened.count, 1)
         XCTAssertEqual(delegate.clicked, 1)
         banner.destroy()
     }
@@ -219,7 +242,7 @@ final class FormatTests: XCTestCase {
         view.setNativeAd(ads[0])
         let viewable = await waitUntil(timeout: 4) { view.viewabilityTracker?.isViewable == true }
         XCTAssertTrue(viewable)
-        await core.events.flush(force: true)
+        await flushUntilSent(core, count: 2)
         let events = sentEvents()
         XCTAssertEqual(events.map(\.type), ["rendered", "viewable"])
         XCTAssertEqual(Set(events.map(\.token)), ["\(Fixtures.token)1"], "only the shown card")

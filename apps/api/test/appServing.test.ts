@@ -736,6 +736,26 @@ describe.skipIf(!redisUp)('app requests: checks (R5)', () => {
     expect(result).toMatchObject({ stored: 0, billed: 0 });
     expect(await EventModel.countDocuments()).toBe(0);
   });
+
+  it('the public test app is limited per IP (review L5)', async () => {
+    await setGroup('fraud', { maxAdRequestsPerIpPerMinute: 2 });
+    const testSdk = (ip: string) =>
+      new FakeSdk(app, { appId: 'adsp-test-app', key: null, bundle: 'any.app.id', ip });
+    const sdk = testSdk('49.36.60.1');
+    const reasons: (string | null)[] = [];
+    for (let index = 0; index < 3; index++)
+      reasons.push((await decideFor(sdk, 'adsp-test-banner')).reason);
+    expect(reasons).toEqual([null, null, 'ip_rate_limit']);
+    // Through the route the SDK sees a plain no fill.
+    expect((await sdk.request('adsp-test-banner')).body).toMatchObject({
+      fill: false,
+      reason: 'no_fill',
+    });
+    // Another IP still gets test ads.
+    expect(filled((await testSdk('49.36.60.2').request('adsp-test-banner')).body)).toMatchObject({
+      kind: 'test',
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -788,6 +808,32 @@ describe.skipIf(!redisUp)('interstitials and device location', () => {
     await processQueued();
     const rows = await EventModel.find({ type: 'rendered' }).sort({ _id: 1 }).lean();
     expect(rows.map((row) => row.invalidReason ?? null)).toEqual([null, 'interstitial_too_often']);
+
+    // The invalid impression's view and click are never billed (review H1); the first one's is.
+    await sdk.events([[first.token!, 'viewable']]);
+    await sdk.events([[second.token!, 'viewable']]);
+    await vi.waitFor(() => expect(queuedEvents).toHaveLength(2));
+    expect(await processQueued(2_000)).toBe(1);
+    await click(second.clickUrl!);
+    await vi.waitFor(() => expect(queuedEvents).toHaveLength(1));
+    await processQueued(6_000);
+    const later = (await EventModel.find({}).sort({ _id: 1 }).lean()).filter(
+      (row) => row.type !== 'rendered',
+    );
+    expect(
+      later.map((row) => [
+        row.impressionId,
+        row.type,
+        row.costMicros,
+        row.billable,
+        row.invalidReason ?? null,
+      ]),
+    ).toEqual([
+      [payloadOf(first.token!).i, 'viewable', expect.any(Number), true, null],
+      [payloadOf(second.token!).i, 'viewable', 0, false, 'interstitial_too_often'],
+      [payloadOf(second.token!).i, 'click', 0, false, 'interstitial_too_often'],
+    ]);
+    expect(later[0]!.costMicros).toBeGreaterThan(0);
   });
 
   it('device location: rounded, nearest pincode, radius rules, jumps and the publisher switch', async () => {

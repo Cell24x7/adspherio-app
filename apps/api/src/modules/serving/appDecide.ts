@@ -388,6 +388,9 @@ export async function decideApp(
   if (request.app.id === TEST_APP_ID) {
     const kind = testUnitKind(request.unit);
     if (!kind) return { ...noFill('unknown_unit', now), ...who };
+    // Unsigned and public, so limited per IP like paid requests (security review L5).
+    if ((await countIpRequest(ipHash, now)) > snapshot.fraud.maxAdRequestsPerIpPerMinute)
+      return { ...noFill('ip_rate_limit', now), ...who };
     const person = appPersonKey(TEST_APP_ID, request.install);
     return {
       status: 200,
