@@ -1,0 +1,227 @@
+public final class com/adspherio/sdk/AdError {
+	public final fun getCode ()Lcom/adspherio/sdk/AdErrorCode;
+	public final fun getMessage ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/adspherio/sdk/AdErrorCode : java/lang/Enum {
+	public static final field APP_NOT_APPROVED Lcom/adspherio/sdk/AdErrorCode;
+	public static final field APP_NOT_FOREGROUND Lcom/adspherio/sdk/AdErrorCode;
+	public static final field BAD_UNIT Lcom/adspherio/sdk/AdErrorCode;
+	public static final field EXPIRED Lcom/adspherio/sdk/AdErrorCode;
+	public static final field INTERNAL Lcom/adspherio/sdk/AdErrorCode;
+	public static final field INVALID_REQUEST Lcom/adspherio/sdk/AdErrorCode;
+	public static final field NETWORK Lcom/adspherio/sdk/AdErrorCode;
+	public static final field NOT_INITIALIZED Lcom/adspherio/sdk/AdErrorCode;
+	public static final field NO_FILL Lcom/adspherio/sdk/AdErrorCode;
+	public static final field TIMEOUT Lcom/adspherio/sdk/AdErrorCode;
+	public static final field TOO_SOON Lcom/adspherio/sdk/AdErrorCode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getValue ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lcom/adspherio/sdk/AdErrorCode;
+	public static fun values ()[Lcom/adspherio/sdk/AdErrorCode;
+}
+
+public abstract interface class com/adspherio/sdk/AdListener {
+	public fun onClicked ()V
+	public fun onClosed ()V
+	public fun onFailed (Lcom/adspherio/sdk/AdError;)V
+	public fun onLoaded ()V
+	public fun onShown ()V
+}
+
+public final class com/adspherio/sdk/AdListener$DefaultImpls {
+	public static fun onClicked (Lcom/adspherio/sdk/AdListener;)V
+	public static fun onClosed (Lcom/adspherio/sdk/AdListener;)V
+	public static fun onFailed (Lcom/adspherio/sdk/AdListener;Lcom/adspherio/sdk/AdError;)V
+	public static fun onLoaded (Lcom/adspherio/sdk/AdListener;)V
+	public static fun onShown (Lcom/adspherio/sdk/AdListener;)V
+}
+
+public final class com/adspherio/sdk/Adspherio {
+	public static final field INSTANCE Lcom/adspherio/sdk/Adspherio;
+	public static final fun getSdkVersion ()Ljava/lang/String;
+	public static final fun initialize (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V
+	public static final fun initialize (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Lcom/adspherio/sdk/AdspherioConfig;)V
+	public static synthetic fun initialize$default (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Lcom/adspherio/sdk/AdspherioConfig;ILjava/lang/Object;)V
+	public static final fun isInitialized ()Z
+	public static final fun resetInstallId ()V
+}
+
+public final class com/adspherio/sdk/Adspherio$TestIds {
+	public static final field APP Ljava/lang/String;
+	public static final field BANNER Ljava/lang/String;
+	public static final field INSTANCE Lcom/adspherio/sdk/Adspherio$TestIds;
+	public static final field INTERSTITIAL Ljava/lang/String;
+	public static final field NATIVE Ljava/lang/String;
+	public static final field VIDEO Ljava/lang/String;
+}
+
+public final class com/adspherio/sdk/AdspherioConfig {
+	public fun <init> ()V
+	public fun <init> (Z)V
+	public fun <init> (ZLjava/lang/String;)V
+	public fun <init> (ZLjava/lang/String;Lcom/adspherio/sdk/LogLevel;)V
+	public synthetic fun <init> (ZLjava/lang/String;Lcom/adspherio/sdk/LogLevel;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getLogLevel ()Lcom/adspherio/sdk/LogLevel;
+	public final fun getServerUrl ()Ljava/lang/String;
+	public final fun getTestMode ()Z
+}
+
+public final class com/adspherio/sdk/LogLevel : java/lang/Enum {
+	public static final field DEBUG Lcom/adspherio/sdk/LogLevel;
+	public static final field ERROR Lcom/adspherio/sdk/LogLevel;
+	public static final field INFO Lcom/adspherio/sdk/LogLevel;
+	public static final field NONE Lcom/adspherio/sdk/LogLevel;
+	public static final field WARN Lcom/adspherio/sdk/LogLevel;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/adspherio/sdk/LogLevel;
+	public static fun values ()[Lcom/adspherio/sdk/LogLevel;
+}
+
+public final class com/adspherio/sdk/banner/AdSize {
+	public static final field BANNER_300x250 Lcom/adspherio/sdk/banner/AdSize;
+	public static final field BANNER_320x100 Lcom/adspherio/sdk/banner/AdSize;
+	public static final field BANNER_320x50 Lcom/adspherio/sdk/banner/AdSize;
+	public static final field BANNER_728x90 Lcom/adspherio/sdk/banner/AdSize;
+	public static final field Companion Lcom/adspherio/sdk/banner/AdSize$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHeight ()I
+	public final fun getWidth ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/adspherio/sdk/banner/AdSize$Companion {
+}
+
+public final class com/adspherio/sdk/banner/BannerView : android/widget/FrameLayout {
+	public static final field MIN_SIZE_SHARE D
+	public fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;)V
+	public fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;I)V
+	public synthetic fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Landroid/content/Context;Ljava/lang/String;Lcom/adspherio/sdk/banner/AdSize;)V
+	public final fun destroy ()V
+	public final fun getAdSize ()Lcom/adspherio/sdk/banner/AdSize;
+	public final fun getListener ()Lcom/adspherio/sdk/AdListener;
+	public final fun getUnitId ()Ljava/lang/String;
+	public final fun load ()V
+	public final fun setAdSize (Lcom/adspherio/sdk/banner/AdSize;)V
+	public final fun setListener (Lcom/adspherio/sdk/AdListener;)V
+	public final fun setUnitId (Ljava/lang/String;)V
+}
+
+public final class com/adspherio/sdk/interstitial/InterstitialActivity : android/app/Activity {
+	public static final field EXTRA_ID Ljava/lang/String;
+	public fun <init> ()V
+	public fun onBackPressed ()V
+}
+
+public final class com/adspherio/sdk/interstitial/InterstitialAd {
+	public static final field Companion Lcom/adspherio/sdk/interstitial/InterstitialAd$Companion;
+	public final fun getListener ()Lcom/adspherio/sdk/interstitial/InterstitialAdListener;
+	public final fun isExpired ()Z
+	public static final fun load (Landroid/content/Context;Ljava/lang/String;Lcom/adspherio/sdk/interstitial/InterstitialAdListener;)V
+	public final fun setListener (Lcom/adspherio/sdk/interstitial/InterstitialAdListener;)V
+	public final fun show (Landroid/app/Activity;)Z
+}
+
+public final class com/adspherio/sdk/interstitial/InterstitialAd$Companion {
+	public final fun load (Landroid/content/Context;Ljava/lang/String;Lcom/adspherio/sdk/interstitial/InterstitialAdListener;)V
+}
+
+public abstract interface class com/adspherio/sdk/interstitial/InterstitialAdListener {
+	public fun onClicked ()V
+	public fun onClosed ()V
+	public fun onFailed (Lcom/adspherio/sdk/AdError;)V
+	public fun onLoaded (Lcom/adspherio/sdk/interstitial/InterstitialAd;)V
+	public fun onShown ()V
+}
+
+public final class com/adspherio/sdk/interstitial/InterstitialAdListener$DefaultImpls {
+	public static fun onClicked (Lcom/adspherio/sdk/interstitial/InterstitialAdListener;)V
+	public static fun onClosed (Lcom/adspherio/sdk/interstitial/InterstitialAdListener;)V
+	public static fun onFailed (Lcom/adspherio/sdk/interstitial/InterstitialAdListener;Lcom/adspherio/sdk/AdError;)V
+	public static fun onLoaded (Lcom/adspherio/sdk/interstitial/InterstitialAdListener;Lcom/adspherio/sdk/interstitial/InterstitialAd;)V
+	public static fun onShown (Lcom/adspherio/sdk/interstitial/InterstitialAdListener;)V
+}
+
+public final class com/adspherio/sdk/nativead/AdLabelView : android/widget/TextView {
+	public static final field MIN_TEXT_SP F
+	public fun <init> (Landroid/content/Context;)V
+	public fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;)V
+	public fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;I)V
+	public synthetic fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun setAlpha (F)V
+	public fun setText (Ljava/lang/CharSequence;Landroid/widget/TextView$BufferType;)V
+	public fun setVisibility (I)V
+}
+
+public final class com/adspherio/sdk/nativead/NativeAd {
+	public final fun getBody ()Ljava/lang/String;
+	public final fun getBrandName ()Ljava/lang/String;
+	public final fun getCallToAction ()Ljava/lang/String;
+	public final fun getHeadline ()Ljava/lang/String;
+	public final fun getImage ()Landroid/graphics/drawable/Drawable;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getListener ()Lcom/adspherio/sdk/AdListener;
+	public final fun getLogo ()Landroid/graphics/drawable/Drawable;
+	public final fun isExpired ()Z
+	public final fun setListener (Lcom/adspherio/sdk/AdListener;)V
+}
+
+public abstract interface class com/adspherio/sdk/nativead/NativeAdLoadListener {
+	public fun onFailed (Lcom/adspherio/sdk/AdError;)V
+	public abstract fun onLoaded (Ljava/util/List;)V
+}
+
+public final class com/adspherio/sdk/nativead/NativeAdLoadListener$DefaultImpls {
+	public static fun onFailed (Lcom/adspherio/sdk/nativead/NativeAdLoadListener;Lcom/adspherio/sdk/AdError;)V
+}
+
+public final class com/adspherio/sdk/nativead/NativeAdLoader {
+	public static final field MAX_COUNT I
+	public fun <init> (Landroid/content/Context;Ljava/lang/String;)V
+	public final fun getUnitId ()Ljava/lang/String;
+	public final fun load (ILcom/adspherio/sdk/nativead/NativeAdLoadListener;)V
+	public final fun load (Lcom/adspherio/sdk/nativead/NativeAdLoadListener;)V
+	public static synthetic fun load$default (Lcom/adspherio/sdk/nativead/NativeAdLoader;ILcom/adspherio/sdk/nativead/NativeAdLoadListener;ILjava/lang/Object;)V
+}
+
+public final class com/adspherio/sdk/nativead/NativeAdView : android/widget/FrameLayout {
+	public static final field LABEL_MIN_PERCENT D
+	public fun <init> (Landroid/content/Context;)V
+	public fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;)V
+	public fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;I)V
+	public synthetic fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun destroy ()V
+	public final fun getAdLabelView ()Lcom/adspherio/sdk/nativead/AdLabelView;
+	public final fun getBodyView ()Landroid/widget/TextView;
+	public final fun getBrandNameView ()Landroid/widget/TextView;
+	public final fun getCallToActionView ()Landroid/widget/TextView;
+	public final fun getHeadlineView ()Landroid/widget/TextView;
+	public final fun getImageView ()Landroid/widget/ImageView;
+	public final fun getLogoView ()Landroid/widget/ImageView;
+	public final fun setAdLabelView (Lcom/adspherio/sdk/nativead/AdLabelView;)V
+	public final fun setBodyView (Landroid/widget/TextView;)V
+	public final fun setBrandNameView (Landroid/widget/TextView;)V
+	public final fun setCallToActionView (Landroid/widget/TextView;)V
+	public final fun setHeadlineView (Landroid/widget/TextView;)V
+	public final fun setImageView (Landroid/widget/ImageView;)V
+	public final fun setLogoView (Landroid/widget/ImageView;)V
+	public final fun setNativeAd (Lcom/adspherio/sdk/nativead/NativeAd;)V
+}
+
+public final class com/adspherio/sdk/video/VideoAdView : android/widget/FrameLayout {
+	public fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;)V
+	public fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;I)V
+	public synthetic fun <init> (Landroid/content/Context;Landroid/util/AttributeSet;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Landroid/content/Context;Ljava/lang/String;)V
+	public final fun destroy ()V
+	public final fun getListener ()Lcom/adspherio/sdk/AdListener;
+	public final fun getUnitId ()Ljava/lang/String;
+	public final fun load ()V
+	public final fun setListener (Lcom/adspherio/sdk/AdListener;)V
+	public final fun setUnitId (Ljava/lang/String;)V
+}
+

@@ -1,0 +1,9 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+# The sample app's local app id and key (plan 15 D9): never committed.
+sample/adspherio.local.properties

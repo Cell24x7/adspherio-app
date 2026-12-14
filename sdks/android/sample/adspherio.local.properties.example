@@ -1,0 +1,11 @@
+# Copy to adspherio.local.properties (git-ignored) and fill in the local demo app (plan 15 D9).
+# Without this file the sample uses the public test ids, which always fill with test ads.
+serverUrl=http://10.0.2.2:4000
+appId=
+appKey=
+unitBanner=
+unitInterstitial=
+unitInterstitialVideo=
+unitNative=
+unitVideo=
+testMode=false

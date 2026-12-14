@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The instrumented tests talk to a mock server on 127.0.0.1 over http. -->
+    <application android:usesCleartextTraffic="true">
+        <activity android:name="com.adspherio.sdk.HostActivity" android:exported="false" />
+    </application>
+</manifest>

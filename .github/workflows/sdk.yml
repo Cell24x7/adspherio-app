@@ -1,0 +1,126 @@
+# The Android and iOS SDKs (plan 15 D2). Runs only when the SDKs, their contract or this file
+# change, so these jobs are not required checks in the main ruleset. The contract drift test runs
+# in ci.yml's checks job.
+name: SDKs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'sdks/**'
+      - 'packages/shared/src/schemas/sdk.ts'
+      - '.github/workflows/sdk.yml'
+  pull_request:
+    paths:
+      - 'sdks/**'
+      - 'packages/shared/src/schemas/sdk.ts'
+      - '.github/workflows/sdk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: sdks/android
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Unit tests, API check, lint, release AAR and its size, sample release build (R8)
+        run: >-
+          ./gradlew --stacktrace
+          :adspherio:testDebugUnitTest
+          :adspherio:apiCheck
+          :adspherio:lint
+          :sample:lint
+          :adspherio:checkAarSize
+          :sample:assembleRelease
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-reports
+          path: |
+            sdks/android/adspherio/build/reports/
+            sdks/android/sample/build/reports/
+          if-no-files-found: ignore
+
+      - name: Keep the release AAR and its R8 mapping
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-aar
+          path: |
+            sdks/android/adspherio/build/outputs/aar/adspherio-release.aar
+            sdks/android/adspherio/build/outputs/mapping/release/mapping.txt
+
+  android-emulator:
+    name: Android SDK on an emulator (API ${{ matrix.api-level }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api-level: 35
+            target: google_apis
+          - api-level: 21
+            target: default
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Turn on KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build the test APKs and the release sample
+        working-directory: sdks/android
+        run: ./gradlew --stacktrace :adspherio:assembleDebugAndroidTest :sample:assembleRelease
+
+      - name: Instrumented tests and the release sample smoke test
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          working-directory: sdks/android
+          script: |
+            ./gradlew --stacktrace :adspherio:connectedDebugAndroidTest
+            ./scripts/smoke-release-sample.sh
+
+      - name: Keep the instrumented test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-emulator-reports-api${{ matrix.api-level }}
+          path: sdks/android/adspherio/build/reports/androidTests/
+          if-no-files-found: ignore

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Optional for the SDK: lets it tell Wi-Fi from mobile data (smaller videos). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:name=".SampleApp"
+        android:allowBackup="false"
+        android:label="Adspherio Sample"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Exported so CI and the local checks can open each screen with `adb shell am start`
+             (scripts/smoke-release-sample.sh). Sample app only. -->
+        <activity android:name=".BannerActivity" android:exported="true" android:label="Banner" />
+        <activity android:name=".InterstitialDemoActivity" android:exported="true" android:label="Interstitial" />
+        <activity android:name=".NativeActivity" android:exported="true" android:label="Native" />
+        <activity android:name=".VideoActivity" android:exported="true" android:label="Video" />
+    </application>
+</manifest>

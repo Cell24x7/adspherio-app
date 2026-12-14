@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- BannerView in XML (plan 15 K3): app:adspherio_unitId and app:adspherio_adSize. -->
+    <declare-styleable name="AdspherioBannerView">
+        <attr name="adspherio_unitId" format="string" />
+        <attr name="adspherio_adSize" format="enum">
+            <enum name="banner_320x50" value="0" />
+            <enum name="banner_320x100" value="1" />
+            <enum name="banner_300x250" value="2" />
+            <enum name="banner_728x90" value="3" />
+        </attr>
+    </declare-styleable>
+</resources>
