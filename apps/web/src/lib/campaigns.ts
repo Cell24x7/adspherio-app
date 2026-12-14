@@ -1,5 +1,7 @@
 import {
   AD_SIZES,
+  getAdSize,
+  type AdSize,
   DEVICE_LABELS,
   OS_LABELS,
   TARGETING_LANGUAGES,
@@ -11,6 +13,7 @@ import {
   type CampaignInfo,
   type CampaignLimits,
   type GeoRule,
+  type InventoryChannel,
   type PricingModel,
   type VideoPlacement,
 } from '@adspherio/shared';
@@ -176,6 +179,20 @@ export const PLACEMENT_TYPE_LABELS = {
   sites: 'Chosen websites',
 } as const;
 
+/** The placement type in words for the campaign's channels (plan 15 R18). */
+export function placementTypeLabel(
+  type: keyof typeof PLACEMENT_TYPE_LABELS,
+  channels: readonly InventoryChannel[],
+): string {
+  const web = channels.includes('web');
+  const app = channels.includes('app');
+  const what = app ? (web ? 'websites and apps' : 'apps') : 'websites';
+  if (type === 'all') return `All approved ${what}`;
+  if (type === 'categories')
+    return `${what[0]!.toUpperCase()}${what.slice(1)} in chosen categories`;
+  return `Chosen ${what}`;
+}
+
 export const GEO_LEVEL_LABELS: Record<GeoRule['level'], string> = {
   country: 'Country',
   state: 'State',
@@ -198,10 +215,20 @@ export const TARGET_LANGUAGE_OPTIONS = TARGETING_LANGUAGES.map((language) => ({
   label: language.code === 'en' ? language.name : `${language.name} (${language.nativeName})`,
 }));
 
-export const AD_SIZE_OPTIONS = AD_SIZES.map((size) => ({
+/** Banner sizes for ads. The interstitial sizes show only in apps (plan 15 U3), and say so. */
+export const AD_SIZE_OPTIONS = AD_SIZES.map((size: AdSize) => ({
   value: size.key,
-  label: `${size.width}×${size.height} ${size.name}`,
+  label: `${size.width}×${size.height} ${size.name}${size.appOnly ? ' · apps only' : ''}`,
 }));
+
+/** Sizes for a video ad's backup image: website sizes only (it shows in web players). */
+export const WEB_AD_SIZE_OPTIONS = AD_SIZE_OPTIONS.filter(
+  (option) => !getAdSize(option.value)?.appOnly,
+);
+
+/** The app-only interstitial sizes among the chosen ones. */
+export const appOnlySizes = (sizes: readonly string[]) =>
+  sizes.filter((key) => getAdSize(key)?.appOnly === true);
 
 export function geoRuleLabel(rule: GeoRule): string {
   return rule.label;

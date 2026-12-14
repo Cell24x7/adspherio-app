@@ -512,6 +512,7 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
         onOpenChange={(next) => !next && setAdEditing(null)}
         campaignId={campaign.id}
         format={campaign.format}
+        channels={campaign.placement.channels}
         ad={adEditing === 'new' || adEditing === null ? undefined : adEditing}
         onSaved={() =>
           void client.invalidateQueries({ queryKey: campaignKeys.ads(campaign.id, true) })

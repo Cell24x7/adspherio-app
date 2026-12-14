@@ -6,6 +6,7 @@ import {
   type AdInfo,
   type AdRequest,
   type CampaignLimits,
+  type InventoryChannel,
 } from '@adspherio/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -30,7 +31,13 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { ApiError, apiRequest } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
-import { AD_SIZE_OPTIONS, campaignKeys, useCampaignLimits } from '@/lib/campaigns';
+import {
+  AD_SIZE_OPTIONS,
+  WEB_AD_SIZE_OPTIONS,
+  appOnlySizes,
+  campaignKeys,
+  useCampaignLimits,
+} from '@/lib/campaigns';
 import { nativeDraftErrors, nativeDraftFrom, nativeDraftInput } from '@/lib/native';
 import { useCategories } from '@/lib/sites';
 
@@ -169,6 +176,8 @@ export interface AdEditorProps {
   /** Editing an existing ad; empty = new ad. */
   ad?: AdInfo | undefined;
   onSaved?: (ad: AdInfo) => void;
+  /** Where the campaign shows (plan 15 R18), for the note on interstitial sizes. */
+  channels?: readonly InventoryChannel[] | undefined;
 }
 
 /** Create or edit one ad (CRE-01 banner, CRE-02 video, CRE-03 re-review). */
@@ -182,7 +191,7 @@ export function AdEditor(props: AdEditorProps) {
   );
 }
 
-function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved }: AdEditorProps) {
+function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved, channels }: AdEditorProps) {
   const client = useQueryClient();
   const limits = useCampaignLimits().data;
   const categories = useCategories();
@@ -419,14 +428,28 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved }: AdEdito
               <Label htmlFor="adeditor-sizes">Sizes</Label>
               <MultiSelect
                 id="adeditor-sizes"
+                aria-describedby={`adeditor-sizes-hint${appOnlySizes(sizes).length ? ' adeditor-sizes-apps' : ''}`}
                 options={AD_SIZE_OPTIONS}
                 value={sizes}
                 onChange={setSizes}
                 placeholder="Choose sizes"
               />
-              <p className="text-xs text-muted-foreground">
-                Upload one image for each size. More sizes fit more ad spaces.
+              <p id="adeditor-sizes-hint" className="text-xs text-muted-foreground">
+                Upload one image for each size. More sizes fit more ad spaces. Sizes marked “apps
+                only” are full-screen interstitials in apps.
               </p>
+              {appOnlySizes(sizes).length ? (
+                <p id="adeditor-sizes-apps" className="text-xs text-brand-navy">
+                  {appOnlySizes(sizes)
+                    .map((size) => size.replace('x', '×'))
+                    .join(', ')}{' '}
+                  {appOnlySizes(sizes).length === 1 ? 'shows' : 'show'} only in apps, full screen,
+                  never on websites.
+                  {channels && !channels.includes('app')
+                    ? ' This campaign shows on websites only, so choose Apps or Both under “Where ads show” for these to run.'
+                    : ''}
+                </p>
+              ) : null}
               {err('banners')}
             </div>
             <div className="grid gap-3">
@@ -509,7 +532,7 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved }: AdEdito
             <div className="space-y-2">
               <OptionalLabel optional>Backup image if the video cannot play</OptionalLabel>
               <Combobox
-                options={AD_SIZE_OPTIONS}
+                options={WEB_AD_SIZE_OPTIONS}
                 value={companionSize}
                 onChange={(value) => {
                   setCompanionSize(value);

@@ -1,6 +1,7 @@
 import {
   MAX_SITE_INTERESTS,
   SITE_REJECTION_REASON_LABELS,
+  WEB_VERIFICATION_METHODS,
   updateSiteRequestSchema,
   type AdUnitInfo,
   type SiteInfo,
@@ -54,10 +55,13 @@ import {
   canAddUnits,
   categoryName,
   siteKeys,
+  siteNoun,
   tagHealth,
   unitTypeText,
   useCategories,
+  useSiteUpdate,
 } from '@/lib/sites';
+import { APP_PLACEMENT_LABELS, appKeys } from '@/lib/apps';
 import { cn } from '@/lib/utils';
 
 import { AdUnitFormDialog, UnitCodeDialog } from './AdUnitDialogs';
@@ -109,16 +113,8 @@ export function SitePage() {
   );
 }
 
-function useSiteUpdate(siteId: string) {
-  const client = useQueryClient();
-  return async (site: SiteInfo) => {
-    client.setQueryData(siteKeys.one(siteId), site);
-    await client.invalidateQueries({ queryKey: siteKeys.all, exact: true });
-  };
-}
-
 function SiteAlerts({ site, onVerify }: { site: SiteInfo; onVerify: () => void }) {
-  const update = useSiteUpdate(site.id);
+  const update = useSiteUpdate(site);
   const [busy, setBusy] = useState(false);
   const alerts: ReactNode[] = [];
   if (site.status === 'pending_verification')
@@ -181,7 +177,7 @@ function SiteAlerts({ site, onVerify }: { site: SiteInfo; onVerify: () => void }
   return alerts.length ? <div className="mb-4 space-y-3">{alerts}</div> : null;
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+export function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex justify-between gap-4 border-b py-2 text-sm last:border-0">
       <span className="text-muted-foreground">{label}</span>
@@ -249,8 +245,8 @@ function Overview({ site }: { site: SiteInfo }) {
  * The site's interests (INT-01, plan 14 I4, I7): empty = automatic (each page's topic plus the
  * site's topics); a hand-set list of up to 5 is used for every page instead.
  */
-function SiteInterests({ site }: { site: SiteInfo }) {
-  const update = useSiteUpdate(site.id);
+export function SiteInterests({ site }: { site: SiteInfo }) {
+  const update = useSiteUpdate(site);
   const [value, setValue] = useState<string[]>(site.interests);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -262,10 +258,11 @@ function SiteInterests({ site }: { site: SiteInfo }) {
     setBusy(true);
     setError(null);
     try {
-      const next = await apiRequest<SiteInfo>(`/publisher/sites/${site.id}`, {
-        method: 'PATCH',
-        body: { interests: value },
-      });
+      // Apps are changed on their own route (plan 15 P10).
+      const next = await apiRequest<SiteInfo>(
+        `/publisher/${site.kind === 'app' ? 'apps' : 'sites'}/${site.id}`,
+        { method: 'PATCH', body: { interests: value } },
+      );
       await update(next);
       setValue(next.interests);
       toast.success(next.interests.length ? 'Interests saved' : 'Interests set to automatic');
@@ -284,13 +281,14 @@ function SiteInterests({ site }: { site: SiteInfo }) {
       <CardHeader>
         <CardTitle>Interests</CardTitle>
         <CardDescription>
-          Advertisers can choose to show ads only on pages about certain topics, such as Sports or
-          Food. This decides which of those ads fit your pages.
+          {site.kind === 'app'
+            ? 'Advertisers can choose to show ads only on topics such as Sports or Food. This decides which of those ads fit your app.'
+            : 'Advertisers can choose to show ads only on pages about certain topics, such as Sports or Food. This decides which of those ads fit your pages.'}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="space-y-1.5">
-          <Label htmlFor="site-interests">Interests of this website</Label>
+          <Label htmlFor="site-interests">Interests of this {siteNoun(site)}</Label>
           <MultiSelect
             id="site-interests"
             aria-describedby={`site-interests-hint${error ? ' site-interests-error' : ''}`}
@@ -303,13 +301,22 @@ function SiteInterests({ site }: { site: SiteInfo }) {
             searchPlaceholder="Search interests (English or Hindi)"
             disabled={site.status === 'blocked'}
           />
-          <p id="site-interests-hint" className="text-xs text-muted-foreground">
-            <strong className="font-medium text-foreground">Automatic (empty):</strong> we work out
-            each page’s topic from its title, description and keywords, and add your website’s
-            topics{automatic ? ` (${automatic})` : ''}. Choose up to {MAX_SITE_INTERESTS.toString()}{' '}
-            only if every page is about the same things: your list is then used for every page
-            instead. Ad units can have their own list.
-          </p>
+          {site.kind === 'app' ? (
+            <p id="site-interests-hint" className="text-xs text-muted-foreground">
+              <strong className="font-medium text-foreground">Automatic (empty):</strong> your app’s
+              topics{automatic ? ` (${automatic})` : ''}. Choose up to{' '}
+              {MAX_SITE_INTERESTS.toString()} to describe it better. Ad units can have their own
+              list.
+            </p>
+          ) : (
+            <p id="site-interests-hint" className="text-xs text-muted-foreground">
+              <strong className="font-medium text-foreground">Automatic (empty):</strong> we work
+              out each page’s topic from its title, description and keywords, and add your website’s
+              topics{automatic ? ` (${automatic})` : ''}. Choose up to{' '}
+              {MAX_SITE_INTERESTS.toString()} only if every page is about the same things: your list
+              is then used for every page instead. Ad units can have their own list.
+            </p>
+          )}
           {error ? (
             <p id="site-interests-error" role="alert" className="text-sm text-destructive">
               {error}
@@ -341,7 +348,7 @@ function EditSiteDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const update = useSiteUpdate(site.id);
+  const update = useSiteUpdate(site);
   const categories = useCategories();
   const options = (categories.data ?? [])
     .filter((category) => !category.sensitive)
@@ -498,11 +505,14 @@ function EditSiteDialog({
   );
 }
 
-type Method = keyof typeof METHOD_LABELS;
+type Method = (typeof WEB_VERIFICATION_METHODS)[number];
 
 function Verification({ site }: { site: SiteInfo }) {
-  const update = useSiteUpdate(site.id);
-  const [method, setMethod] = useState<Method>(site.verification.method ?? 'meta_tag');
+  const update = useSiteUpdate(site);
+  const saved = site.verification.method;
+  const [method, setMethod] = useState<Method>(
+    saved && saved !== 'app_ads_txt' ? saved : 'meta_tag',
+  );
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<VerificationResult | null>(null);
   const steps = site.verification.instructions;
@@ -538,7 +548,7 @@ function Verification({ site }: { site: SiteInfo }) {
       <CardContent className="space-y-4">
         <Tabs value={method} onValueChange={(value) => setMethod(value as Method)}>
           <TabsList className="h-auto flex-wrap justify-start">
-            {(Object.keys(METHOD_LABELS) as Method[]).map((key) => (
+            {WEB_VERIFICATION_METHODS.map((key) => (
               <TabsTrigger key={key} value={key}>
                 {METHOD_LABELS[key]}
               </TabsTrigger>
@@ -598,7 +608,7 @@ const ADS_TXT_STATUS = {
 } as const;
 
 function AdsTxt({ site }: { site: SiteInfo }) {
-  const update = useSiteUpdate(site.id);
+  const update = useSiteUpdate(site);
   const [busy, setBusy] = useState(false);
   const status = ADS_TXT_STATUS[site.adsTxt.status];
   return (
@@ -643,8 +653,10 @@ function AdsTxt({ site }: { site: SiteInfo }) {
   );
 }
 
-function AdUnits({ site }: { site: SiteInfo }) {
+export function AdUnits({ site }: { site: SiteInfo }) {
   const client = useQueryClient();
+  const noun = siteNoun(site);
+  const isApp = site.kind === 'app';
   const [archived, setArchived] = useState(false);
   const [editing, setEditing] = useState<AdUnitInfo | 'new' | null>(null);
   const [code, setCode] = useState<AdUnitInfo | null>(null);
@@ -659,6 +671,7 @@ function AdUnits({ site }: { site: SiteInfo }) {
     try {
       await apiRequest(`/publisher/units/${unit.id}/status`, { method: 'POST', body: { status } });
       await client.invalidateQueries({ queryKey: siteKeys.one(site.id) });
+      if (isApp) await client.invalidateQueries({ queryKey: appKeys.one(site.id) });
       toast.success(status === 'archived' ? 'Ad unit archived' : `Ad unit ${status}`);
     } catch (error) {
       toast.error(errorMessage(error));
@@ -675,15 +688,25 @@ function AdUnits({ site }: { site: SiteInfo }) {
         </div>
       ),
     },
-    { key: 'format', header: 'Unit type', cell: (row) => unitTypeText(row) },
-    { key: 'placement', header: 'Placement', cell: (row) => PLACEMENT_LABELS[row.placement] },
+    { key: 'format', header: 'Unit type', cell: (row) => unitTypeText(row, site.kind) },
+    {
+      key: 'placement',
+      header: 'Placement',
+      cell: (row) =>
+        (isApp ? APP_PLACEMENT_LABELS[row.placement] : undefined) ??
+        PLACEMENT_LABELS[row.placement],
+    },
     { key: 'status', header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
     {
       key: 'tag',
-      header: 'Tag',
+      header: isApp ? 'SDK' : 'Tag',
       cell: (row) => (
         <span className="text-xs text-muted-foreground">
-          {tagHealth(row.lastImpressionAt).label}
+          {isApp
+            ? row.lastImpressionAt
+              ? `Last ad view ${formatDateTime(row.lastImpressionAt)}`
+              : 'No ad views yet'
+            : tagHealth(row.lastImpressionAt).label}
         </span>
       ),
     },
@@ -707,8 +730,8 @@ function AdUnits({ site }: { site: SiteInfo }) {
           <CardTitle>Ad units</CardTitle>
           <CardDescription>
             {allowed
-              ? 'Each unit is one ad space. Paused units show nothing; archived units are gone for good.'
-              : 'You can create ad units once you have verified this website.'}
+              ? `Each unit is one ad space${isApp ? ' in your app' : ''}. Paused units show nothing; archived units are gone for good.`
+              : `You can create ad units once you have verified this ${noun}.`}
           </CardDescription>
         </div>
         <div className="flex items-center gap-3">
@@ -728,7 +751,11 @@ function AdUnits({ site }: { site: SiteInfo }) {
           <EmptyState
             icon={LayoutTemplate}
             title="No ad units yet"
-            description="Create one, copy the code into your pages, and ads show once the website is approved."
+            description={
+              isApp
+                ? 'Create one, add the SDK code to your app, and ads show once the app is approved.'
+                : 'Create one, copy the code into your pages, and ads show once the website is approved.'
+            }
           />
         ) : (
           <DataTable
@@ -764,6 +791,7 @@ function AdUnits({ site }: { site: SiteInfo }) {
       </CardContent>
       <AdUnitFormDialog
         siteId={site.id}
+        app={site.app}
         unit={editing && editing !== 'new' ? editing : undefined}
         open={editing !== null}
         onOpenChange={(open) => !open && setEditing(null)}
@@ -774,8 +802,8 @@ function AdUnits({ site }: { site: SiteInfo }) {
   );
 }
 
-function BrandSafety({ site }: { site: SiteInfo }) {
-  const update = useSiteUpdate(site.id);
+export function BrandSafety({ site }: { site: SiteInfo }) {
+  const update = useSiteUpdate(site);
   const categories = useCategories();
   const [blocked, setBlocked] = useState(site.categoryRules.blocked);
   const [allowed, setAllowed] = useState(site.categoryRules.allowedSensitive);
@@ -809,7 +837,8 @@ function BrandSafety({ site }: { site: SiteInfo }) {
         <CardHeader>
           <CardTitle>Sensitive topics</CardTitle>
           <CardDescription>
-            Blocked unless you turn them on. Turn on only those that suit your readers.
+            Blocked unless you turn them on. Turn on only those that suit your{' '}
+            {site.kind === 'app' ? 'users' : 'readers'}.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">

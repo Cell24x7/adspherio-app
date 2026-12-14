@@ -42,6 +42,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ReportScheduleDialog } from '@/features/ReportScheduleDialog';
 import { PageHeader } from '@/layouts/PanelLayout';
 import { apiDownload, apiList, apiRequest } from '@/lib/api/client';
+import { appName, useOwnApps } from '@/lib/apps';
 import { errorMessage } from '@/lib/api/errors';
 import { useConversionGoals } from '@/lib/conversions';
 import { saveBlob } from '@/lib/format';
@@ -371,6 +372,9 @@ export function ReportsPage({ role }: { role: Role }) {
     queryFn: () => apiRequest<SiteInfo[]>('/publisher/sites'),
     enabled: role === 'publisher',
   });
+  // Apps are filtered like websites (plan 15 R19): "Name (Android)".
+  const apps = useOwnApps(role === 'publisher');
+  const appList = Array.isArray(apps.data) ? apps.data : [];
 
   const totals = kpiReport.data?.totals;
   const previous = kpiReport.data?.previous;
@@ -495,14 +499,24 @@ export function ReportsPage({ role }: { role: Role }) {
             value={siteId ?? ALL}
             onValueChange={(value) => set({ siteId: value === ALL ? undefined : value })}
           >
-            <SelectTrigger className="sm:w-64" aria-label="Website">
+            <SelectTrigger
+              className="sm:w-64"
+              aria-label={appList.length ? 'Website or app' : 'Website'}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={ALL}>All websites</SelectItem>
+              <SelectItem value={ALL}>
+                {appList.length ? 'All websites and apps' : 'All websites'}
+              </SelectItem>
               {(sites.data ?? []).map((site) => (
                 <SelectItem key={site.id} value={site.id}>
                   {site.domain}
+                </SelectItem>
+              ))}
+              {appList.map((app) => (
+                <SelectItem key={app.id} value={app.id}>
+                  {appName(app)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -697,6 +711,13 @@ export function ReportsPage({ role }: { role: Role }) {
             “Other (small areas)”.
           </p>
         ) : null}
+        {groupBy === 'channel' ? (
+          <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
+            <Info className="mt-px size-3.5 shrink-0" />
+            Websites show ads through our tag; apps through our Android and iOS SDKs. Group by{' '}
+            {GROUP_LABELS.site.toLowerCase()} to see each app, named with its platform.
+          </p>
+        ) : null}
         {groupBy === 'interest' ? (
           <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
             <Info className="mt-px size-3.5 shrink-0" />
@@ -708,7 +729,9 @@ export function ReportsPage({ role }: { role: Role }) {
           <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
             <Info className="mt-px size-3.5 shrink-0" />
             For video in the player (in-stream), viewable means viewable (played 2 s): the ad played
-            for 2 seconds. Other units count viewable when half the ad is on screen.
+            for 2 seconds. Other units count viewable when half the ad is on screen. In apps, half
+            the ad must be on screen for 1 second (2 seconds of play for video). Interstitials are
+            full-screen app ads, image or video.
           </p>
         ) : null}
         <div className="mt-3">

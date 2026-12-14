@@ -347,6 +347,22 @@ export const routes: RouteObject[] = [
                         ],
                       },
                       {
+                        // Publisher apps (M13, plan 15 P10).
+                        path: 'publisher/apps',
+                        ...title('Apps'),
+                        children: [
+                          {
+                            index: true,
+                            ...page(() => import('./pages/publisher/AppsPage'), 'AppsPage'),
+                          },
+                          {
+                            path: ':appId',
+                            ...page(() => import('./pages/publisher/AppPage'), 'AppPage'),
+                            ...title('App'),
+                          },
+                        ],
+                      },
+                      {
                         path: 'publisher/install-guide',
                         ...page(
                           () => import('./pages/publisher/InstallGuidePage'),
@@ -388,13 +404,13 @@ export const routes: RouteObject[] = [
                       },
                       {
                         path: 'sites',
-                        ...title('Websites'),
+                        ...title('Websites and apps'),
                         children: [
                           { index: true, ...page(adminSites, 'AdminSitesPage') },
                           {
                             path: ':id',
                             ...page(adminSites, 'AdminSiteDetailPage'),
-                            ...title('Website'),
+                            ...title('Review'),
                           },
                         ],
                       },

@@ -23,6 +23,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Target,
   UserCog,
   Users,
@@ -46,6 +47,7 @@ import {
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/dialog';
 import { Money } from '@/components/ui/money';
 import { apiRequest, logoutRequest } from '@/lib/api/client';
+import { useAppsVisible } from '@/lib/apps';
 import { cn } from '@/lib/utils';
 
 import { Footer } from './Footer';
@@ -57,6 +59,8 @@ interface NavItem {
   icon: LucideIcon;
   /** Exact match only (home pages). */
   end?: boolean;
+  /** Publisher apps (plan 15 P15): shown only while apps are on, or the publisher has apps. */
+  apps?: boolean;
 }
 
 /** Sidebar menu by role (UI-03). Later milestones add campaigns, wallet, sites and so on. */
@@ -73,6 +77,7 @@ export const NAV: Record<Role, NavItem[]> = {
   publisher: [
     { to: '/publisher', label: 'Home', icon: LayoutDashboard, end: true },
     { to: '/publisher/sites', label: 'Websites', icon: Globe },
+    { to: '/publisher/apps', label: 'Apps', icon: Smartphone, apps: true },
     { to: '/publisher/reports', label: 'Reports', icon: BarChart3 },
     { to: '/publisher/payouts', label: 'Payouts', icon: Landmark },
     { to: '/publisher/install-guide', label: 'Install guide', icon: BookOpen },
@@ -84,7 +89,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/admin/reports', label: 'Reports', icon: BarChart3 },
     { to: '/admin/advertisers', label: 'Advertisers', icon: Megaphone },
     { to: '/admin/publishers', label: 'Publishers', icon: MonitorSmartphone },
-    { to: '/admin/sites', label: 'Websites', icon: Globe },
+    { to: '/admin/sites', label: 'Websites and apps', icon: Globe },
     { to: '/admin/ads', label: 'Ad review', icon: ShieldCheck },
     { to: '/admin/campaigns', label: 'Campaigns', icon: Target },
     { to: '/admin/categories', label: 'Categories', icon: Tags },
@@ -102,6 +107,7 @@ export const NAV: Record<Role, NavItem[]> = {
 };
 
 function Sidebar({ me, onNavigate }: { me: Me; onNavigate?: () => void }) {
+  const appsVisible = useAppsVisible(me.role === 'publisher');
   return (
     <div className="flex h-full flex-col bg-brand-navy text-white">
       <Link
@@ -113,25 +119,27 @@ function Sidebar({ me, onNavigate }: { me: Me; onNavigate?: () => void }) {
         <img src="/logo-white.svg" alt="Adspherio" width={121} height={28} className="h-7 w-auto" />
       </Link>
       <nav className="flex-1 space-y-1 px-3 py-2" aria-label="Main">
-        {NAV[me.role].map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.end}
-            onClick={onNavigate}
-            className={({ isActive }) =>
-              cn(
-                'flex items-center gap-3 rounded-control px-3 py-2 text-sm font-medium transition-colors',
-                isActive
-                  ? 'bg-brand-blue text-white'
-                  : 'text-white/75 hover:bg-white/10 hover:text-white',
-              )
-            }
-          >
-            <item.icon className="size-4" />
-            {item.label}
-          </NavLink>
-        ))}
+        {NAV[me.role]
+          .filter((item) => !item.apps || appsVisible)
+          .map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              onClick={onNavigate}
+              className={({ isActive }) =>
+                cn(
+                  'flex items-center gap-3 rounded-control px-3 py-2 text-sm font-medium transition-colors',
+                  isActive
+                    ? 'bg-brand-blue text-white'
+                    : 'text-white/75 hover:bg-white/10 hover:text-white',
+                )
+              }
+            >
+              <item.icon className="size-4" />
+              {item.label}
+            </NavLink>
+          ))}
       </nav>
       <div className="flex items-center gap-2 border-t border-white/10 px-5 py-4 text-xs text-white/60">
         {me.role === 'admin' ? <ShieldCheck className="size-4" /> : <Users className="size-4" />}

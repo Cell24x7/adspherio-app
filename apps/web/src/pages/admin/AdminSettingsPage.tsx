@@ -164,6 +164,12 @@ const FIELDS: Record<SettingKey, { title: string; groups: { title: string; field
               kind: 'boolean',
               hint: 'Off: no new in-stream units, campaigns cannot newly choose it, and every VAST request gets no ad. Video in pages is not affected.',
             },
+            {
+              key: 'appsEnabled',
+              label: 'Publisher apps and the SDKs',
+              kind: 'boolean',
+              hint: 'Turn on at launch, once the Android and iOS SDKs can be downloaded. Off: publishers cannot add apps and apps get no ads (the public test ids still show test ads). Apps already added stay and can be edited.',
+            },
           ],
         },
         {
@@ -314,6 +320,47 @@ const FIELDS: Record<SettingKey, { title: string; groups: { title: string; field
             },
             { key: 'maxClicksPerIpPerHour', label: 'Clicks per IP per hour', kind: 'int' },
             { key: 'blockDatacenterIps', label: 'Mark data-centre IPs invalid', kind: 'boolean' },
+          ],
+        },
+        {
+          title: 'Apps',
+          fields: [
+            {
+              key: 'blockEmulators',
+              label: 'Mark emulators invalid',
+              kind: 'boolean',
+              hint: 'On: phones that are emulators get no paid ads and their views and clicks are not billed. Test ads still show. Keep it on in production.',
+            },
+            {
+              key: 'blockRootedDevices',
+              label: 'Mark rooted or jailbroken phones invalid',
+              kind: 'boolean',
+              hint: 'Off (the default): they are only flagged and shown on the fraud page, because many real people in India use rooted phones. Turn on only if the fraud page shows abuse.',
+            },
+            {
+              key: 'billAppIpMismatch',
+              label: 'Bill app events from a new IP address',
+              kind: 'boolean',
+              hint: 'Phones move between Wi-Fi and mobile data, so an ad can be shown from one IP address and seen from another. On: such events are billed when it is the same app install, and flagged. Off: they are not billed.',
+            },
+            {
+              key: 'maxAdRequestsPerInstallPerMinute',
+              label: 'Ad requests per app install per minute',
+              kind: 'int',
+              hint: 'More than this from one install gets no ad for the rest of the minute.',
+            },
+            {
+              key: 'maxClicksPerInstallPerHour',
+              label: 'Clicks per app install per hour',
+              kind: 'int',
+              hint: 'Clicks above this from one install are not billed.',
+            },
+            {
+              key: 'maxNewInstallsPerIpPerHour',
+              label: 'New app installs per IP address per hour',
+              kind: 'int',
+              hint: 'Above this, the IP address gets no ads for the hour. Keep it high: many people in India share one mobile network IP address.',
+            },
           ],
         },
         {

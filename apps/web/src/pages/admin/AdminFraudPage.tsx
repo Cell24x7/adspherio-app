@@ -31,6 +31,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { PageHeader } from '@/layouts/PanelLayout';
 import { apiRequest } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
+import { reasonLabel } from '@/lib/fraud';
 import { formatDateTime } from '@/lib/format';
 import { REFRESH_MS, countOf, percentOf, rupeesOf, shortDay } from '@/lib/reports';
 
@@ -416,7 +417,7 @@ export function AdminFraudPage() {
                   <span className="flex flex-wrap gap-1">
                     {ip.reasons.map((item) => (
                       <Badge key={item} variant="outline">
-                        {item.replace(/_/g, ' ')}
+                        {reasonLabel(item)}
                       </Badge>
                     ))}
                   </span>

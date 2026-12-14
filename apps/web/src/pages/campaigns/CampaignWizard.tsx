@@ -32,7 +32,7 @@ import { errorMessage } from '@/lib/api/errors';
 import {
   FORMAT_DESCRIPTIONS,
   FORMAT_LABELS,
-  PLACEMENT_TYPE_LABELS,
+  placementTypeLabel,
   VIDEO_PLACEMENT_CHOICES,
   PRICING_BY_FORMAT,
   PRICING_LABELS,
@@ -52,7 +52,15 @@ import {
   videoPlacementsOf,
   type VideoPlacementChoice,
 } from '@/lib/campaigns';
+import {
+  CHANNEL_CHOICES,
+  channelChoiceOf,
+  channelsOf,
+  describeChannels,
+  type ChannelChoice,
+} from '@/lib/apps';
 import { goalIdsOf } from '@/lib/conversions';
+import { usePublicConfig } from '@/lib/publicConfig';
 import { interestNames } from '@/lib/interests';
 import { adStatusKey } from '@/lib/experiments';
 import { categoryName, useCategories } from '@/lib/sites';
@@ -555,6 +563,7 @@ function AdsStep({
         onOpenChange={(open) => !open && setEditing(null)}
         campaignId={campaign.id}
         format={campaign.format}
+        channels={campaign.placement.channels}
         ad={editing === 'new' || editing === null ? undefined : editing}
       />
     </StepCard>
@@ -794,6 +803,65 @@ export function VideoPlacementField({
   );
 }
 
+/**
+ * "Where should ads show?" (plan 15 R18): websites, apps or both. New campaigns start with both;
+ * campaigns saved before apps came stay on websites until the advertiser changes it. It can change
+ * on a running campaign without a new review.
+ */
+export function ChannelField({
+  value,
+  saved,
+  onChange,
+}: {
+  value: PlacementValue['channels'];
+  /** What the campaign has saved now (for the note about older campaigns). */
+  saved: PlacementValue['channels'];
+  onChange: (value: PlacementValue['channels']) => void;
+}) {
+  const { appsEnabled } = usePublicConfig();
+  const websitesOnly = channelChoiceOf(saved) === 'web';
+  const hints = [
+    websitesOnly ? 'channel-websites-only' : null,
+    appsEnabled ? null : 'channel-apps-soon',
+  ].filter(Boolean);
+  return (
+    <div className="space-y-2">
+      <Label id="channel-label">Where should ads show?</Label>
+      <RadioGroup
+        aria-labelledby="channel-label"
+        aria-describedby={hints.length ? hints.join(' ') : undefined}
+        value={channelChoiceOf(value)}
+        onValueChange={(choice: ChannelChoice) => onChange(channelsOf(choice))}
+        className="grid gap-2 md:grid-cols-3"
+      >
+        {CHANNEL_CHOICES.map((choice) => (
+          <label
+            key={choice.value}
+            className="flex cursor-pointer items-start gap-2 rounded-control border p-3 text-sm"
+          >
+            <RadioGroupItem value={choice.value} className="mt-0.5" />
+            <span>
+              <span className="font-medium">{choice.label}</span>
+              <span className="block text-xs text-muted-foreground">{choice.description}</span>
+            </span>
+          </label>
+        ))}
+      </RadioGroup>
+      {websitesOnly ? (
+        <p id="channel-websites-only" className="text-xs text-muted-foreground">
+          Saved now: websites only. Campaigns made before apps were added show on websites only
+          until you change this. You can change it at any time, without a new review.
+        </p>
+      ) : null}
+      {appsEnabled ? null : (
+        <p id="channel-apps-soon" className="text-xs text-muted-foreground">
+          Ads in apps start once publishers’ apps go live.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function PlacementFields({
   value,
   onChange,
@@ -812,8 +880,16 @@ export function PlacementFields({
     value: category.slug,
     label: category.name,
   }));
+  const apps = value.channels.includes('app');
+  const web = value.channels.includes('web');
+  const where = apps ? (web ? 'websites and apps' : 'apps') : 'websites';
   return (
     <div className="space-y-6">
+      <ChannelField
+        value={value.channels}
+        saved={(saved ?? value).channels}
+        onChange={(channels) => onChange({ ...value, channels })}
+      />
       {format === 'video' ? (
         <VideoPlacementField
           value={value.videoPlacements}
@@ -822,7 +898,7 @@ export function PlacementFields({
         />
       ) : null}
       <div className="space-y-2">
-        <Label id="placement-type-label">Which websites</Label>
+        <Label id="placement-type-label">Which {where}</Label>
         <RadioGroup
           aria-labelledby="placement-type-label"
           value={value.type}
@@ -832,14 +908,16 @@ export function PlacementFields({
           {(['all', 'categories', 'sites'] as const).map((type) => (
             <label key={type} className="flex items-start gap-2 rounded-control border p-3 text-sm">
               <RadioGroupItem value={type} className="mt-0.5" />
-              <span className="font-medium">{PLACEMENT_TYPE_LABELS[type]}</span>
+              <span className="font-medium">{placementTypeLabel(type, value.channels)}</span>
             </label>
           ))}
         </RadioGroup>
       </div>
       {value.type === 'categories' ? (
         <div className="space-y-1.5">
-          <Label htmlFor="campaignwizard-website-categories">Website categories</Label>
+          <Label htmlFor="campaignwizard-website-categories">
+            {apps && !web ? 'App categories' : apps ? 'Categories' : 'Website categories'}
+          </Label>
           <MultiSelect
             id="campaignwizard-website-categories"
             options={options}
@@ -850,11 +928,15 @@ export function PlacementFields({
         </div>
       ) : null}
       {value.type === 'sites' ? (
-        <SitePicker value={value.siteIds} onChange={(siteIds) => onChange({ ...value, siteIds })} />
+        <SitePicker
+          value={value.siteIds}
+          channels={value.channels}
+          onChange={(siteIds) => onChange({ ...value, siteIds })}
+        />
       ) : null}
       <div className="space-y-1.5">
         <Label htmlFor="campaignwizard-never-show-on-websites-about">
-          Never show on websites about
+          Never show on {where} about
         </Label>
         <MultiSelect
           id="campaignwizard-never-show-on-websites-about"
@@ -864,7 +946,7 @@ export function PlacementFields({
           placeholder="No exclusions"
         />
         <p className="text-xs text-muted-foreground">
-          Brand safety: your ads skip websites in these categories.
+          Brand safety: your ads skip {where} in these categories.
         </p>
       </div>
     </div>
@@ -1046,13 +1128,16 @@ export function CampaignSummary({
           ? new Date(campaign.endAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
           : 'until the budget is used'}
       </SummaryRow>
+      <SummaryRow label="Shows on" onEdit={onEdit ? () => onEdit('placement') : undefined}>
+        {describeChannels(campaign.placement.channels)}
+      </SummaryRow>
       <SummaryRow label="Placement" onEdit={onEdit ? () => onEdit('placement') : undefined}>
-        {PLACEMENT_TYPE_LABELS[campaign.placement.type]}
+        {placementTypeLabel(campaign.placement.type, campaign.placement.channels)}
         {campaign.placement.type === 'categories'
           ? `: ${names(campaign.placement.categorySlugs)}`
           : ''}
         {campaign.placement.type === 'sites'
-          ? `: ${campaign.placement.siteIds.length.toString()} websites`
+          ? `: ${campaign.placement.siteIds.length.toString()} chosen`
           : ''}
         {campaign.placement.excludedCategorySlugs.length
           ? ` · never on ${names(campaign.placement.excludedCategorySlugs)}`

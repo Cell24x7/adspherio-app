@@ -1,6 +1,7 @@
 import {
   SITE_REJECTION_REASON_LABELS,
   SiteStatus,
+  developerDomainRequestSchema,
   type AdUnitInfo,
   type SiteInfo,
 } from '@adspherio/shared';
@@ -10,12 +11,15 @@ import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
+import { AppIcon, PlatformBadge } from '@/components/ui/app-icon';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DataTable, type Column } from '@/components/ui/data-table';
 import { Alert, PageSpinner } from '@/components/ui/feedback';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -28,8 +32,15 @@ import { StatusBadge, statusLabel } from '@/components/ui/status-badge';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { PageHeader } from '@/layouts/PanelLayout';
-import { apiList, apiRequest } from '@/lib/api/client';
+import { ApiError, apiList, apiRequest } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
+import {
+  APP_ADS_TXT_STATUS,
+  APP_PLACEMENT_LABELS,
+  STORE_STATUS,
+  appName,
+  genreLabel,
+} from '@/lib/apps';
 import { formatDate, formatDateTime } from '@/lib/format';
 import {
   LANGUAGE_OPTIONS,
@@ -47,12 +58,23 @@ interface AdminSiteItem extends SiteInfo {
 interface AdminSiteDetail {
   site: AdminSiteItem;
   otherPublishersWithDomain: number;
+  /** Apps only (plan 15 P11): other publishers' records of the same store id. */
+  otherClaims?: { siteId: string; publisherId: string; status: string }[];
   statusHistory: { status: string; at: string; reason: string | null; note: string | null }[];
   block: { reason: string; at: string } | null;
   units: AdUnitInfo[];
 }
 
 const ALL = 'all';
+
+/** How a site is named to admins: the domain, or "Name (Android)" for apps (plan 15 R19). */
+const labelOf = (site: SiteInfo) => (site.kind === 'app' ? appName(site) : site.domain);
+
+const KIND_FILTER = [
+  { value: ALL, label: 'Websites and apps' },
+  { value: 'web', label: 'Websites' },
+  { value: 'app', label: 'Apps' },
+] as const;
 
 /** History reasons are a rejection reason or, for "verified", the method that worked. */
 function reasonLabel(reason: string): string {
@@ -71,6 +93,8 @@ export function AdminSitesPage() {
     limit: 20,
     q: params.get('q') ?? undefined,
     status: view === 'queue' ? SiteStatus.PendingApproval : (params.get('status') ?? undefined),
+    // Websites or apps (plan 15 P10); left out = both.
+    kind: params.get('kind') ?? undefined,
   };
   const set = (changes: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params);
@@ -89,13 +113,26 @@ export function AdminSitesPage() {
   const columns: Column<AdminSiteItem>[] = [
     {
       key: 'domain',
-      header: 'Website',
-      cell: (row) => (
-        <div>
-          <p className="font-medium text-brand-navy">{row.domain}</p>
-          <p className="text-xs text-muted-foreground">{row.name}</p>
-        </div>
-      ),
+      header: 'Website or app',
+      cell: (row) =>
+        row.kind === 'app' && row.app ? (
+          <div className="flex items-center gap-3">
+            <AppIcon src={row.app.iconUrl} />
+            <div>
+              <p className="flex flex-wrap items-center gap-2 font-medium text-brand-navy">
+                {row.name} <PlatformBadge platform={row.app.platform} />
+              </p>
+              <p className="text-xs text-muted-foreground">
+                App · {row.app.developerName ?? row.domain}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <p className="font-medium text-brand-navy">{row.domain}</p>
+            <p className="text-xs text-muted-foreground">{row.name}</p>
+          </div>
+        ),
     },
     {
       key: 'publisher',
@@ -115,7 +152,7 @@ export function AdminSitesPage() {
     { key: 'status', header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
     {
       key: 'visitors',
-      header: 'Visitors / month',
+      header: 'Visitors or users / month',
       align: 'right',
       cell: (row) =>
         row.monthlyVisitors === null ? '—' : row.monthlyVisitors.toLocaleString('en-IN'),
@@ -124,7 +161,10 @@ export function AdminSitesPage() {
   ];
   return (
     <>
-      <PageHeader title="Websites" description="Review new websites and manage approved ones." />
+      <PageHeader
+        title="Websites and apps"
+        description="Review new websites and apps, and manage approved ones."
+      />
       <Tabs
         value={view}
         onValueChange={(value) =>
@@ -134,7 +174,7 @@ export function AdminSitesPage() {
       >
         <TabsList>
           <TabsTrigger value="queue">Waiting for approval</TabsTrigger>
-          <TabsTrigger value="all">All websites</TabsTrigger>
+          <TabsTrigger value="all">All</TabsTrigger>
         </TabsList>
       </Tabs>
       <DataTable
@@ -149,32 +189,50 @@ export function AdminSitesPage() {
         searchPlaceholder="Domain or name"
         onRowClick={(row) => void navigate(`/admin/sites/${row.id}`)}
         filters={
-          view === 'all' ? (
+          <>
             <Select
-              value={query.status ?? ALL}
-              onValueChange={(value) => set({ status: value === ALL ? undefined : value })}
+              value={query.kind ?? ALL}
+              onValueChange={(value) => set({ kind: value === ALL ? undefined : value })}
             >
-              <SelectTrigger className="sm:w-52" aria-label="Status">
+              <SelectTrigger className="sm:w-48" aria-label="Websites or apps">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={ALL}>All statuses</SelectItem>
-                {Object.values(SiteStatus).map((status) => (
-                  <SelectItem key={status} value={status}>
-                    {statusLabel(status)}
+                {KIND_FILTER.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          ) : undefined
+            {view === 'all' ? (
+              <Select
+                value={query.status ?? ALL}
+                onValueChange={(value) => set({ status: value === ALL ? undefined : value })}
+              >
+                <SelectTrigger className="sm:w-52" aria-label="Status">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>All statuses</SelectItem>
+                  {Object.values(SiteStatus).map((status) => (
+                    <SelectItem key={status} value={status}>
+                      {statusLabel(status)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+          </>
         }
         empty={
           view === 'queue'
             ? {
                 title: 'Nothing to review',
-                description: 'New websites show here once the publisher has verified them.',
+                description:
+                  'New websites and apps show here once the publisher has verified them.',
               }
-            : { title: 'No websites found' }
+            : { title: 'Nothing found' }
         }
       />
     </>
@@ -192,6 +250,162 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 type Action = 'approve' | 'reject' | 'block' | 'unblock' | 'category' | null;
 
+/** An app's store details for the review (plan 15 P11). */
+function AppStoreRows({ store, domain }: { store: NonNullable<SiteInfo['app']>; domain: string }) {
+  const status = STORE_STATUS[store.storeStatus];
+  const android = store.platform === 'android';
+  return (
+    <>
+      <Row label="Store page">
+        <a
+          className="text-brand-blue underline"
+          href={store.storeUrl}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {android ? 'Google Play' : 'App Store'}
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      </Row>
+      <Row label="Store status">
+        <Badge variant={status.tone}>{status.label}</Badge>
+      </Row>
+      <Row label="Developer">{store.developerName ?? '—'}</Row>
+      <Row label="Developer website">
+        {store.developerUrl ? (
+          <a
+            className="break-all text-brand-blue underline"
+            href={store.developerUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {store.developerUrl}
+            <span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        ) : (
+          'None in the store'
+        )}
+      </Row>
+      <Row label="Developer domain (app-ads.txt)">{domain || 'Not known'}</Row>
+      <Row label="Genre">{genreLabel(store.storeGenre) ?? '—'}</Row>
+      <Row label={android ? 'Package name' : 'App Store id'}>
+        <code className="break-all">{store.storeId}</code>
+      </Row>
+      <Row label="Bundle id">
+        <code className="break-all">{store.bundleId ?? 'Not read'}</code>
+      </Row>
+      <Row label="Store last read">{formatDateTime(store.lastLookupAt)}</Row>
+    </>
+  );
+}
+
+/**
+ * Apps (plan 15 P9): set the developer domain by hand after checking the store page, when the
+ * store page cannot be read. The API records it in the audit log; app-ads.txt is then checked
+ * there as usual.
+ */
+function DeveloperDomainCard({
+  siteId,
+  domain,
+  onSaved,
+}: {
+  siteId: string;
+  domain: string;
+  onSaved: () => Promise<unknown>;
+}) {
+  const [value, setValue] = useState(domain);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const parsed = developerDomainRequestSchema.safeParse({
+    domain: value.trim().toLowerCase(),
+    ...(note.trim() ? { note: note.trim() } : {}),
+  });
+  const save = async () => {
+    setError(null);
+    try {
+      await apiRequest(`/admin/sites/${siteId}/developer-domain`, {
+        method: 'PUT',
+        body: parsed.data,
+      });
+      toast.success('Developer domain saved');
+      setNote('');
+      await onSaved();
+    } catch (caught) {
+      const field =
+        caught instanceof ApiError
+          ? caught.details.find((detail) => detail.path === 'domain')
+          : undefined;
+      setError(field?.message ?? errorMessage(caught));
+      throw caught;
+    }
+  };
+  return (
+    <Card className="lg:col-span-3">
+      <CardHeader>
+        <CardTitle>Developer domain</CardTitle>
+        <CardDescription>
+          Normally read from the store. Set it by hand only when the store page cannot be read: open
+          the store page, check the developer website listed there, and enter its domain. It is
+          recorded in the audit log.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="developer-domain">Domain</Label>
+          <Input
+            id="developer-domain"
+            value={value}
+            placeholder="example.com"
+            autoComplete="off"
+            aria-invalid={error || (value.trim() && !parsed.success) ? true : undefined}
+            aria-describedby={`developer-domain-hint${error ? ' developer-domain-error' : ''}`}
+            onChange={(event) => setValue(event.target.value)}
+          />
+          <p id="developer-domain-hint" className="text-xs text-muted-foreground">
+            Without https:// or a path, for example example.com.
+          </p>
+          {error ? (
+            <p
+              id="developer-domain-error"
+              role="alert"
+              className="text-xs font-medium text-destructive"
+            >
+              {error}
+            </p>
+          ) : null}
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="developer-domain-note">Note for the audit log (optional)</Label>
+          <Textarea
+            id="developer-domain-note"
+            rows={2}
+            maxLength={500}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <Button
+            disabled={!parsed.success || value.trim().toLowerCase() === domain}
+            onClick={() => setConfirming(true)}
+          >
+            Save domain
+          </Button>
+        </div>
+      </CardContent>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Set the developer domain?"
+        description={`We will look for app-ads.txt at ${parsed.data?.domain ?? value} for this app. Only do this after checking the store page by hand.`}
+        confirmLabel="Save domain"
+        onConfirm={save}
+      />
+    </Card>
+  );
+}
+
 /** ADM-03: one website with the review actions. */
 export function AdminSiteDetailPage() {
   const { id = '' } = useParams();
@@ -208,6 +422,10 @@ export function AdminSiteDetailPage() {
   const [secondary, setSecondary] = useState<string | null>(null);
   if (!detail.data) return <PageSpinner />;
   const { site, statusHistory, block, units, otherPublishersWithDomain } = detail.data;
+  const otherClaims = detail.data.otherClaims ?? [];
+  const store = site.kind === 'app' ? site.app : null;
+  const label = labelOf(site);
+  const noun = store ? 'App' : 'Website';
   const options = (categories.data ?? [])
     .filter((category) => !category.sensitive)
     .map((category) => ({ value: category.slug, label: category.name }));
@@ -231,17 +449,24 @@ export function AdminSiteDetailPage() {
   return (
     <>
       <PageHeader
-        title={site.domain}
+        title={label}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            {site.name} <StatusBadge status={site.status} />
+            {store ? <AppIcon src={store.iconUrl} size={24} /> : null}
+            {store ? (store.developerName ?? 'Developer not known') : site.name}{' '}
+            {store ? <PlatformBadge platform={store.platform} /> : null}
+            <StatusBadge status={site.status} />
           </span>
         }
         actions={
           <>
             <Button variant="outline" asChild>
-              <a href={`https://${site.domain}/`} target="_blank" rel="noreferrer">
-                <ExternalLink /> Open website
+              <a
+                href={store ? store.storeUrl : `https://${site.domain}/`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <ExternalLink /> {store ? 'Open store page' : 'Open website'}
               </a>
             </Button>
             {site.status === 'pending_approval' ? (
@@ -262,7 +487,32 @@ export function AdminSiteDetailPage() {
           </>
         }
       />
-      {otherPublishersWithDomain > 0 ? (
+      {otherClaims.length > 0 ? (
+        <Alert tone="warning" title="Other publishers claim this app" className="mb-4">
+          <p className="mb-2">
+            {otherClaims.length} other publisher record{otherClaims.length === 1 ? '' : 's'} use the
+            same store id. Only the owner can add our app-ads.txt line to the developer website, so
+            check which one has verified it.
+          </p>
+          <ul className="space-y-1">
+            {otherClaims.map((claim) => (
+              <li key={claim.siteId} className="flex flex-wrap items-center gap-2">
+                <Link className="text-brand-blue underline" to={`/admin/sites/${claim.siteId}`}>
+                  Open their record
+                </Link>
+                <StatusBadge status={claim.status} />
+                <Link
+                  className="text-xs text-brand-blue underline"
+                  to={`/admin/users/${claim.publisherId}`}
+                >
+                  Publisher account
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Alert>
+      ) : null}
+      {!store && otherPublishersWithDomain > 0 ? (
         <Alert tone="warning" title="Same domain on another account" className="mb-4">
           {otherPublishersWithDomain} other publisher account
           {otherPublishersWithDomain === 1 ? ' has' : 's have'} added {site.domain}. Check who
@@ -277,7 +527,7 @@ export function AdminSiteDetailPage() {
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader className="flex-row items-center justify-between space-y-0">
-            <CardTitle>Website</CardTitle>
+            <CardTitle>{noun}</CardTitle>
             <Button
               size="sm"
               variant="outline"
@@ -299,10 +549,11 @@ export function AdminSiteDetailPage() {
                 {site.publisher.displayName ?? site.publisher.name}
               </Link>
             </Row>
+            {store ? <AppStoreRows store={store} domain={site.domain} /> : null}
             <Row label="Main topic">{categoryName(categories.data, site.primaryCategory)}</Row>
             <Row label="Second topic">{categoryName(categories.data, site.secondaryCategory)}</Row>
             <Row label="Language">{language ?? site.language}</Row>
-            <Row label="Visitors a month">
+            <Row label={store ? 'Monthly active users' : 'Visitors a month'}>
               {site.monthlyVisitors === null ? '—' : site.monthlyVisitors.toLocaleString('en-IN')}
             </Row>
             <Row label="Ownership">
@@ -311,7 +562,16 @@ export function AdminSiteDetailPage() {
                 : 'Not verified'}
               {site.verification.failingSince ? ' (failing weekly check)' : ''}
             </Row>
-            <Row label="ads.txt">{statusLabel(site.adsTxt.status)}</Row>
+            {store ? (
+              <Row label="app-ads.txt">
+                <Badge variant={APP_ADS_TXT_STATUS[site.adsTxt.status].tone}>
+                  {APP_ADS_TXT_STATUS[site.adsTxt.status].label}
+                </Badge>
+                {site.adsTxt.lastCheckedAt ? ` · ${formatDateTime(site.adsTxt.lastCheckedAt)}` : ''}
+              </Row>
+            ) : (
+              <Row label="ads.txt">{statusLabel(site.adsTxt.status)}</Row>
+            )}
             <Row label="Blocked topics">
               {site.categoryRules.blocked.length
                 ? site.categoryRules.blocked
@@ -356,6 +616,13 @@ export function AdminSiteDetailPage() {
             </ol>
           </CardContent>
         </Card>
+        {store ? (
+          <DeveloperDomainCard
+            siteId={site.id}
+            domain={site.domain}
+            onSaved={() => client.invalidateQueries({ queryKey: ['admin', 'sites'] })}
+          />
+        ) : null}
         <Card className="lg:col-span-3">
           <CardHeader>
             <CardTitle>Ad units ({units.length})</CardTitle>
@@ -367,12 +634,14 @@ export function AdminSiteDetailPage() {
                 {
                   key: 'format',
                   header: 'Unit type',
-                  cell: (row: AdUnitInfo) => unitTypeText(row),
+                  cell: (row: AdUnitInfo) => unitTypeText(row, site.kind),
                 },
                 {
                   key: 'placement',
                   header: 'Placement',
-                  cell: (row: AdUnitInfo) => PLACEMENT_LABELS[row.placement],
+                  cell: (row: AdUnitInfo) =>
+                    (store ? APP_PLACEMENT_LABELS[row.placement] : undefined) ??
+                    PLACEMENT_LABELS[row.placement],
                 },
                 {
                   key: 'status',
@@ -396,15 +665,15 @@ export function AdminSiteDetailPage() {
       <ConfirmDialog
         open={action === 'approve'}
         onOpenChange={(open) => !open && setAction(null)}
-        title={`Approve ${site.domain}?`}
+        title={`Approve ${label}?`}
         description="Ads start serving on its active units. The publisher gets an email."
         confirmLabel="Approve"
-        onConfirm={() => run('approve', undefined, 'Website approved')}
+        onConfirm={() => run('approve', undefined, `${noun} approved`)}
       />
       <ConfirmDialog
         open={action === 'reject'}
         onOpenChange={(open) => !open && setAction(null)}
-        title={`Reject ${site.domain}?`}
+        title={`Reject ${label}?`}
         description="The publisher sees the reason and your note, and can ask for another review."
         confirmLabel="Reject"
         destructive
@@ -412,7 +681,7 @@ export function AdminSiteDetailPage() {
           run(
             'reject',
             { reason, ...(note.trim() ? { note: note.trim() } : {}) },
-            'Website rejected',
+            `${noun} rejected`,
           )
         }
       >
@@ -446,12 +715,12 @@ export function AdminSiteDetailPage() {
       <ConfirmDialog
         open={action === 'block'}
         onOpenChange={(open) => !open && setAction(null)}
-        title={`Block ${site.domain}?`}
-        description="Ads stop at once and the publisher cannot edit the website. The publisher gets an email with your reason."
+        title={`Block ${label}?`}
+        description={`Ads stop at once and the publisher cannot edit the ${noun.toLowerCase()}. The publisher gets an email with your reason.`}
         confirmLabel="Block"
         destructive
         confirmDisabled={note.trim().length < 5}
-        onConfirm={() => run('block', { reason: note.trim() }, 'Website blocked')}
+        onConfirm={() => run('block', { reason: note.trim() }, `${noun} blocked`)}
       >
         <div className="space-y-1.5">
           <Label htmlFor="block-reason">Reason (shown to the publisher)</Label>
@@ -466,16 +735,20 @@ export function AdminSiteDetailPage() {
       <ConfirmDialog
         open={action === 'unblock'}
         onOpenChange={(open) => !open && setAction(null)}
-        title={`Unblock ${site.domain}?`}
+        title={`Unblock ${label}?`}
         description="It goes back to the status it had before it was blocked."
         confirmLabel="Unblock"
-        onConfirm={() => run('unblock', undefined, 'Website unblocked')}
+        onConfirm={() => run('unblock', undefined, `${noun} unblocked`)}
       />
       <ConfirmDialog
         open={action === 'category'}
         onOpenChange={(open) => !open && setAction(null)}
         title="Change topic"
-        description="Advertisers choose websites by topic, so use the one that fits most pages."
+        description={
+          store
+            ? 'Advertisers choose apps by topic, so use the one that fits the app best.'
+            : 'Advertisers choose websites by topic, so use the one that fits most pages.'
+        }
         confirmLabel="Save"
         confirmDisabled={!primary || primary === secondary}
         onConfirm={() =>

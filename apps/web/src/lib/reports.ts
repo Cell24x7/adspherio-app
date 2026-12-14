@@ -2,7 +2,7 @@
  * Reports in the web app (RPT-01..06): the query hook, formatters and labels shared by the report
  * pages, dashboards and campaign detail. Reports refresh every 60 seconds (RPT-05).
  */
-import { UNIT_TYPE_LABELS, interestLabel } from '@adspherio/shared';
+import { CHANNEL_LABELS, UNIT_TYPE_LABELS, interestLabel } from '@adspherio/shared';
 import type {
   ReportGroupBy,
   ReportQuery,
@@ -150,7 +150,7 @@ export const GROUP_LABELS: Record<ReportGroupBy, string> = {
   campaign: 'Campaign',
   ad: 'Ad',
   advertiser: 'Advertiser',
-  site: 'Website',
+  site: 'Website or app',
   unit: 'Ad unit',
   publisher: 'Publisher',
   country: 'Country',
@@ -174,6 +174,9 @@ export function rowLabel(groupBy: ReportGroupBy, row: { key: string; label: stri
   if (groupBy === 'interest') return interestLabel(row.key);
   if (groupBy === 'unitType')
     return UNIT_TYPE_LABELS[row.key as keyof typeof UNIT_TYPE_LABELS] ?? row.label;
+  // Websites or apps (plan 15 R19); a removed site keeps the API's label.
+  if (groupBy === 'channel')
+    return CHANNEL_LABELS[row.key as keyof typeof CHANNEL_LABELS] ?? row.label;
   return row.label;
 }
 

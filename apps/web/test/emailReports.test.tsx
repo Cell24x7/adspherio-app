@@ -140,7 +140,7 @@ describe('Settings → Email reports', () => {
     expect(screen.getByText('Paused by you')).toBeTruthy();
     expect(screen.getByText(/Sending failed 3 times in a row/)).toBeTruthy();
     expect(
-      screen.getAllByText(/Every Monday · PDF · by Website · last sent 8 Dec 2026/),
+      screen.getAllByText(/Every Monday · PDF · by Website or app · last sent 8 Dec 2026/),
     ).toHaveLength(2);
     expect(
       screen.getByText(/Every day · Excel \(XLSX\) · by Country · last sent not yet/),
