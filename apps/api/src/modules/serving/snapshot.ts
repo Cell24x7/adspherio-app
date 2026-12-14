@@ -671,10 +671,29 @@ async function rebuild(): Promise<ServingSnapshot> {
   return building;
 }
 
-/** The current snapshot. Stale ones are served while a new one builds in the background. */
+/**
+ * Older than this, a request waits for a new snapshot instead of being answered from the old one:
+ * after a quiet period the old snapshot can be hours behind (a newly approved app or site would
+ * be "unknown"), and nothing else rebuilds it.
+ */
+const MAX_SERVE_AGE_MS = 2 * REFRESH_MS;
+
+/**
+ * The current snapshot. While traffic flows, a stale or ageing one is served while a new one
+ * builds in the background; one older than MAX_SERVE_AGE_MS is rebuilt first.
+ */
 export async function getSnapshot(): Promise<ServingSnapshot> {
   if (!current) return rebuild();
-  if (stale || Date.now() - current.builtAt > REFRESH_MS) {
+  const age = Date.now() - current.builtAt;
+  if (age > MAX_SERVE_AGE_MS) {
+    try {
+      return await rebuild();
+    } catch (error) {
+      logger.error({ err: error }, 'serving snapshot failed');
+      return current;
+    }
+  }
+  if (stale || age > REFRESH_MS) {
     rebuild().catch((error: unknown) => logger.error({ err: error }, 'serving snapshot failed'));
   }
   return current;

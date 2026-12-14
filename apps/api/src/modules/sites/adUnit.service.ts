@@ -94,14 +94,14 @@ export function appCode(
       `InterstitialAd.load(unitId: "${id}", delegate: self)`,
       '',
       '// AdspherioAdDelegate',
-      'func adLoaded(_ ad: Ad) {',
+      'func adLoaded(_ ad: AdspherioAd) {',
       '    // Show it at a natural break, never as the app opens.',
       '    (ad as? InterstitialAd)?.show(from: self)',
       '}',
     ].join('\n');
   } else if (unit.format === AdFormat.Native) {
     kotlinUnit = [
-      `NativeAdLoader(this, "${id}").load(1, object : NativeAdListener {`,
+      `NativeAdLoader(this, "${id}").load(1, object : NativeAdLoadListener {`,
       '    override fun onLoaded(ads: List<NativeAd>) {',
       '        // Fill your NativeAdView (with its AdLabelView) and call setNativeAd(ad).',
       '        nativeAdView.setNativeAd(ads.first())',
@@ -111,9 +111,9 @@ export function appCode(
     ].join('\n');
     swiftUnit = [
       `let loader = NativeAdLoader(unitId: "${id}")`,
-      'loader.load(count: 1) { result in',
-      '    // Fill your NativeAdView (with its AdLabelView) and set its nativeAd.',
-      '    if case .success(let ads) = result { nativeAdView.nativeAd = ads.first }',
+      'loader.load(count: 1) { [weak self] result in',
+      '    // Fill your NativeAdView (with its AdLabelView) and call setNativeAd(_:).',
+      '    if case .success(let ads) = result { self?.nativeAdView.setNativeAd(ads.first) }',
       '}',
     ].join('\n');
   } else if (unit.format === AdFormat.Video) {

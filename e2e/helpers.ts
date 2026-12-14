@@ -1,5 +1,7 @@
 /** Helpers for the end-to-end test: local database, Mailpit and two-factor codes. */
 import { execFile } from 'node:child_process';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -159,13 +161,31 @@ export async function countEmails(to: string, subject: RegExp): Promise<number> 
 
 const API_DIR = fileURLToPath(new URL('../apps/api/', import.meta.url));
 
-/** Runs a few lines of the API's own code with tsx in apps/api (its .env, local Redis). */
-export async function runApiCode(lines: string[]): Promise<void> {
-  await promisify(execFile)(
+/**
+ * Runs a few lines of the API's own code with tsx in apps/api (its .env, local Redis). `env` adds
+ * variables for this process only; they win over the same names in .env.
+ */
+export async function runApiCode(
+  lines: string[],
+  env: Record<string, string> = {},
+): Promise<string> {
+  const { stdout } = await promisify(execFile)(
     'pnpm',
     ['exec', 'tsx', '--env-file-if-exists=.env', '--input-type=module', '--eval', lines.join('\n')],
-    { cwd: API_DIR, timeout: 120_000 },
+    { cwd: API_DIR, timeout: 120_000, env: { ...process.env, ...env } },
   );
+  return stdout;
+}
+
+/** A variable from apps/api/.env (local settings, never secrets here), or undefined. */
+export function apiEnvValue(name: string): string | undefined {
+  try {
+    const text = readFileSync(new URL('../apps/api/.env', import.meta.url), 'utf8');
+    const line = text.split('\n').find((row) => row.trim().startsWith(`${name}=`));
+    return line?.slice(line.indexOf('=') + 1).trim() || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -394,3 +414,137 @@ export async function resumeForRerun(name: string, unitNames: string[] = []) {
   }
   return campaigns.findOne({ name });
 }
+
+// ---------------------------------------------------------------------------------------------
+// A fake SDK client (plan 15 R4, R14), ported from apps/api/test/helpers/fakeSdk.ts: signed calls
+// to the running ad server, as the Android and iOS SDKs send them.
+// ---------------------------------------------------------------------------------------------
+
+/** `/ad/v1/app/*` paths and the signing headers (packages/shared/src/schemas/sdk.ts). */
+export const SDK_PATHS = {
+  init: '/ad/v1/app/init',
+  request: '/ad/v1/app/request',
+  events: '/ad/v1/app/events',
+} as const;
+
+/** base64url HMAC-SHA256 (key as UTF-8) of `ts \n METHOD \n path \n hex(sha256(body))`. */
+export function sdkSignature(key: string, ts: number, method: string, path: string, body: string) {
+  const hash = createHash('sha256').update(body).digest('hex');
+  return createHmac('sha256', Buffer.from(key, 'utf8'))
+    .update(`${String(ts)}\n${method.toUpperCase()}\n${path}\n${hash}`)
+    .digest('base64url');
+}
+
+/** What `/ad/v1/app/request` answers (the fields the tests read). */
+export interface SdkAnswer {
+  fill: boolean;
+  kind?: 'paid' | 'test';
+  format?: 'banner' | 'video' | 'native';
+  reason?: string;
+  token?: string;
+  clickUrl?: string;
+  banner?: { url: string; width: number; height: number };
+  interstitial?: { closeAfterMs: number; minIntervalSeconds: number };
+}
+
+export class FakeSdk {
+  readonly install = randomUUID();
+  readonly userAgent: string;
+
+  constructor(
+    private readonly app: { id: string; key: string; bundle: string; platform: 'android' | 'ios' },
+  ) {
+    this.userAgent =
+      app.platform === 'android'
+        ? 'AdspherioSDK/1.0.0 (Linux; Android 15; Mobile)'
+        : 'AdspherioSDK/1.0.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)';
+  }
+
+  private base() {
+    const android = this.app.platform === 'android';
+    return {
+      v: 1,
+      app: { id: this.app.id, bundle: this.app.bundle, version: '1.0.0' },
+      sdk: { platform: this.app.platform, version: '1.0.0' },
+      device: {
+        os: this.app.platform,
+        osVersion: android ? '15' : '18.2',
+        type: 'phone',
+        screen: { w: 411, h: 914 },
+        orientation: 'portrait',
+        lang: ['en-IN'],
+        conn: 'wifi',
+        emu: false,
+        root: false,
+      },
+      install: this.install,
+    };
+  }
+
+  /** A signed POST of the exact bytes that were signed. */
+  async post(path: string, payload: unknown): Promise<{ status: number; body: unknown }> {
+    const body = JSON.stringify(payload);
+    const ts = Date.now();
+    const res = await fetch(`${AD_SERVER}${path}`, {
+      method: 'POST',
+      body,
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': this.userAgent,
+        'X-Adspherio-App': this.app.id,
+        'X-Adspherio-Ts': String(ts),
+        'X-Adspherio-Sig': sdkSignature(this.app.key, ts, 'POST', path, body),
+      },
+    });
+    const text = await res.text();
+    return { status: res.status, body: text ? (JSON.parse(text) as unknown) : null };
+  }
+
+  init() {
+    return this.post(SDK_PATHS.init, this.base());
+  }
+
+  async request(unit: string): Promise<SdkAnswer> {
+    return (await this.post(SDK_PATHS.request, { ...this.base(), unit })).body as SdkAnswer;
+  }
+
+  /** `/app/events` with `[token, type]` pairs; answers 204. */
+  async events(events: [token: string, type: string][]): Promise<number> {
+    const base = this.base();
+    const res = await this.post(SDK_PATHS.events, {
+      v: 1,
+      app: this.app.id,
+      bundle: this.app.bundle,
+      install: this.install,
+      sdk: base.sdk,
+      emu: false,
+      root: false,
+      e: events.map(([t, y]) => ({ t, y })),
+    });
+    return res.status;
+  }
+}
+
+/** A phone's browser opening an ad's click URL (the SDK opens it in Custom Tabs/Safari). */
+export const PHONE_BROWSER_UA =
+  'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+/**
+ * Locally every visitor has one IP, and a campaign counts one click per IP within the fraud
+ * setting `repeatClickWindowMinutes` (60): this forgets the earlier local clicks on one campaign
+ * (Redis keys `rc:<ipHash>:<campaignId>`, local Redis only), so a test's click is the first one.
+ */
+export async function forgetRepeatClicks(campaignId: string): Promise<void> {
+  if (!/^[a-f0-9]{24}$/.test(campaignId)) throw new Error('Not a campaign id');
+  await runApiCode([
+    "import { getRedis, closeRedis } from '@/lib/redis';",
+    'const redis = getRedis();',
+    `const keys = await redis.keys('rc:*:${campaignId}');`,
+    'if (keys.length) await redis.del(...keys);',
+    'await closeRedis();',
+  ]);
+}
+
+/** Today's date in India (YYYY-MM-DD), as reports and `statsDaily.date` use it. */
+export const istToday = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());

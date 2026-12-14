@@ -230,6 +230,17 @@ final class InterstitialViewController: UIViewController {
             closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
             closeButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
         ])
+        // Every full-screen ad says it is an ad (as on Android).
+        let label = AdLabelView()
+        label.setLabel("Ad")
+        label.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+            label.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            label.widthAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            label.heightAnchor.constraint(equalToConstant: 18),
+        ])
         let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swiped(_:)))
         swipe.direction = .down
         view.addGestureRecognizer(swipe)

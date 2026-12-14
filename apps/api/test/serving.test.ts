@@ -20,7 +20,12 @@ import {
   pickBest,
   smoothedRateBps,
 } from '@/modules/serving/ranking';
-import { buildSnapshot, refreshSnapshot, resetSnapshotForTests } from '@/modules/serving/snapshot';
+import {
+  buildSnapshot,
+  getSnapshot,
+  refreshSnapshot,
+  resetSnapshotForTests,
+} from '@/modules/serving/snapshot';
 import { signAdToken, verifyAdToken, type AdTokenPayload } from '@/modules/serving/token';
 import { CampaignModel } from '@/modules/campaigns/campaign.model';
 import { SiteModel } from '@/modules/sites/site.model';
@@ -451,5 +456,20 @@ describe.skipIf(!redisUp)('GET /ad/v1/click (SRV-06)', () => {
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('https://adspherio.com/');
     expect(queuedEvents).toHaveLength(0);
+  });
+});
+
+describe('snapshot age', () => {
+  it('rebuilds before serving when the snapshot is older than a minute (quiet server)', async () => {
+    await refreshSnapshot();
+    const { site } = await createPublisherSite();
+    const realNow = Date.now.bind(Date);
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 61_000);
+    try {
+      const snapshot = await getSnapshot();
+      expect(snapshot.sitesById.has(site._id.toString())).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
