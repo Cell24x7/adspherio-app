@@ -95,6 +95,7 @@ export const campaign = (over: Partial<CampaignDetail> = {}): CampaignDetail => 
     excludedCategorySlugs: [],
     videoPlacements: ['outstream', 'instream'],
     channels: ['web'],
+    channelsSet: false,
   },
   targeting: {
     geoInclude: [],

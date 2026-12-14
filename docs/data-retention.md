@@ -15,6 +15,9 @@ s.8(7)).
 | Conversion hit log ("Test my setup")     | 30 days                                   | TTL index on `conversionHits.expiresAt`                     |
 | Hourly and daily report totals           | Forever (no personal data)                | Nothing                                                     |
 | Page interest cache (Redis)              | 24 hours                                  | Redis expiry (`SET … EX 86400`) on `int:pg:<site>:<hash>`   |
+| App install limits (Redis)               | 2 minutes to about 1 hour                 | Redis expiry on `srv:instreq:*` and `ipinst:*`              |
+| App location jump checks (Redis)         | 24 hours                                  | Redis expiry on `al:*`, `alj:*` and `ali:*`                 |
+| App SDK version counts (Redis)           | 8 days (no personal data)                 | Redis expiry on `sdkv:*`                                    |
 | Spend batches                            | 90 days                                   | TTL index on `spendBatches.createdAt`                       |
 | Sessions (refresh tokens)                | Until they expire (30 days at most)       | TTL index on `sessions.expiresAt`                           |
 | Email links (verify, reset, invite)      | Until they expire (1 hour to 7 days)      | TTL index on `authTokens.expiresAt`                         |
@@ -48,6 +51,22 @@ Interest targeting (INT-01, INT-02) never builds or keeps a profile of a person:
 - Each impression's events store one interest of the page (`events.interest`), and the daily
   `statsInterestDaily` totals count impressions per interest. Nothing is kept per first-party id,
   IP address or browser, and no visitor is ever given an interest.
+
+## Apps (plan 15 F7, F11)
+
+The Android and iOS SDKs collect as little as they can:
+
+- No advertising id (GAID, IDFA), no IDFV, no device model or maker, no contacts, files or app
+  list. The full list of what the SDKs send, and why, is in `docs/sdk/privacy.md`.
+- The install id is a random id the SDK makes on the phone. The server never stores it: only a
+  keyed hash of it travels in the ad token and in the Redis keys above, which expire.
+- Location only when the publisher turned on `shareLocation` and the app already has location
+  permission. The phone rounds it before sending and the server rounds it again; it is kept only
+  in the 24-hour Redis jump check, and events store just the nearest pincode
+  (`geoSource: device`), like IP-based locations.
+- App events are ordinary raw events: the same 90 days, with `rooted` and `ipMismatch` flags.
+- App keys are stored encrypted (`encryptField`); a revoked key stops working at once. Store
+  details (name, developer, genre, our icon copy) are public store data, kept with the app.
 
 The R2 buckets need the same lifecycle rules as `infra/s3/lifecycle-tmp.json` (launch checklist).
 

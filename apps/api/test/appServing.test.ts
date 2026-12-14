@@ -31,6 +31,7 @@ import { PublisherProfileModel } from '@/modules/accounts/publisherProfile.model
 import { AdModel } from '@/modules/ads/ad.model';
 import { startSession } from '@/modules/auth/auth.service';
 import { CampaignModel } from '@/modules/campaigns/campaign.model';
+import { toCampaignInfo } from '@/modules/campaigns/campaign.service';
 import { EventModel } from '@/modules/events/event.model';
 import { chargeMicros, processEvents } from '@/modules/events/event.processor';
 import { BlocklistModel } from '@/modules/fraud/blocklist.model';
@@ -663,10 +664,18 @@ describe.skipIf(!redisUp)('app requests: checks (R5)', () => {
 
   it('a web-only campaign never shows in apps, and an app-only one never on websites', async () => {
     const pub = await publisherWithApp();
-    await bannerCampaign({ channels: null });
+    const { campaign } = await bannerCampaign({ channels: null });
+    expect(toCampaignInfo(campaign).placement).toMatchObject({
+      channels: ['web'],
+      channelsSet: false,
+    });
     await refreshSnapshot();
     expect((await decideFor(pub.sdk(), pub.units.banner.publicId)).reason).toBe('no_eligible_ads');
     await CampaignModel.updateMany({}, { $set: { 'placement.channels': ['app'] } });
+    expect(toCampaignInfo((await CampaignModel.findById(campaign._id))!).placement).toMatchObject({
+      channels: ['app'],
+      channelsSet: true,
+    });
     await refreshSnapshot();
     expect((await decideFor(pub.sdk(), pub.units.banner.publicId)).reason).toBeNull();
     const web = await decide(

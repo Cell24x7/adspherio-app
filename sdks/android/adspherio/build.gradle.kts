@@ -6,6 +6,7 @@ import kotlinx.validation.api.loadApiFromJvmClasses
 // The Adspherio SDK library, artifact com.adspherio:sdk (plan 15 K1–K3, K11, C9, C10).
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.maven.publish)
 }
 
 /** Kept in step with the iOS SDK and `SDK_VERSIONS` in packages/shared (D3, D4). */
@@ -77,6 +78,43 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.core)
+}
+
+// Maven Central (plan 15 D5, docs/sdk/release.md). Credentials and the signing key come only from
+// the release workflow's secrets (ORG_GRADLE_PROJECT_* variables); without a key the publication
+// is unsigned, which is enough for `./gradlew :adspherio:publishToMavenLocal`.
+mavenPublishing {
+    publishToMavenCentral()
+    // A missing GitHub secret arrives as an empty variable: no key means no signing.
+    if (!providers.gradleProperty("signingInMemoryKey").orNull.isNullOrBlank()) signAllPublications()
+    coordinates("com.adspherio", "sdk", sdkVersion)
+    pom {
+        name.set("Adspherio Android SDK")
+        description.set("Banner, interstitial, native and video ads from Adspherio, the Indian ad network.")
+        inceptionYear.set("2026")
+        url.set("https://adspherio.com")
+        licenses {
+            // Same terms as the iOS SDK (Adspherio.podspec).
+            license {
+                name.set("Proprietary")
+                url.set("https://adspherio.com")
+                comments.set("Copyright Adspherio. All rights reserved.")
+            }
+        }
+        developers {
+            developer {
+                id.set("adspherio")
+                name.set("Adspherio")
+                email.set("support@adspherio.com")
+                url.set("https://adspherio.com")
+            }
+        }
+        scm {
+            url.set("https://github.com/lalitbansal40/adspherio")
+            connection.set("scm:git:https://github.com/lalitbansal40/adspherio.git")
+            developerConnection.set("scm:git:ssh://git@github.com/lalitbansal40/adspherio.git")
+        }
+    }
 }
 
 tasks.register("checkAarSize") {

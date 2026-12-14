@@ -3,7 +3,7 @@
  * the most suspicious IPs and sites, open alerts, IVT spike alerts, and the publisher earnings
  * hold. Every admin action is audit logged.
  */
-import { EventType, istDayKey, type FraudOverview } from '@adspherio/shared';
+import { EventType, SiteKind, istDayKey, type FraudOverview } from '@adspherio/shared';
 import { Types, trusted, type Model } from 'mongoose';
 
 import { notFound } from '@/lib/errors';
@@ -15,6 +15,7 @@ import { EventModel } from '@/modules/events/event.model';
 import { notify, notifyAdmins } from '@/modules/notifications/notification.service';
 import { getSettings } from '@/modules/settings/settings.service';
 import { SiteModel } from '@/modules/sites/site.model';
+import { siteLabel } from '@/modules/sites/site.service';
 import { StatsDailyModel } from '@/modules/stats/statsDaily.model';
 
 import { FraudAlertModel } from './fraudAlert.model';
@@ -61,8 +62,42 @@ async function trafficBy(
   ]);
 }
 
+/** Apps in the period (plan 15 F4, R16): rooted impressions and IP-mismatch events. */
+async function appTraffic(since: Date): Promise<FraudOverview['apps']> {
+  const appIds = await SiteModel.distinct('_id', { kind: SiteKind.App });
+  if (appIds.length === 0) return null;
+  const [row] = await events.aggregate<NonNullable<FraudOverview['apps']>>([
+    { $match: { siteId: { $in: appIds }, at: { $gte: since } } },
+    {
+      $group: {
+        _id: null,
+        impressions: { $sum: { $cond: [{ $eq: ['$type', EventType.Rendered] }, 1, 0] } },
+        rootedImpressions: {
+          $sum: {
+            $cond: [
+              { $and: [{ $eq: ['$type', EventType.Rendered] }, { $eq: ['$rooted', true] }] },
+              1,
+              0,
+            ],
+          },
+        },
+        ipMismatchEvents: { $sum: { $cond: [{ $eq: ['$ipMismatch', true] }, 1, 0] } },
+        ipMismatchBilled: {
+          $sum: {
+            $cond: [{ $and: [{ $eq: ['$ipMismatch', true] }, { $eq: ['$billable', true] }] }, 1, 0],
+          },
+        },
+      },
+    },
+    { $project: { _id: 0 } },
+  ]);
+  return row ?? { impressions: 0, rootedImpressions: 0, ipMismatchEvents: 0, ipMismatchBilled: 0 };
+}
+
 export async function fraudOverview(days = 7, now = new Date()): Promise<FraudOverview> {
   const from = istDayKey(new Date(now.getTime() - (days - 1) * DAY));
+  // Raw events of the same IST days as the rollups.
+  const since = new Date(`${from}T00:00:00+05:30`);
   const [totalsRow] = await stats.aggregate<Grouped>([
     { $match: { date: { $gte: from } } },
     {
@@ -106,7 +141,7 @@ export async function fraudOverview(days = 7, now = new Date()): Promise<FraudOv
     trafficBy('publisherId', from),
   ]);
   const sites = await SiteModel.find({ _id: trusted({ $in: siteRows.map((row) => row._id) }) })
-    .select('domain publisherId status')
+    .select('kind domain name app publisherId status')
     .lean();
   const profiles = await PublisherProfileModel.find({
     userId: trusted({ $in: publisherRows.map((row) => row._id) }),
@@ -138,6 +173,14 @@ export async function fraudOverview(days = 7, now = new Date()): Promise<FraudOv
     { $sort: { invalidEvents: -1 } },
     { $limit: 10 },
   ]);
+  const [apps, reasonRows] = await Promise.all([
+    appTraffic(since),
+    events.aggregate<{ _id: string; events: number }>([
+      { $match: { invalidReason: { $exists: true }, at: { $gte: since } } },
+      { $group: { _id: '$invalidReason', events: { $sum: 1 } } },
+      { $sort: { events: -1, _id: 1 } },
+    ]),
+  ]);
 
   const alertRows = await FraudAlertModel.find({
     status: trusted({ $in: ['open', 'acknowledged'] }),
@@ -148,8 +191,12 @@ export async function fraudOverview(days = 7, now = new Date()): Promise<FraudOv
   const alertSites = await SiteModel.find({
     _id: trusted({ $in: alertRows.map((row) => row.siteId).filter(Boolean) }),
   })
-    .select('domain')
+    .select('kind domain name app')
     .lean();
+  const alertLabel = (siteId: Types.ObjectId | null | undefined) => {
+    const site = siteId && alertSites.find((item) => item._id.equals(siteId));
+    return site ? siteLabel(site) : null;
+  };
 
   const totals = totalsRow ?? {
     impressions: 0,
@@ -171,7 +218,7 @@ export async function fraudOverview(days = 7, now = new Date()): Promise<FraudOv
       const site = sites.find((item) => item._id.equals(row._id));
       return {
         id: row._id.toString(),
-        label: site?.domain ?? 'Website',
+        label: site ? siteLabel(site) : 'Website',
         publisherId: site?.publisherId.toString() ?? '',
         status: site?.status ?? 'unknown',
         impressions: row.impressions,
@@ -196,6 +243,8 @@ export async function fraudOverview(days = 7, now = new Date()): Promise<FraudOv
           : null,
       };
     }),
+    apps,
+    byReason: reasonRows.map((row) => ({ reason: row._id, events: row.events })),
     suspiciousIps: suspicious.map((row) => ({
       ipHash: row._id.slice(0, 12),
       invalidEvents: row.invalidEvents,
@@ -207,7 +256,7 @@ export async function fraudOverview(days = 7, now = new Date()): Promise<FraudOv
       type: row.type,
       severity: row.severity,
       siteId: row.siteId?.toString() ?? null,
-      site: alertSites.find((site) => row.siteId && site._id.equals(row.siteId))?.domain ?? null,
+      site: alertLabel(row.siteId),
       metrics: (row.metrics ?? {}) as Record<string, unknown>,
       status: row.status,
       createdAt: (row as { createdAt?: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
@@ -263,9 +312,9 @@ export async function checkIvtSpikes(now = new Date()): Promise<number> {
     );
     if (result.upsertedCount === 1) {
       raised += 1;
-      const site = await SiteModel.findById(row._id.siteId).select('domain').lean();
+      const site = await SiteModel.findById(row._id.siteId).select('kind domain name app').lean();
       await notifyAdmins('fraud.alert', {
-        domain: site?.domain ?? 'a site',
+        domain: site ? siteLabel(site) : 'a site',
         what: `${share.toFixed(1)}% invalid impressions in the last 24 hours (alert level ${fraud.ivtAlertPercent.toString()}%)`,
       });
     }

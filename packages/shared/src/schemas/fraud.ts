@@ -119,6 +119,19 @@ export interface FraudOverview {
   }[];
   sites: (TrafficRow & { publisherId: string; status: string })[];
   publishers: (TrafficRow & { earningsHold: { reason: string; at: string } | null })[];
+  /**
+   * Apps in the period (plan 15 F4, R16), from the raw events of app sites: impressions (rendered,
+   * valid and invalid), those on rooted or jailbroken phones, and IP-mismatch events split by
+   * whether they were billed. Null when there are no apps.
+   */
+  apps: {
+    impressions: number;
+    rootedImpressions: number;
+    ipMismatchEvents: number;
+    ipMismatchBilled: number;
+  } | null;
+  /** Invalid events in the period by reason (all channels), most first. */
+  byReason: { reason: string; events: number }[];
   /** Last 24 hours, from the raw events. IP hashes only (never raw IPs). */
   suspiciousIps: { ipHash: string; invalidEvents: number; reasons: string[]; sites: number }[];
   alerts: {

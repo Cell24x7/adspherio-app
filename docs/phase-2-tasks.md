@@ -280,27 +280,27 @@ Revisit with the mobile SDK (M13), where an app can report its own installs and 
 
 ### APP-01 · Apps in the publisher panel · M
 
-- [ ] `App` model: platform (Android/iOS), store id (package name or App Store id), name, category, status like sites
-- [ ] Store lookup fills in the name, icon and category from Google Play / App Store pages
-- [ ] Ownership: `app-ads.txt` on the developer website listed in the store, checked like `ads.txt`
-- [ ] Admin approves apps like sites; categories and brand safety per app
+- [x] `App` model: platform (Android/iOS), store id (package name or App Store id), name, category, status like sites (a `Site` with `kind: 'app'` and an `app` block, plan 15 P1)
+- [x] Store lookup fills in the name, icon and category from Google Play / App Store pages
+- [x] Ownership: `app-ads.txt` on the developer website listed in the store, checked like `ads.txt`
+- [x] Admin approves apps like sites; categories and brand safety per app
 
 **Done when:** a publisher adds an app, verifies it and an admin approves it.
 
 ### APP-02 · App ad units · S · Needs: APP-01
 
-- [ ] Unit types: banner (sizes 320×50, 320×100, 300×250, 728×90 tablet), interstitial, native, rewarded later
-- [ ] Unit id and code snippet for Android (Kotlin) and iOS (Swift)
-- [ ] Interstitial frequency: at most one every N seconds (default 60), set by the publisher
+- [x] Unit types: banner (sizes 320×50, 320×100, 300×250, 728×90 tablet), interstitial, native, rewarded later
+- [x] Unit id and code snippet for Android (Kotlin) and iOS (Swift)
+- [x] Interstitial frequency: at most one every N seconds (default 60), set by the publisher
 
 **Done when:** app units can be created and their snippets copied.
 
 ### APP-03 · Ad server and events for apps · M · Needs: APP-02
 
-- [ ] `POST /ad-server/request` accepts app context: app id, SDK version, OS and version, device type, install id, connection type, rounded location if shared
-- [ ] Signed request token and app attestation-lite (the SDK signs requests with a per-app key; the server checks the app id and bundle)
-- [ ] Fraud rules for apps: emulators, rooted/jailbroken flags, install id rate limits, impossible location jumps
-- [ ] Campaign placement "apps" / "websites" / both; reports by app
+- [x] `POST /ad-server/request` accepts app context: app id, SDK version, OS and version, device type, install id, connection type, rounded location if shared (`POST /ad/v1/app/request`, plan 15 R2)
+- [x] Signed request token and app attestation-lite (the SDK signs requests with a per-app key; the server checks the app id and bundle)
+- [x] Fraud rules for apps: emulators, rooted/jailbroken flags, install id rate limits, impossible location jumps
+- [x] Campaign placement "apps" / "websites" / both; reports by app
 
 **Done when:** API tests cover an app request end to end: request, render, viewable, click, billed.
 
@@ -310,38 +310,38 @@ Revisit with the mobile SDK (M13), where an app can report its own installs and 
 
 ### SDK-01 · SDK design and shared contract · S · Needs: APP-03
 
-- [ ] One API shape for both: `Adspherio.initialize(appId)`, `BannerView`, `InterstitialAd.load/show`, `NativeAdLoader`, listener callbacks (`onLoaded`, `onFailed`, `onShown`, `onClicked`, `onClosed`)
-- [ ] Privacy: no advertising ID, no contact or file access; location only through the host app's existing permission and the publisher's switch
-- [ ] Size budget: Android AAR under 150 KB, iOS framework under 300 KB, no third-party dependencies
-- [ ] JSON contract tests shared with the API (`packages/shared` schemas exported as JSON Schema)
+- [x] One API shape for both: `Adspherio.initialize(appId)`, `BannerView`, `InterstitialAd.load/show`, `NativeAdLoader`, listener callbacks (`onLoaded`, `onFailed`, `onShown`, `onClicked`, `onClosed`)
+- [x] Privacy: no advertising ID, no contact or file access; location only through the host app's existing permission and the publisher's switch
+- [x] Size budget: Android AAR under 150 KB, iOS framework under 300 KB, no third-party dependencies
+- [x] JSON contract tests shared with the API (`packages/shared` schemas exported as JSON Schema)
 
 **Done when:** the design doc in `docs/sdk/` is agreed and the contract tests run in CI.
 
 ### SDK-02 · Android SDK (Kotlin) · L · Needs: SDK-01
 
-- [ ] `sdks/android`: Gradle library, minSdk 21, Kotlin, coroutines-free (callbacks)
-- [ ] Banner view, interstitial activity, native ad loader, video player on `MediaPlayer`/`VideoView` (not ExoPlayer, to keep the SDK free of third-party dependencies)
-- [ ] Viewability: 50% on screen for 1 s (banner) / 2 s play (video), measured with view tree observers
-- [ ] Clicks open Custom Tabs; events sent in batches with retry and offline queue
-- [ ] Sample app `sdks/android/sample` with every format
-- [ ] Unit tests (JUnit) and instrumented tests on an emulator in CI
+- [x] `sdks/android`: Gradle library, minSdk 21, Kotlin, coroutines-free (callbacks)
+- [x] Banner view, interstitial activity, native ad loader, video player on `MediaPlayer`/`VideoView` (not ExoPlayer, to keep the SDK free of third-party dependencies)
+- [x] Viewability: 50% on screen for 1 s (banner) / 2 s play (video), measured with view tree observers
+- [x] Clicks open Custom Tabs; events sent in batches with retry and offline queue
+- [x] Sample app `sdks/android/sample` with every format
+- [x] Unit tests (JUnit) and instrumented tests on an emulator in CI
 
 **Done when:** the sample app shows real ads from the local API on an emulator and the events are billed.
 
 ### SDK-03 · iOS SDK (Swift) · L · Needs: SDK-01
 
-- [ ] `sdks/ios`: Swift package, iOS 13+, UIKit views with SwiftUI wrappers
-- [ ] Banner, interstitial, native, video (AVPlayer), viewability, SFSafariViewController for clicks, batched events
-- [ ] Privacy manifest (`PrivacyInfo.xcprivacy`) declaring no tracking
-- [ ] Sample app with every format; XCTest unit and UI tests in CI (macOS runner)
+- [x] `sdks/ios`: Swift package, iOS 13+, UIKit views with SwiftUI wrappers (iOS 15+, plan 15 S1)
+- [x] Banner, interstitial, native, video (AVPlayer), viewability, SFSafariViewController for clicks, batched events
+- [x] Privacy manifest (`PrivacyInfo.xcprivacy`) declaring no tracking
+- [x] Sample app with every format; XCTest unit and UI tests in CI (macOS runner)
 
 **Done when:** the sample app shows real ads from the local API on the simulator and the events are billed.
 
 ### SDK-04 · Release and docs · M · Needs: SDK-02, SDK-03
 
-- [ ] Versioning (semver), changelog, release workflow that builds, signs and publishes when the owner's accounts exist
-- [ ] Install guides: Gradle, Swift Package Manager, CocoaPods; troubleshooting; test ad unit ids that always fill
-- [ ] The publisher panel shows the SDK version of each app's traffic and warns about old versions
+- [x] Versioning (semver), changelog, release workflow that builds, signs and publishes when the owner's accounts exist
+- [x] Install guides: Gradle, Swift Package Manager, CocoaPods; troubleshooting; test ad unit ids that always fill (website `/help/android-sdk`, `/help/ios-sdk`, `/help/app-ads-txt`)
+- [x] The publisher panel shows the SDK version of each app's traffic and warns about old versions
 
 **Done when:** a developer can follow the guide and get a test ad in a new app in under 15 minutes.
 

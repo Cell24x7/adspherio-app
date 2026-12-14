@@ -176,6 +176,8 @@ export const campaignPlacementSchema = z
      * campaign without a new review.
      */
     channels: inventoryChannelsSchema.optional(),
+    /** Read-only (`CampaignInfo`): accepted so the panel can send its placement as it is; ignored. */
+    channelsSet: z.boolean().optional(),
   })
   .refine((value) => value.type !== PlacementType.Categories || value.categorySlugs.length > 0, {
     path: ['categorySlugs'],
@@ -303,6 +305,8 @@ export interface CampaignInfo {
     videoPlacements: VideoPlacement[];
     /** Websites, apps or both (plan 15 R18); campaigns saved before M13 show on websites. */
     channels: InventoryChannel[];
+    /** True only when the campaign stored its channels (false = the websites-only default). */
+    channelsSet: boolean;
   };
   targeting: {
     geoInclude: GeoRule[];
@@ -430,6 +434,8 @@ export const reachEstimateRequestSchema = z.strictObject({
     videoPlacements: videoPlacementsSchema.optional(),
     /** Websites, apps or both (plan 15 R18); left out = websites only, like a stored campaign. */
     channels: inventoryChannelsSchema.optional(),
+    /** Read-only (`CampaignInfo`); accepted and ignored, like `videoPlacements`. */
+    channelsSet: z.boolean().optional(),
   }),
   targeting: z.strictObject({
     geoInclude: z.array(geoRuleSchema).max(500).default([]),

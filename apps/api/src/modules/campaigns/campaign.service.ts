@@ -153,6 +153,7 @@ export function toCampaignInfo(
       excludedCategorySlugs: campaign.placement.excludedCategorySlugs,
       videoPlacements: videoPlacementsOf(campaign),
       channels: channelsOf(campaign),
+      channelsSet: ((campaign.placement.channels as unknown[] | undefined)?.length ?? 0) > 0,
     },
     targeting: {
       geoInclude: t.geoInclude.map(geoRuleFromStored),

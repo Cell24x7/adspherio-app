@@ -14,6 +14,7 @@
     "db:migrate": "tsx --env-file-if-exists=.env src/migrate.ts",
     "db:seed:admin": "tsx --env-file-if-exists=.env src/seed-admin.ts",
     "db:seed:demo": "tsx --env-file-if-exists=.env scripts/seed-demo.ts",
+    "db:seed:apps": "tsx --env-file-if-exists=.env scripts/seed-apps.ts",
     "db:reset": "tsx --env-file-if-exists=.env scripts/db-reset.ts",
     "geo:import": "tsx --env-file-if-exists=.env src/geo-import.ts",
     "geo:download-ip": "tsx --env-file-if-exists=.env src/geoip-download.ts",

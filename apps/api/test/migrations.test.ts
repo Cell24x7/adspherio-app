@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MigrationLockedError, Migrator, validateMigrations, type Migration } from '@/db/migrator';
 import { createMigrator, migrateUp } from '@/db/runMigrations';
 import { connectDb, disconnectDb } from '@/lib/db';
+import { decryptField } from '@/lib/crypto';
 import { verifyPassword } from '@/lib/password';
 import { MIGRATIONS } from '@/migrations';
 import { ALL_MODELS } from '@/models';
@@ -20,19 +21,31 @@ import { experiments } from '@/migrations/20261212-002-experiments';
 import { partialEventIndexes } from '@/migrations/20261212-003-partial-event-indexes';
 import { interests } from '@/migrations/20261213-001-interests';
 import { nativeCssRecheck } from '@/migrations/20261213-002-native-css-recheck';
+import { AdModel } from '@/modules/ads/ad.model';
 import { AuditLogModel } from '@/modules/audit/auditLog.model';
+import { CampaignModel } from '@/modules/campaigns/campaign.model';
 import { CategoryModel } from '@/modules/categories/category.model';
 import { EventModel } from '@/modules/events/event.model';
 import { GeoCountryModel } from '@/modules/geo/geoCountry.model';
 import { GeoStateModel } from '@/modules/geo/geoState.model';
 import { SettingModel } from '@/modules/settings/setting.model';
+import { clearSettingsCache, getSettings } from '@/modules/settings/settings.service';
 import { SettingHistoryModel } from '@/modules/settings/settingHistory.model';
+import { AdUnitModel } from '@/modules/sites/adUnit.model';
+import { SiteModel } from '@/modules/sites/site.model';
 import { StatsDailyModel } from '@/modules/stats/statsDaily.model';
 import { StatsInterestDailyModel } from '@/modules/stats/statsInterestDaily.model';
 import { UserModel } from '@/modules/users/user.model';
 import { LedgerEntryModel } from '@/modules/wallet/ledgerEntry.model';
 import { WalletModel } from '@/modules/wallet/wallet.model';
-import { DEMO_EMAILS, DEMO_PASSWORD, seedDemo } from '@/seeds/demo';
+import {
+  DEMO_APPS,
+  DEMO_APPS_SEED_NOTE,
+  DEMO_EMAILS,
+  DEMO_PASSWORD,
+  seedDemo,
+  seedDemoApps,
+} from '@/seeds/demo';
 import { SeedRefusedError, seedSuperAdmin } from '@/seeds/superAdmin';
 
 let mongo: MongoMemoryReplSet;
@@ -403,5 +416,86 @@ describe('seeds', { timeout: 60_000 }, () => {
       89 * 24 * 60 * 60 * 1_000,
     );
     await expect(seedDemo()).rejects.toThrow('already exists');
+  }, 60_000);
+
+  it('db:seed:apps adds the demo apps to a demo database from before M13, once, and only locally', async () => {
+    // A demo database from before M13: no apps, apps off, emulators blocked.
+    const apps = await SiteModel.find({ kind: 'app' }).select('_id').lean();
+    await AdUnitModel.deleteMany({ siteId: trusted({ $in: apps.map((app) => app._id) }) });
+    await SiteModel.deleteMany({ kind: 'app' });
+    const appCampaign = await CampaignModel.findOne({ name: 'Diwali Sale – Apps and websites' });
+    await AdModel.deleteMany({ campaignId: appCampaign!._id });
+    await CampaignModel.deleteOne({ _id: appCampaign!._id });
+    await SettingModel.updateOne({ _id: 'business' }, { $set: { 'values.appsEnabled': false } });
+    await SettingModel.updateOne({ _id: 'fraud' }, { $set: { 'values.blockEmulators': true } });
+    clearSettingsCache();
+
+    const counts = async () => {
+      const names = (await db().listCollections().toArray()).map((item) => item.name).sort();
+      return Object.fromEntries(
+        await Promise.all(
+          names.map(async (name) => [name, await db().collection(name).countDocuments()] as const),
+        ),
+      );
+    };
+    const users = async () =>
+      UserModel.find().select('+passwordHash +twoFactor').sort({ _id: 1 }).lean();
+    const usersBefore = await users();
+    const before = await counts();
+
+    await expect(seedDemoApps(new Date(), 'test')).rejects.toThrow(SeedRefusedError);
+    await expect(seedDemoApps(new Date(), 'production')).rejects.toThrow('local development only');
+    expect(await counts()).toEqual(before);
+
+    const result = await seedDemoApps(new Date(), 'local');
+    expect(result).toMatchObject({ added: true, settingsChanged: ['business', 'fraud'] });
+    expect(result.apps.map((app) => [app.platform, app.appId, app.bundle])).toEqual([
+      ['android', 'demo-android-app', 'com.adspherio.sample'],
+      ['ios', 'demo-ios-app', 'com.adspherio.sample'],
+    ]);
+    const after = await counts();
+    const added = Object.fromEntries(
+      Object.entries(after)
+        .map(([name, count]) => [name, count - (before[name] ?? 0)] as const)
+        .filter(([, diff]) => diff !== 0),
+    );
+    // Two apps with 5 units each, one campaign and its ad, and two settings saves (history and
+    // audit): nothing else.
+    expect(added).toEqual({
+      sites: 2,
+      adUnits: 10,
+      campaigns: 1,
+      ads: 1,
+      settingsHistory: 2,
+      auditLogs: 2,
+    });
+    expect(await users()).toEqual(usersBefore);
+
+    const sites = await SiteModel.find({ kind: 'app' }).sort({ publicId: 1 }).lean();
+    expect(sites.map((site) => [site.publicId, site.status, site.app?.bundleId])).toEqual([
+      ['demo-android-app', 'approved', 'com.adspherio.sample'],
+      ['demo-ios-app', 'approved', 'com.adspherio.sample'],
+    ]);
+    expect(decryptField(sites[0]!.app!.keys[0]!.keyEnc)).toBe(DEMO_APPS.android.key);
+    const campaign = await CampaignModel.findOne({ name: 'Diwali Sale – Apps' }).lean();
+    expect(campaign).toMatchObject({ status: 'active', placement: { channels: ['app'] } });
+    const ad = await AdModel.findOne({ campaignId: campaign!._id }).lean();
+    expect(ad?.status).toBe('approved');
+    expect(ad?.banners.map((banner) => banner.sizeKey)).toEqual(
+      expect.arrayContaining(['320x480', '768x1024']),
+    );
+    expect((await getSettings('business')).appsEnabled).toBe(true);
+    expect((await getSettings('fraud')).blockEmulators).toBe(false);
+    expect(await SettingHistoryModel.countDocuments({ note: DEMO_APPS_SEED_NOTE })).toBe(2);
+
+    // A second run does nothing.
+    const settingsBefore = await SettingModel.find().sort({ _id: 1 }).lean();
+    expect(await seedDemoApps(new Date(), 'local')).toMatchObject({
+      added: false,
+      settingsChanged: [],
+    });
+    expect(await counts()).toEqual(after);
+    expect(await SettingModel.find().sort({ _id: 1 }).lean()).toEqual(settingsBefore);
+    expect(await users()).toEqual(usersBefore);
   }, 60_000);
 });

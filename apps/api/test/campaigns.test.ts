@@ -319,6 +319,16 @@ describe.skipIf(!servicesUp)('wizard drafts and submit (CMP-02)', () => {
       },
     });
 
+    // The panel sends back the placement it got, with the read-only `channelsSet` (plan 15).
+    expect(saved.body.data.placement).toMatchObject({
+      channels: ['web', 'app'],
+      channelsSet: true,
+    });
+    const resent = await patch({ placement: saved.body.data.placement });
+    expect(resent.status).toBe(200);
+    const stored = await CampaignModel.findById(id).lean();
+    expect(stored?.placement).not.toHaveProperty('channelsSet');
+
     // Submit needs an ad.
     const noAds = await request(app)
       .post(`/api/v1/advertiser/campaigns/${id}/submit`)

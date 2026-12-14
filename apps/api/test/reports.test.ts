@@ -17,6 +17,7 @@ import { NotificationModel } from '@/modules/notifications/notification.model';
 import { buildFile, csvCell } from '@/modules/reports/export.service';
 import { clearReportCache } from '@/modules/reports/reports.service';
 import { countUnitServe } from '@/modules/serving/counters';
+import { SiteModel } from '@/modules/sites/site.model';
 import { reconcileDay } from '@/modules/stats/reconcile.service';
 import { runRollup } from '@/modules/stats/rollup.service';
 import { RollupStateModel } from '@/modules/stats/rollupState.model';
@@ -480,6 +481,8 @@ describe.skipIf(!redisUp)('fraud dashboard (FRD-06)', () => {
     expect(overview.status).toBe(200);
     expect(overview.body.data.totals).toMatchObject({ impressions: 120, invalidImpressions: 100 });
     expect(overview.body.data.sites[0]).toMatchObject({ label: 'news.example' });
+    expect(overview.body.data.apps).toBeNull();
+    expect(overview.body.data.byReason).toEqual([{ reason: 'datacenter_ip', events: 100 }]);
     expect(overview.body.data.suspiciousIps[0]).toMatchObject({
       ipHash: 'iphash-bad-0',
       invalidEvents: 100,
@@ -518,6 +521,61 @@ describe.skipIf(!redisUp)('fraud dashboard (FRD-06)', () => {
         .map((row) => row.action)
         .sort(),
     ).toEqual(['fraud.alert_resolved', 'publisher.earnings_hold', 'publisher.earnings_release']);
+  });
+
+  it('apps: rooted and IP-mismatch shares, reasons, and app labels on rows and alerts (plan 15 F4, R16)', async () => {
+    const w = await world();
+    await SiteModel.updateOne(
+      { _id: w.site._id },
+      {
+        $set: {
+          kind: 'app',
+          name: 'Cricket Live',
+          app: { platform: 'android', storeId: 'com.cricket.live', bundleId: 'com.cricket.live' },
+        },
+      },
+    );
+    await EventModel.insertMany([
+      ...Array.from({ length: 150 }, () => w.event('rendered', minutesAgo(30))),
+      ...Array.from({ length: 2 }, () => w.event('rendered', minutesAgo(30), { rooted: true })),
+      ...Array.from({ length: 100 }, () =>
+        w.event('rendered', minutesAgo(30), { invalidReason: 'emulator' }),
+      ),
+      w.event('click', minutesAgo(30), { invalidReason: 'click_too_fast' }),
+      w.event('viewable', minutesAgo(30), {
+        ipMismatch: true,
+        billable: true,
+        costMicros: 20_000,
+        dedupeKey: 'm1:viewable',
+      }),
+      w.event('click', minutesAgo(30), { ipMismatch: true }),
+      // Before the period: not counted.
+      w.event('rendered', minutesAgo(60 * 24 * 10), { rooted: true, invalidReason: 'emulator' }),
+    ]);
+    await RollupStateModel.create({ _id: 'events', watermark: minutesAgo(60) });
+    await runRollup();
+    expect(await checkIvtSpikes()).toBe(1);
+
+    const admin = (await tokenFor(Role.Admin, 'admin@example.com')).token;
+    const overview = await request(app)
+      .get('/api/v1/admin/fraud/overview?days=7')
+      .set(bearer(admin));
+    expect(overview.status).toBe(200);
+    expect(overview.body.data.apps).toEqual({
+      impressions: 252,
+      rootedImpressions: 2,
+      ipMismatchEvents: 2,
+      ipMismatchBilled: 1,
+    });
+    expect(overview.body.data.byReason).toEqual([
+      { reason: 'emulator', events: 100 },
+      { reason: 'click_too_fast', events: 1 },
+    ]);
+    expect(overview.body.data.sites[0]).toMatchObject({ label: 'Cricket Live (Android)' });
+    expect(overview.body.data.alerts[0]).toMatchObject({
+      type: 'ivt_spike',
+      site: 'Cricket Live (Android)',
+    });
   });
 
   it('a reversal rebuilds the site rows (R4)', async () => {

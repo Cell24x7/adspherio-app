@@ -1,0 +1,198 @@
+# Releases the Android and iOS SDKs (plan 15 D5, D6; owner steps in docs/sdk/release.md).
+# Run by hand only (Actions → SDK release → Run workflow). Publishes only when the owner's secrets
+# exist; without them it builds and keeps what would have been released as a workflow artifact.
+#   Android: Maven Central (com.adspherio:sdk) with MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD,
+#            SIGNING_IN_MEMORY_KEY and SIGNING_IN_MEMORY_KEY_PASSWORD.
+#   iOS:     `git subtree split` of sdks/ios pushed to the mirror repo (variable IOS_MIRROR_REPO,
+#            secret IOS_MIRROR_DEPLOY_KEY) and tagged with the plain version, for SwiftPM and
+#            CocoaPods.
+# A real release also tags this repo sdk-android-v<version> / sdk-ios-v<version> (D3).
+name: SDK release
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which SDK to release
+        type: choice
+        options: [android, ios, both]
+        required: true
+      version:
+        description: Version to release (semver, e.g. 1.0.0); must match the version in the code
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-release
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Android SDK → Maven Central
+    if: inputs.platform == 'android' || inputs.platform == 'both'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # Pushes the sdk-android-v<version> tag after a real release.
+      contents: write
+    defaults:
+      run:
+        working-directory: sdks/android
+    env:
+      VERSION: ${{ inputs.version }}
+      ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+      ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+      ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_IN_MEMORY_KEY }}
+      ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_IN_MEMORY_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the version
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version must look like 1.2.3"; exit 1
+          fi
+          code=$(sed -n 's/^val sdkVersion = "\(.*\)"$/\1/p' adspherio/build.gradle.kts)
+          if [ "$code" != "$VERSION" ]; then
+            echo "::error::sdkVersion in adspherio/build.gradle.kts is $code, not $VERSION"; exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/sdk-android-v$VERSION" >/dev/null; then
+            echo "::error::sdk-android-v$VERSION exists already"; exit 1
+          fi
+
+      - name: Publish or stage only
+        id: mode
+        run: |
+          if [ -n "$ORG_GRADLE_PROJECT_mavenCentralUsername" ] && [ -n "$ORG_GRADLE_PROJECT_mavenCentralPassword" ] \
+            && [ -n "$ORG_GRADLE_PROJECT_signingInMemoryKey" ] && [ -n "$ORG_GRADLE_PROJECT_signingInMemoryKeyPassword" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "All four Maven Central secrets are set: building, signing and publishing $VERSION."
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Maven Central secrets missing: the bundle is staged as an artifact and NOT published (docs/sdk/release.md)."
+          fi
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          # A release builds from scratch, never from a cache.
+          cache-disabled: true
+
+      - name: Tests, API check and the release AAR size
+        run: ./gradlew --stacktrace :adspherio:testDebugUnitTest :adspherio:apiCheck :adspherio:checkAarSize
+
+      - name: Stage the bundle (signed when the signing key is set)
+        run: ./gradlew --stacktrace :adspherio:publishToMavenLocal -Dmaven.repo.local="$RUNNER_TEMP/maven-staging"
+
+      - name: Keep the staged bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-sdk-${{ inputs.version }}
+          path: ${{ runner.temp }}/maven-staging/com/adspherio/
+          if-no-files-found: error
+
+      - name: Upload to Maven Central
+        if: steps.mode.outputs.publish == 'true'
+        # Uploads and validates the deployment; the owner presses Publish in the Central Portal.
+        # The plugin's upload does not support the configuration cache.
+        run: ./gradlew --stacktrace --no-configuration-cache :adspherio:publishToMavenCentral
+
+      - name: Tag this repo
+        if: steps.mode.outputs.publish == 'true'
+        run: |
+          git tag "sdk-android-v$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/sdk-android-v$VERSION"
+
+  ios:
+    name: iOS SDK → mirror repo
+    if: inputs.platform == 'ios' || inputs.platform == 'both'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Pushes the sdk-ios-v<version> tag after a real release.
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      MIRROR: ${{ vars.IOS_MIRROR_REPO }}
+      DEPLOY_KEY: ${{ secrets.IOS_MIRROR_DEPLOY_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The split needs the whole history of sdks/ios.
+          fetch-depth: 0
+
+      - name: Check the version
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version must look like 1.2.3"; exit 1
+          fi
+          pod=$(sed -n "s/^ *s\.version *= *'\(.*\)'$/\1/p" sdks/ios/Adspherio.podspec)
+          swift=$(sed -n 's/.*public static let sdkVersion = "\(.*\)"$/\1/p' sdks/ios/Sources/Adspherio/Adspherio.swift)
+          if [ "$pod" != "$VERSION" ] || [ "$swift" != "$VERSION" ]; then
+            echo "::error::Adspherio.podspec says $pod and Adspherio.swift says $swift, not $VERSION"; exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/sdk-ios-v$VERSION" >/dev/null; then
+            echo "::error::sdk-ios-v$VERSION exists already"; exit 1
+          fi
+
+      - name: Publish or keep as an artifact only
+        id: mode
+        run: |
+          if [ -n "$DEPLOY_KEY" ] && [ -n "$MIRROR" ]; then
+            if ! [[ "$MIRROR" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+              echo "::error::IOS_MIRROR_REPO must look like owner/adspherio-ios"; exit 1
+            fi
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "Pushing $VERSION to github.com/$MIRROR."
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::IOS_MIRROR_DEPLOY_KEY or IOS_MIRROR_REPO missing: the split is kept as an artifact and NOT pushed (docs/sdk/release.md)."
+          fi
+
+      - name: Split sdks/ios
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git subtree split --prefix sdks/ios -b ios-release
+          git tag -a "$VERSION" ios-release -m "Adspherio iOS SDK $VERSION"
+          mkdir -p "$RUNNER_TEMP/ios"
+          git bundle create "$RUNNER_TEMP/ios/adspherio-ios-$VERSION.bundle" ios-release "refs/tags/$VERSION"
+          git archive --format=tar.gz --prefix="adspherio-ios-$VERSION/" -o "$RUNNER_TEMP/ios/adspherio-ios-$VERSION.tar.gz" ios-release
+
+      - name: Keep the split
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-sdk-${{ inputs.version }}
+          path: ${{ runner.temp }}/ios/
+          if-no-files-found: error
+
+      - name: Push to the mirror and tag it
+        if: steps.mode.outputs.publish == 'true'
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077 && printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/mirror_key)
+          # GitHub's published SSH host key (docs.github.com, "GitHub's SSH key fingerprints").
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/mirror_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
+          remote="git@github.com:$MIRROR.git"
+          if git ls-remote --exit-code --tags "$remote" "refs/tags/$VERSION" >/dev/null; then
+            echo "::error::$VERSION is already tagged in $MIRROR"; rm -f ~/.ssh/mirror_key; exit 1
+          fi
+          # Never forced: the split of the same history only moves forward.
+          git push "$remote" "ios-release:refs/heads/main"
+          git push "$remote" "refs/tags/$VERSION"
+          rm -f ~/.ssh/mirror_key
+
+      - name: Tag this repo
+        if: steps.mode.outputs.publish == 'true'
+        run: |
+          git tag "sdk-ios-v$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/sdk-ios-v$VERSION"

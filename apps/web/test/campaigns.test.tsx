@@ -60,6 +60,7 @@ const campaign = (overrides: Partial<CampaignDetail> = {}): CampaignDetail => ({
     excludedCategorySlugs: ['games'],
     videoPlacements: ['outstream', 'instream'],
     channels: ['web'],
+    channelsSet: false,
   },
   targeting: {
     geoInclude: [{ level: 'country', code: 'IN', label: 'India' }],

@@ -72,6 +72,7 @@ API package commands (`pnpm --filter @adspherio/api <command>`):
 | `db:migrate [command]`       | Migrations locally: `up` (default), `down [n]`, `status`, `create <name>`              |
 | `db:seed:admin --email x`    | Creates the first super admin (password from `SEED_ADMIN_PASSWORD` or a hidden prompt) |
 | `db:seed:demo`               | Adds demo advertisers, publishers, sites, campaigns, wallet and 7 days of traffic      |
+| `db:seed:apps`               | **Local only:** adds the SDK sample apps to a demo database seeded before M13; once    |
 | `db:reset`                   | **Local only:** drops the database, then migrations, admin and demo data               |
 | `email:test you@example.com` | Sends the test email through the queue (the worker must be running)                    |
 | `email:preview`              | React Email preview server for the templates at http://localhost:3030                  |

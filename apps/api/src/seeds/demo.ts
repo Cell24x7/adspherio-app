@@ -59,12 +59,13 @@ import {
   type DeviceType,
   type OperatingSystem,
 } from '@adspherio/shared';
-import { Types, trusted } from 'mongoose';
+import mongoose, { Types, trusted, type ClientSession } from 'mongoose';
 
 import { env } from '@/config/env';
 import { encryptField, hashIp } from '@/lib/crypto';
 import { newSellerId } from '@/lib/ids';
 import { hashPassword } from '@/lib/password';
+import { SYSTEM_CONTEXT } from '@/lib/requestContext';
 import { AdvertiserProfileModel } from '@/modules/accounts/advertiserProfile.model';
 import { PublisherProfileModel } from '@/modules/accounts/publisherProfile.model';
 import { AdModel } from '@/modules/ads/ad.model';
@@ -75,7 +76,11 @@ import { EventModel } from '@/modules/events/event.model';
 import { GeoCityModel } from '@/modules/geo/geoCity.model';
 import { PaymentOrderModel } from '@/modules/payments/paymentOrder.model';
 import { SettingModel } from '@/modules/settings/setting.model';
-import { clearSettingsCache } from '@/modules/settings/settings.service';
+import {
+  clearSettingsCache,
+  getSettingsGroup,
+  updateSettings,
+} from '@/modules/settings/settings.service';
 import { SettingHistoryModel } from '@/modules/settings/settingHistory.model';
 import { AdUnitModel } from '@/modules/sites/adUnit.model';
 import { SiteModel } from '@/modules/sites/site.model';
@@ -372,12 +377,6 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
   ]);
 
   // --- Sites and ad units (active publisher) ---
-  const approvedStatus = (at: Date) => [
-    { status: SiteStatus.PendingVerification, at },
-    { status: SiteStatus.Verified, at },
-    { status: SiteStatus.PendingApproval, at },
-    { status: SiteStatus.Approved, at },
-  ];
   const sites = await SiteModel.create([
     {
       publisherId: publisher!._id,
@@ -504,11 +503,6 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
 
   // --- Campaigns and ads (active advertiser) ---
   const start = new Date(now.getTime() - DAYS * DAY_MS);
-  const live = (at: Date) => [
-    { status: CampaignStatus.Draft, at },
-    { status: CampaignStatus.PendingReview, at },
-    { status: CampaignStatus.Active, at },
-  ];
   const [bannerCampaign, videoCampaign, , nativeCampaign] = await CampaignModel.create([
     {
       advertiserId: advertiser!._id,
@@ -614,18 +608,7 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
   } catch {
     // Storage down: the ads still get made, without their files.
   }
-  const demoFile = (key: string, mime: string, bytes: number) => ({
-    bucket: 'public' as const,
-    key: `demo/${key}`,
-    url: `${env.PUBLIC_ASSETS_URL}/demo/${key}`,
-    mime,
-    bytes: uploaded.get(key)?.bytes ?? bytes,
-  });
-  const adStatusHistory = (at: Date) => [
-    { status: AdStatus.Draft, at },
-    { status: AdStatus.PendingReview, at },
-    { status: AdStatus.Approved, at },
-  ];
+  const demoFile = demoFileOf(uploaded);
   const [bannerAd, videoAd] = await AdModel.create([
     {
       campaignId: bannerCampaign!._id,
@@ -743,146 +726,14 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
   // No `review` block: demo ads have no reviewing admin (the status history shows the approval).
 
   // --- Apps (M13, plan 15 D9): the SDK sample apps, approved, with one unit of each kind ---
-  const appSites = await SiteModel.create(
-    (Object.entries(DEMO_APPS) as [AppPlatform, (typeof DEMO_APPS)[AppPlatform]][]).map(
-      ([platform, demo]) => ({
-        publisherId: publisher!._id,
-        publicId: demo.appId,
-        kind: SiteKind.App,
-        domain: 'sampleapps.example',
-        name: 'Adspherio Sample',
-        primaryCategory: 'technology',
-        language: 'en',
-        monthlyVisitors: 10_000,
-        status: SiteStatus.Approved,
-        statusHistory: approvedStatus(now),
-        verification: {
-          method: VerificationMethod.AppAdsTxt,
-          token: publicId(),
-          verifiedAt: now,
-          lastCheckedAt: now,
-          lastCheckOk: true,
-        },
-        approvedAt: now,
-        app: {
-          platform,
-          storeId: demo.storeId,
-          bundleId: DEMO_APP_BUNDLE,
-          storeUrl:
-            platform === AppPlatform.Android
-              ? `https://play.google.com/store/apps/details?id=${demo.storeId}`
-              : `https://apps.apple.com/app/id${demo.storeId}`,
-          developerName: 'Nair Digital Media',
-          developerUrl: 'https://sampleapps.example',
-          storeGenre: platform === AppPlatform.Android ? 'TOOLS' : 'Utilities',
-          storeStatus: AppStoreStatus.Live,
-          lastLookupAt: now,
-          forChildren: false,
-          shareLocation: true,
-          keys: [{ id: `demo${platform}`, keyEnc: encryptField(demo.key), createdAt: now }],
-        },
-      }),
-    ),
-  );
-  const appUnits = await AdUnitModel.create(
-    appSites.flatMap((site) => {
-      const demo = DEMO_APPS[site.app!.platform];
-      const base = {
-        siteId: site._id,
-        publisherId: publisher!._id,
-        placement: PlacementLabel.Other,
-        noFill: { behavior: NoFillBehavior.Collapse },
-        status: AdUnitStatus.Active,
-      };
-      return [
-        {
-          ...base,
-          publicId: demo.units.banner,
-          name: 'Home banner',
-          format: AdFormat.Banner,
-          sizes: [{ width: 320, height: 50 }],
-        },
-        {
-          ...base,
-          publicId: demo.units.interstitial,
-          name: 'Level end (image)',
-          format: AdFormat.Banner,
-          sizes: [
-            { width: 320, height: 480 },
-            { width: 480, height: 320 },
-            { width: 768, height: 1024 },
-            { width: 1024, height: 768 },
-          ],
-          interstitial: { minIntervalSeconds: 30 },
-        },
-        {
-          ...base,
-          publicId: demo.units.interstitialVideo,
-          name: 'Level end (video)',
-          format: AdFormat.Video,
-          interstitial: { minIntervalSeconds: 30 },
-        },
-        {
-          ...base,
-          publicId: demo.units.native,
-          name: 'Feed',
-          format: AdFormat.Native,
-          native: { layout: NativeLayout.InFeed, count: 2, label: NativeLabel.Sponsored },
-        },
-        { ...base, publicId: demo.units.video, name: 'Article video', format: AdFormat.Video },
-      ];
-    }),
-  );
-  // A banner campaign for websites and apps with the interstitial sizes, and no location rules,
-  // so the sample apps fill from a local or emulator IP.
-  const [appBannerCampaign] = await CampaignModel.create([
-    {
-      advertiserId: advertiser!._id,
-      name: 'Diwali Sale – Apps and websites',
-      format: AdFormat.Banner,
-      pricingModel: PricingModel.Cpm,
-      bidPaise: 2_500,
-      totalBudgetPaise: 2_00_000,
-      dailyBudgetPaise: 20_000,
-      pacing: DeliveryPacing.Asap,
-      schedule: { startAt: start },
-      placement: {
-        type: PlacementType.All,
-        channels: [InventoryChannel.Web, InventoryChannel.App],
-      },
-      targeting: { devices: [], os: [], languages: [] },
-      status: CampaignStatus.Active,
-      statusHistory: live(start),
-      submittedAt: start,
-    },
-  ]);
-  await AdModel.create({
-    campaignId: appBannerCampaign!._id,
+  const { appSites, appUnits } = await createDemoApps({
+    publisherId: publisher!._id,
     advertiserId: advertiser!._id,
-    name: 'Diwali 40% off – apps',
-    format: AdFormat.Banner,
-    banners: (
-      [
-        [320, 50, 12_000],
-        [300, 250, 48_000],
-        [728, 90, 36_000],
-        [320, 480, 60_000],
-        [768, 1024, 120_000],
-      ] as const
-    ).map(([width, height, bytes]) => ({
-      sizeKey: `${String(width)}x${String(height)}`,
-      size: { width, height },
-      file: demoFile(`diwali-${String(width)}x${String(height)}.png`, 'image/png', bytes),
-    })),
-    landingUrl: 'https://shreefashion.example/diwali?utm_source=adspherio_app',
-    landingDomain: 'shreefashion.example',
-    altText: 'Diwali sale: 40% off ethnic wear',
-    categorySlug: 'fashion',
-    policyAcceptedAt: start,
-    policyVersion: AD_POLICY_VERSION,
-    status: AdStatus.Approved,
-    statusHistory: adStatusHistory(start),
-    submittedAt: start,
+    now,
+    start,
+    demoFile,
+    campaignName: 'Diwali Sale – Apps and websites',
+    channels: [InventoryChannel.Web, InventoryChannel.App],
   });
   await turnOnDemoAppSettings(now);
 
@@ -1198,16 +1049,296 @@ export async function seedDemo(now = new Date()): Promise<DemoSummary> {
     earnings: earnings.size,
     walletPaidPaise: balance.paidPaise,
     demoFilesUploaded: uploaded.size > 0,
-    apps: (Object.entries(DEMO_APPS) as [AppPlatform, (typeof DEMO_APPS)[AppPlatform]][]).map(
+    apps: demoAppsSummary(),
+  };
+}
+
+/** The local sample apps' ids and keys, to print (local demo values, not secrets). */
+const demoAppsSummary = (): DemoSummary['apps'] =>
+  (Object.entries(DEMO_APPS) as [AppPlatform, (typeof DEMO_APPS)[AppPlatform]][]).map(
+    ([platform, demo]) => ({
+      platform,
+      appId: demo.appId,
+      key: demo.key,
+      bundle: DEMO_APP_BUNDLE,
+      units: Object.values(demo.units),
+    }),
+  );
+
+const approvedStatus = (at: Date) => [
+  { status: SiteStatus.PendingVerification, at },
+  { status: SiteStatus.Verified, at },
+  { status: SiteStatus.PendingApproval, at },
+  { status: SiteStatus.Approved, at },
+];
+const live = (at: Date) => [
+  { status: CampaignStatus.Draft, at },
+  { status: CampaignStatus.PendingReview, at },
+  { status: CampaignStatus.Active, at },
+];
+const adStatusHistory = (at: Date) => [
+  { status: AdStatus.Draft, at },
+  { status: AdStatus.PendingReview, at },
+  { status: AdStatus.Approved, at },
+];
+
+/** A demo file in the public bucket, with its real size when it was uploaded. */
+const demoFileOf =
+  (uploaded: Map<string, DemoAsset>) => (key: string, mime: string, bytes: number) => ({
+    bucket: 'public' as const,
+    key: `demo/${key}`,
+    url: `${env.PUBLIC_ASSETS_URL}/demo/${key}`,
+    mime,
+    bytes: uploaded.get(key)?.bytes ?? bytes,
+  });
+
+/**
+ * The SDK sample apps (plan 15 D9), approved, with one unit of each kind, and a banner campaign
+ * with the interstitial sizes. Used by `db:seed:demo` and `db:seed:apps`.
+ */
+async function createDemoApps(
+  input: {
+    publisherId: Types.ObjectId;
+    advertiserId: Types.ObjectId;
+    now: Date;
+    start: Date;
+    demoFile: ReturnType<typeof demoFileOf>;
+    campaignName: string;
+    channels: InventoryChannel[];
+  },
+  session?: ClientSession,
+) {
+  const appSites = await SiteModel.create(
+    (Object.entries(DEMO_APPS) as [AppPlatform, (typeof DEMO_APPS)[AppPlatform]][]).map(
       ([platform, demo]) => ({
-        platform,
-        appId: demo.appId,
-        key: demo.key,
-        bundle: DEMO_APP_BUNDLE,
-        units: Object.values(demo.units),
+        publisherId: input.publisherId,
+        publicId: demo.appId,
+        kind: SiteKind.App,
+        domain: 'sampleapps.example',
+        name: 'Adspherio Sample',
+        primaryCategory: 'technology',
+        language: 'en',
+        monthlyVisitors: 10_000,
+        status: SiteStatus.Approved,
+        statusHistory: approvedStatus(input.now),
+        verification: {
+          method: VerificationMethod.AppAdsTxt,
+          token: publicId(),
+          verifiedAt: input.now,
+          lastCheckedAt: input.now,
+          lastCheckOk: true,
+        },
+        approvedAt: input.now,
+        app: {
+          platform,
+          storeId: demo.storeId,
+          bundleId: DEMO_APP_BUNDLE,
+          storeUrl:
+            platform === AppPlatform.Android
+              ? `https://play.google.com/store/apps/details?id=${demo.storeId}`
+              : `https://apps.apple.com/app/id${demo.storeId}`,
+          developerName: 'Nair Digital Media',
+          developerUrl: 'https://sampleapps.example',
+          storeGenre: platform === AppPlatform.Android ? 'TOOLS' : 'Utilities',
+          storeStatus: AppStoreStatus.Live,
+          lastLookupAt: input.now,
+          forChildren: false,
+          shareLocation: true,
+          keys: [{ id: `demo${platform}`, keyEnc: encryptField(demo.key), createdAt: input.now }],
+        },
       }),
     ),
-  };
+    { session, ordered: true },
+  );
+  const appUnits = await AdUnitModel.create(
+    appSites.flatMap((site) => {
+      const demo = DEMO_APPS[site.app!.platform];
+      const base = {
+        siteId: site._id,
+        publisherId: input.publisherId,
+        placement: PlacementLabel.Other,
+        noFill: { behavior: NoFillBehavior.Collapse },
+        status: AdUnitStatus.Active,
+      };
+      return [
+        {
+          ...base,
+          publicId: demo.units.banner,
+          name: 'Home banner',
+          format: AdFormat.Banner,
+          sizes: [{ width: 320, height: 50 }],
+        },
+        {
+          ...base,
+          publicId: demo.units.interstitial,
+          name: 'Level end (image)',
+          format: AdFormat.Banner,
+          sizes: [
+            { width: 320, height: 480 },
+            { width: 480, height: 320 },
+            { width: 768, height: 1024 },
+            { width: 1024, height: 768 },
+          ],
+          interstitial: { minIntervalSeconds: 30 },
+        },
+        {
+          ...base,
+          publicId: demo.units.interstitialVideo,
+          name: 'Level end (video)',
+          format: AdFormat.Video,
+          interstitial: { minIntervalSeconds: 30 },
+        },
+        {
+          ...base,
+          publicId: demo.units.native,
+          name: 'Feed',
+          format: AdFormat.Native,
+          native: { layout: NativeLayout.InFeed, count: 2, label: NativeLabel.Sponsored },
+        },
+        { ...base, publicId: demo.units.video, name: 'Article video', format: AdFormat.Video },
+      ];
+    }),
+    { session, ordered: true },
+  );
+  // A banner campaign with the interstitial sizes and no location rules, so the sample apps fill
+  // from a local or emulator IP.
+  const [appBannerCampaign] = await CampaignModel.create(
+    [
+      {
+        advertiserId: input.advertiserId,
+        name: input.campaignName,
+        format: AdFormat.Banner,
+        pricingModel: PricingModel.Cpm,
+        bidPaise: 2_500,
+        totalBudgetPaise: 2_00_000,
+        dailyBudgetPaise: 20_000,
+        pacing: DeliveryPacing.Asap,
+        schedule: { startAt: input.start },
+        placement: {
+          type: PlacementType.All,
+          channels: input.channels,
+        },
+        targeting: { devices: [], os: [], languages: [] },
+        status: CampaignStatus.Active,
+        statusHistory: live(input.start),
+        submittedAt: input.start,
+      },
+    ],
+    { session, ordered: true },
+  );
+  await AdModel.create(
+    [
+      {
+        campaignId: appBannerCampaign!._id,
+        advertiserId: input.advertiserId,
+        name: 'Diwali 40% off – apps',
+        format: AdFormat.Banner,
+        banners: (
+          [
+            [320, 50, 12_000],
+            [300, 250, 48_000],
+            [728, 90, 36_000],
+            [320, 480, 60_000],
+            [768, 1024, 120_000],
+          ] as const
+        ).map(([width, height, bytes]) => ({
+          sizeKey: `${String(width)}x${String(height)}`,
+          size: { width, height },
+          file: input.demoFile(`diwali-${String(width)}x${String(height)}.png`, 'image/png', bytes),
+        })),
+        landingUrl: 'https://shreefashion.example/diwali?utm_source=adspherio_app',
+        landingDomain: 'shreefashion.example',
+        altText: 'Diwali sale: 40% off ethnic wear',
+        categorySlug: 'fashion',
+        policyAcceptedAt: input.start,
+        policyVersion: AD_POLICY_VERSION,
+        status: AdStatus.Approved,
+        statusHistory: adStatusHistory(input.start),
+        submittedAt: input.start,
+      },
+    ],
+    { session, ordered: true },
+  );
+  return { appSites, appUnits };
+}
+
+/** The settings history note of `db:seed:apps`. */
+export const DEMO_APPS_SEED_NOTE = 'local demo apps seed';
+
+/**
+ * `db:seed:apps` (plan 15 D9, for a local database seeded before M13): adds the two SDK sample
+ * apps with their units, an app-only banner campaign with interstitial creatives (approved), and
+ * turns on `appsEnabled` and off `blockEmulators` through the settings service. Needs the demo
+ * publisher and advertiser from `db:seed:demo`; never creates or changes users. Does nothing when
+ * the demo apps exist already. Local only.
+ */
+export async function seedDemoApps(
+  now = new Date(),
+  appEnv: string = env.APP_ENV,
+): Promise<{ added: boolean; settingsChanged: string[]; apps: DemoSummary['apps'] }> {
+  if (appEnv !== 'local') {
+    throw new SeedRefusedError('The demo apps are for local development only (APP_ENV=local).');
+  }
+  const appIds = Object.values(DEMO_APPS).map((demo) => demo.appId);
+  if (await SiteModel.exists({ publicId: trusted({ $in: appIds }) })) {
+    return { added: false, settingsChanged: [], apps: demoAppsSummary() };
+  }
+  const [publisher, advertiser] = await Promise.all([
+    UserModel.findOne({ email: DEMO_EMAILS.publisher, role: Role.Publisher }).select('_id').lean(),
+    UserModel.findOne({ email: DEMO_EMAILS.advertiser, role: Role.Advertiser })
+      .select('_id')
+      .lean(),
+  ]);
+  if (!publisher || !advertiser) {
+    throw new SeedRefusedError(
+      'The demo publisher and advertiser are missing. Run db:seed:demo first (it adds the apps too).',
+    );
+  }
+
+  // Settings first and only when they differ, so a run that stops halfway can be run again.
+  const settingsChanged: string[] = [];
+  const wanted = [
+    ['business', { appsEnabled: true }],
+    ['fraud', { blockEmulators: false }],
+  ] as const;
+  for (const [key, change] of wanted) {
+    const group = await getSettingsGroup(key);
+    const values = group.values as Record<string, unknown>;
+    if (Object.entries(change).every(([field, value]) => values[field] === value)) continue;
+    await updateSettings(
+      key,
+      { version: group.version, values: { ...values, ...change }, note: DEMO_APPS_SEED_NOTE },
+      SYSTEM_CONTEXT,
+    );
+    settingsChanged.push(key);
+  }
+
+  let uploaded = new Map<string, DemoAsset>();
+  try {
+    uploaded = await uploadDemoAssets();
+  } catch {
+    // Storage down: the ads still get made, without their files.
+  }
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(() =>
+      createDemoApps(
+        {
+          publisherId: publisher._id,
+          advertiserId: advertiser._id,
+          now,
+          start: now,
+          demoFile: demoFileOf(uploaded),
+          campaignName: 'Diwali Sale – Apps',
+          channels: [InventoryChannel.App],
+        },
+        session,
+      ),
+    );
+  } finally {
+    await session.endSession();
+  }
+  return { added: true, settingsChanged, apps: demoAppsSummary() };
 }
 
 /**
