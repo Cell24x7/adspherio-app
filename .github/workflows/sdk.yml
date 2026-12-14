@@ -124,3 +124,66 @@ jobs:
           name: android-emulator-reports-api${{ matrix.api-level }}
           path: sdks/android/adspherio/build/reports/androidTests/
           if-no-files-found: ignore
+
+  ios:
+    name: iOS SDK
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: sdks/ios
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Xcode and the first available iPhone simulator
+        id: simulator
+        run: |
+          xcodebuild -version
+          udid="$(xcrun simctl list -j devices available | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          ios = sorted((runtime for runtime in devices if ".iOS-" in runtime), reverse=True)
+          for runtime in ios:
+              for device in devices[runtime]:
+                  if device["name"].startswith("iPhone"):
+                      print(device["udid"])
+                      sys.exit(0)
+          sys.exit("no iPhone simulator")
+          ')"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      - name: XCTest on the simulator (contract vectors, signer, queue, viewability, formats, privacy manifest)
+        run: >-
+          xcodebuild test -scheme Adspherio
+          -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}"
+          -resultBundlePath "$RUNNER_TEMP/AdspherioTests.xcresult"
+
+      - name: Device build (arm64)
+        run: >-
+          xcodebuild build -scheme Adspherio -configuration Release
+          -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO -quiet
+
+      - name: Sample app build
+        run: >-
+          xcodebuild build -project Sample/AdspherioSample.xcodeproj -scheme AdspherioSample
+          -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}"
+          CODE_SIGNING_ALLOWED=NO -quiet
+
+      - name: Size budget (release arm64 under 300 KB)
+        run: scripts/size-check.sh
+
+      - name: CocoaPods lint
+        run: |
+          if command -v pod >/dev/null; then
+            pod lib lint Adspherio.podspec --allow-warnings
+          else
+            echo "CocoaPods is not on this runner: skipped"
+          fi
+
+      - name: Keep the test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-test-results
+          path: ${{ runner.temp }}/AdspherioTests.xcresult
+          if-no-files-found: ignore

@@ -1,0 +1,9 @@
+# Swift Package Manager and Xcode output
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# The sample app's local settings (server URL, app id and the local app key): never committed.
+Sample/AdspherioSample/LocalConfig.plist

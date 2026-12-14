@@ -1,0 +1,28 @@
+# XcodeGen spec of the sample app (plan 15 S1). AdspherioSample.xcodeproj is committed, so no tool
+# is needed to build; after changing this file run `xcodegen` in this folder (or edit the project
+# in Xcode and keep this file in step).
+name: AdspherioSample
+options:
+  deploymentTarget:
+    iOS: '15.0'
+packages:
+  Adspherio:
+    path: ..
+targets:
+  AdspherioSample:
+    type: application
+    platform: iOS
+    sources:
+      - path: AdspherioSample
+    info:
+      path: Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.adspherio.sample
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: '6.0'
+        TARGETED_DEVICE_FAMILY: '1,2'
+        GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - package: Adspherio

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The sample's settings. With these defaults it uses the public test ids, which always fill with
+  test ads and are never billed. To use the local demo app, copy this file to LocalConfig.plist
+  (git-ignored, never committed) and fill in the values `pnpm - -filter @adspherio/api db:seed:demo`
+  prints for the iOS demo app.
+-->
+<plist version="1.0">
+<dict>
+	<key>ServerURL</key>
+	<string>http://localhost:4000</string>
+	<key>AppId</key>
+	<string>adsp-test-app</string>
+	<key>AppKey</key>
+	<string></string>
+	<key>TestMode</key>
+	<false/>
+	<key>BannerUnit</key>
+	<string>adsp-test-banner</string>
+	<key>InterstitialUnit</key>
+	<string>adsp-test-interstitial</string>
+	<key>InterstitialVideoUnit</key>
+	<string></string>
+	<key>NativeUnit</key>
+	<string>adsp-test-native</string>
+	<key>VideoUnit</key>
+	<string>adsp-test-video</string>
+</dict>
+</plist>
