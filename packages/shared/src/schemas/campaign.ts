@@ -26,7 +26,9 @@ import {
 import { DeviceTypeSchema, OperatingSystemSchema, GeoLevel } from '../enums/targeting';
 import { VideoPlacement, VideoPlacementSchema } from '../enums/adUnit';
 import type { DayPart } from '../constants/dayParts';
+import type { CampaignChannel } from '../enums/social';
 import type { BusinessSettings } from './settings';
+import type { SocialCampaignInfo } from './social';
 import { interestSlugSchema, isoDateTimeSchema, objectIdSchema } from './common';
 import { paginationQuerySchema } from './pagination';
 
@@ -287,6 +289,13 @@ export interface CampaignStatusChange {
 export interface CampaignInfo {
   id: string;
   name: string;
+  /**
+   * Where it runs (M15, plan 17 S6): Adspherio's ad server, or Meta / Google through Adspherio's
+   * manager accounts. Missing in data made before M15 = `adspherio`.
+   */
+  channel?: CampaignChannel;
+  /** The channel fields and state of a Meta or Google campaign; null for Adspherio campaigns. */
+  social?: SocialCampaignInfo | null;
   format: AdFormat;
   pricingModel: PricingModel;
   bidPaise: number | null;

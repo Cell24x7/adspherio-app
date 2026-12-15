@@ -43,6 +43,10 @@ import { SettingModel } from '@/modules/settings/setting.model';
 import { SettingHistoryModel } from '@/modules/settings/settingHistory.model';
 import { AdUnitModel } from '@/modules/sites/adUnit.model';
 import { SiteModel } from '@/modules/sites/site.model';
+import { SocialFakeObjectModel } from '@/modules/social/providers/fakeChannel.model';
+import { SocialAccountModel } from '@/modules/social/socialAccount.model';
+import { SocialConnectionModel } from '@/modules/social/socialConnection.model';
+import { SocialStatsDailyModel } from '@/modules/social/socialStatsDaily.model';
 import { StatsDailyModel } from '@/modules/stats/statsDaily.model';
 import { ReportScheduleModel } from '@/modules/reports/reportSchedule.model';
 import { ReportViewModel } from '@/modules/reports/reportView.model';
@@ -112,4 +116,8 @@ export const ALL_MODELS: readonly Model<never>[] = [
   ContactMessageModel,
   AiUsageModel,
   AiReviewOutcomeModel,
+  SocialConnectionModel,
+  SocialAccountModel,
+  SocialStatsDailyModel,
+  SocialFakeObjectModel,
 ] as unknown as readonly Model<never>[];

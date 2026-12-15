@@ -29,6 +29,7 @@ import { adminRefundsRouter, advertiserRefundsRouter } from '@/modules/refunds/r
 import { reportLinksRouter, reportsRouter } from '@/modules/reports/reports.routes';
 import { publicSellersRouter } from '@/modules/sellers/sellers.routes';
 import { adminSettingsRouter, publicRouter } from '@/modules/settings/settings.routes';
+import { adminSocialRouter, advertiserSocialRouter } from '@/modules/social/social.routes';
 import { publisherAppsRouter } from '@/modules/sites/app.routes';
 import {
   adminSitesRouter,
@@ -78,10 +79,12 @@ export function createApiRouter({
   router.use('/advertiser/conversions', advertiserConversionsRouter);
   router.use('/advertiser/experiments', advertiserExperimentsRouter);
   router.use('/advertiser/ai', advertiserAiRouter);
+  router.use('/advertiser/social', advertiserSocialRouter);
   router.use('/admin/campaigns', adminCampaignsRouter);
   router.use('/admin/ads', adminAdsRouter);
   router.use('/admin/settings', adminSettingsRouter);
   router.use('/admin/ai', adminAiRouter);
+  router.use('/admin/social', adminSocialRouter);
   router.use('/admin/sites', adminSitesRouter);
   router.use('/admin/categories', adminCategoriesRouter);
   router.use('/admin/contact-messages', adminContactRouter);

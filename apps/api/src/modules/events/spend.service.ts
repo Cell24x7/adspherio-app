@@ -12,6 +12,7 @@
 import {
   CampaignStatus,
   MICROS_PER_PAISE,
+  SOCIAL_CHANNELS,
   formatINR,
   istDayKey,
   istMonthKey,
@@ -22,6 +23,7 @@ import {
 import type { ClientSession } from 'mongoose';
 import { Types, trusted } from 'mongoose';
 
+import { env } from '@/config/env';
 import { logger } from '@/lib/logger';
 import { SYSTEM_CONTEXT } from '@/lib/requestContext';
 import { PublisherProfileModel } from '@/modules/accounts/publisherProfile.model';
@@ -328,6 +330,8 @@ export async function resumeAfterTopup(advertiserId: string, now = new Date()): 
   const paused = await CampaignModel.find({
     advertiserId: id,
     status: CampaignStatus.PausedInsufficientFunds,
+    // Social campaigns need their whole daily budget covered (plan 17 S9): resumed below.
+    channel: trusted({ $nin: SOCIAL_CHANNELS }),
   })
     .select('_id status schedule')
     .lean();
@@ -352,6 +356,10 @@ export async function resumeAfterTopup(advertiserId: string, now = new Date()): 
 export async function onWalletChanged(advertiserId: string, now = new Date()): Promise<void> {
   try {
     await resumeAfterTopup(advertiserId, now);
+    if (env.SOCIAL_ADS_ENABLED) {
+      const { resumeSocialAfterTopup } = await import('@/modules/social/social.wallet');
+      await resumeSocialAfterTopup(advertiserId, now);
+    }
     await afterSpend(advertiserId, now);
   } catch (error) {
     logger.error({ err: error, advertiserId }, 'wallet change follow-up failed');

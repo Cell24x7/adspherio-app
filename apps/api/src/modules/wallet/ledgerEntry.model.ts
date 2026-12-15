@@ -9,6 +9,8 @@ export const LEDGER_REFERENCE_TYPES = [
   'ivt_reversal',
   'refund',
   'adjustment',
+  /** Instagram, Facebook or Google spend and its service fee (plan 17 S9); id = the campaign. */
+  'social_spend',
 ] as const;
 
 /**

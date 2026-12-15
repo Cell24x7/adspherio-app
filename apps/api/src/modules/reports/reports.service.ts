@@ -228,6 +228,50 @@ const viaCampaign = (
   },
 ];
 
+/**
+ * "All channels" (M15, plan 17 S11): the `channel` grouping of advertisers and admins adds the
+ * Instagram, Facebook and Google rows of `socialStatsDaily` to the websites and apps rows, so
+ * the totals are Adspherio plus every social channel. Spend is what the wallet paid (channel
+ * spend + service fee); the channel's own spend sits in `publisherRevenueMicros` (paid out, like a
+ * publisher's share), so an admin's platform revenue on those rows is the service fee. Social
+ * impressions count as viewable (the channels only report delivered impressions).
+ */
+function withSocialChannels(
+  query: ReportQueryInput,
+  scope: ReportScope,
+  match: Record<string, unknown>,
+): PipelineStage[] {
+  if (query.groupBy !== 'channel' || scope.role === 'publisher') return [];
+  // Filters social rows cannot have: no social row matches them.
+  if (query.siteId || query.adId || query.unitId || query.publisherId || query.goalId) return [];
+  const socialMatch: Record<string, unknown> = { date: match.date };
+  for (const key of ['advertiserId', 'campaignId'] as const)
+    if (match[key]) socialMatch[key] = match[key];
+  const zero = Object.fromEntries(SUMMED.map((field) => [field, { $sum: 0 }]));
+  return [
+    {
+      $unionWith: {
+        coll: 'socialStatsDaily',
+        pipeline: [
+          { $match: socialMatch },
+          {
+            $group: {
+              ...zero,
+              _id: '$placement',
+              impressions: { $sum: '$impressions' },
+              viewableImpressions: { $sum: '$impressions' },
+              clicks: { $sum: '$clicks' },
+              spendMicros: { $sum: { $add: ['$spendMicros', '$feeMicros'] } },
+              publisherRevenueMicros: { $sum: '$spendMicros' },
+              conversions: { $sum: '$conversions' },
+            },
+          },
+        ],
+      },
+    },
+  ];
+}
+
 /** Pincode rows under the threshold become one "Other (small areas)" row (plan 12 C11). */
 const foldSmallPincodes = (sums: Record<string, unknown>): PipelineStage => ({
   $group: {
@@ -672,6 +716,7 @@ export async function runReport(
       : []),
     ...(query.groupBy === 'unitType' ? viaUnit(sums) : []),
     ...(query.groupBy === 'channel' ? viaSite(sums) : []),
+    ...withSocialChannels(query, scope, match),
     ...(query.groupBy === 'pincode' ? [foldSmallPincodes(sums)] : []),
     ...(await goalOverride(query, match)),
     {

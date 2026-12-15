@@ -1,6 +1,15 @@
 import {
   AdFormat,
+  AudienceGender,
+  CampaignChannel,
   CampaignStatus,
+  ChannelCampaignStatus,
+  ChannelReviewStatus,
+  GoogleCampaignType,
+  KeywordMatchType,
+  MetaCallToAction,
+  MetaObjective,
+  MetaPlacement,
   VideoPlacement,
   DeliveryPacing,
   DeviceType,
@@ -13,7 +22,7 @@ import {
 } from '@adspherio/shared';
 import { Schema, model, type InferSchemaType, type Types } from 'mongoose';
 
-import { geoPointSchema, microsField, paiseField, statusChangeSchema } from '@/db/fields';
+import { bpsField, geoPointSchema, microsField, paiseField, statusChangeSchema } from '@/db/fields';
 
 import { publishOnWrite } from '@/modules/serving/changes';
 
@@ -44,6 +53,101 @@ const dayPartSchema = new Schema(
   { _id: false },
 );
 
+/** Meta fields of a social campaign (plan 17 S6). */
+const metaSettingsSchema = new Schema(
+  {
+    objective: { type: String, enum: Object.values(MetaObjective), required: true },
+    placements: { type: [{ type: String, enum: Object.values(MetaPlacement) }], default: [] },
+    ageMin: { type: Number, required: true, min: 13, max: 65 },
+    ageMax: { type: Number, required: true, min: 13, max: 65 },
+    genders: { type: [{ type: String, enum: Object.values(AudienceGender) }], default: [] },
+    primaryText: { type: String, required: true, maxlength: 500 },
+    headline: { type: String, required: true, maxlength: 100 },
+    callToAction: { type: String, enum: Object.values(MetaCallToAction), required: true },
+  },
+  { _id: false },
+);
+
+/** Google fields of a social campaign (plan 17 S6). */
+const googleSettingsSchema = new Schema(
+  {
+    campaignType: { type: String, enum: Object.values(GoogleCampaignType), required: true },
+    keywords: {
+      type: [
+        new Schema(
+          {
+            text: { type: String, required: true, maxlength: 80 },
+            matchType: { type: String, enum: Object.values(KeywordMatchType), required: true },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
+    headlines: { type: [{ type: String, maxlength: 30 }], default: [] },
+    descriptions: { type: [{ type: String, maxlength: 90 }], default: [] },
+    finalUrl: { type: String, maxlength: 2_048 },
+    genders: { type: [{ type: String, enum: Object.values(AudienceGender) }], default: [] },
+  },
+  { _id: false },
+);
+
+/**
+ * Instagram, Facebook and Google campaigns (M15, plan 17 S6–S9): the channel fields, the ids on
+ * the channel and the channel's own state. Missing on Adspherio campaigns.
+ */
+const socialSchema = new Schema(
+  {
+    meta: { type: metaSettingsSchema },
+    google: { type: googleSettingsSchema },
+    /** Service fee this campaign is charged, fixed when it is launched (S9). */
+    feeBps: bpsField(),
+    /** The advertiser's child ad account (S5), set at launch. */
+    accountId: { type: Schema.Types.ObjectId, ref: 'SocialAccount' },
+    /** Ids on the channel: Meta campaign / ad set / ads, Google campaign / ad group / ads. */
+    externalIds: {
+      type: new Schema(
+        {
+          accountId: { type: String, maxlength: 100 },
+          campaignId: { type: String, maxlength: 100 },
+          adSetId: { type: String, maxlength: 100 },
+          adIds: { type: [String], default: [] },
+          creativeIds: { type: [String], default: [] },
+        },
+        { _id: false },
+      ),
+    },
+    channelStatus: {
+      type: String,
+      enum: Object.values(ChannelCampaignStatus),
+      required: true,
+      default: ChannelCampaignStatus.NotLaunched,
+    },
+    /** What the channel may spend per day: the daily budget less the fee (last value pushed). */
+    channelDailyBudgetPaise: paiseField(),
+    review: {
+      type: new Schema(
+        {
+          status: { type: String, enum: Object.values(ChannelReviewStatus), required: true },
+          reason: { type: String, maxlength: 500 },
+          at: { type: Date },
+        },
+        { _id: false },
+      ),
+      required: true,
+      default: () => ({ status: ChannelReviewStatus.NotSubmitted }),
+    },
+    /** A change could not be pushed yet; the 15-minute sync retries it (S8). */
+    pendingPush: { type: Boolean, required: true, default: false },
+    /** Short reason of the last failed push (never a token or a response body). */
+    lastPushError: { type: String, maxlength: 300 },
+    lastPushAt: { type: Date },
+    lastSyncAt: { type: Date },
+    launchedAt: { type: Date },
+  },
+  { _id: false },
+);
+
 /**
  * Advertiser campaign (CMP-01, CMP-02). Budgets and the bid are in paise. The bid is per pricing
  * unit: per 1,000 impressions (CPM), per click (CPC) or per view (CPV). `spentPaise` is a cache;
@@ -54,6 +158,17 @@ const campaignSchema = new Schema(
   {
     advertiserId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     name: { type: String, required: true, trim: true, maxlength: 120 },
+    /**
+     * Where it runs (M15, plan 17 S6): `adspherio` (our ad server), `meta` or `google`. Social
+     * campaigns are never in the serving snapshot; they have no bid.
+     */
+    channel: {
+      type: String,
+      enum: Object.values(CampaignChannel),
+      required: true,
+      default: CampaignChannel.Adspherio,
+    },
+    social: { type: socialSchema },
     format: { type: String, enum: Object.values(AdFormat), required: true },
     pricingModel: { type: String, enum: Object.values(PricingModel), required: true },
     bidPaise: paiseField({ min: 1 }),
@@ -179,6 +294,8 @@ campaignSchema.index({ advertiserId: 1, createdAt: -1 });
 // Ad server loads the serving set; the scheduler finds campaigns to start or end.
 campaignSchema.index({ status: 1, 'schedule.startAt': 1 });
 campaignSchema.index({ status: 1, 'schedule.endAt': 1 });
+// Social jobs (plan 17 S8, S9): launched campaigns of a channel by status.
+campaignSchema.index({ channel: 1, status: 1 });
 
 export type Campaign = InferSchemaType<typeof campaignSchema> & { _id: Types.ObjectId };
 // Serving snapshot rebuilds on every write (SRV-03).

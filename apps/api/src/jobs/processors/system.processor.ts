@@ -139,6 +139,24 @@ export async function processSystemJob(
       logger.info({ jobId: job.id, ...counts }, 'experiments checked');
       return { ok: true };
     }
+    case SYSTEM_JOB.socialSync: {
+      systemJobSchemas[SYSTEM_JOB.socialSync].parse(job.data);
+      const { runSocialJob } = await import('@/modules/social/social.jobs');
+      await runSocialJob('sync');
+      return { ok: true };
+    }
+    case SYSTEM_JOB.socialSpend: {
+      systemJobSchemas[SYSTEM_JOB.socialSpend].parse(job.data);
+      const { runSocialJob } = await import('@/modules/social/social.jobs');
+      await runSocialJob('spend');
+      return { ok: true };
+    }
+    case SYSTEM_JOB.socialTokens: {
+      systemJobSchemas[SYSTEM_JOB.socialTokens].parse(job.data);
+      const { runSocialJob } = await import('@/modules/social/social.jobs');
+      await runSocialJob('tokens');
+      return { ok: true };
+    }
     default:
       // Retrying cannot fix an unknown job name.
       throw new UnrecoverableError(`unknown system job "${job.name}"`);

@@ -7,6 +7,7 @@ import {
   AccountStatus,
   AdStatus,
   CampaignStatus,
+  SOCIAL_CHANNELS,
   DEFAULT_VIDEO_PLACEMENTS,
   ExperimentStatus,
   InventoryChannel,
@@ -378,6 +379,8 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
     CampaignModel.find({
       status: CampaignStatus.Active,
       advertiserId: trusted({ $in: advertisers }),
+      // Instagram, Facebook and Google campaigns run on their channel, never here (plan 17 S6).
+      channel: trusted({ $nin: SOCIAL_CHANNELS }),
     }).lean(),
     CategoryModel.find({ sensitive: true }).select('slug').lean(),
     BlocklistModel.find({

@@ -1,4 +1,5 @@
 /** Home dashboard answers (plan 09 R9): one request per home page. Money in paise. */
+import type { ChannelStats } from './social';
 
 export interface DashboardPoint {
   date: string;
@@ -39,6 +40,11 @@ export interface AdvertiserDashboard {
   }[];
   adsInReview: number;
   alerts: DashboardAlert[];
+  /**
+   * One card per channel for the last 30 days (M15, plan 17 S11): Adspherio, Instagram,
+   * Facebook, Google. Null while Instagram, Facebook and Google ads are switched off.
+   */
+  channels?: ChannelStats | null;
   lastUpdated: string | null;
 }
 

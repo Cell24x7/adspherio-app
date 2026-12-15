@@ -1044,6 +1044,83 @@ export const NOTIFICATION_TYPES = {
       },
     }),
   }),
+  // Instagram, Facebook and Google ads (M15, plan 17 S7, S8, S9).
+  'campaigns.social_review_rejected': define<{
+    campaignName: string;
+    campaignId: string;
+    channel: string;
+    reason: string;
+  }>({
+    label: 'Instagram, Facebook or Google did not approve an ad',
+    category: 'campaigns',
+    emailRequired: true,
+    audience: ['advertiser'],
+    build: (data) => ({
+      title: `${data.channel} did not approve ${data.campaignName}`,
+      body: data.reason,
+      link: `/advertiser/campaigns/${data.campaignId}`,
+      level: 'error',
+      email: {
+        paragraphs: [
+          `${data.channel} reviewed the ads of "${data.campaignName}" and did not approve them, so they cannot run there.`,
+          `${data.channel}'s own ad policies apply on top of ours: an ad we approved can still be refused there.`,
+        ],
+        details: [{ label: 'Reason', value: data.reason }],
+        ctaLabel: 'Open the campaign',
+      },
+    }),
+  }),
+  'campaigns.social_paused': define<{
+    campaignName: string;
+    campaignId: string;
+    channel: string;
+    why: 'wallet' | 'channel' | 'removed';
+  }>({
+    label: 'Instagram, Facebook or Google campaign paused',
+    category: 'campaigns',
+    emailRequired: true,
+    audience: ['advertiser'],
+    build: (data) => {
+      const text = {
+        wallet: `Your wallet does not cover today's budget, so ${data.campaignName} is paused on ${data.channel}. Add funds to restart it.`,
+        channel: `${data.campaignName} was paused on ${data.channel} itself, so it is paused here too.`,
+        removed: `${data.campaignName} was removed on ${data.channel}, so it is stopped here too.`,
+      }[data.why];
+      return {
+        title:
+          data.why === 'removed'
+            ? `${data.campaignName} was stopped`
+            : `${data.campaignName} is paused`,
+        body: text,
+        link:
+          data.why === 'wallet' ? '/advertiser/wallet' : `/advertiser/campaigns/${data.campaignId}`,
+        level: 'warning',
+        email: {
+          paragraphs: [text],
+          ctaLabel: data.why === 'wallet' ? 'Add funds' : 'Open the campaign',
+        },
+      };
+    },
+  }),
+  'admin.social_connection_problem': define<{ channel: string; problem: string }>({
+    label: 'Instagram, Facebook or Google connection problem',
+    category: 'account',
+    emailRequired: true,
+    audience: ['admin'],
+    build: (data) => ({
+      title: `${data.channel}: connection problem`,
+      body: data.problem,
+      link: '/admin/social',
+      level: 'error',
+      email: {
+        paragraphs: [
+          `Adspherio's ${data.channel} connection needs attention: ${data.problem}`,
+          'Until it is fixed, social campaigns cannot be changed or charged on that channel.',
+        ],
+        ctaLabel: 'Open the connection page',
+      },
+    }),
+  }),
   // A/B tests (ABT-03, plan 13 D5, D11).
   'experiment.winner_found': define<{
     experimentName: string;

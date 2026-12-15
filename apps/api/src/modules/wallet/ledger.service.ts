@@ -13,7 +13,11 @@ import mongoose, { Types, trusted, type ClientSession } from 'mongoose';
 import { AppError } from '@/lib/errors';
 import { ErrorCode } from '@adspherio/shared';
 
-import { LedgerEntryModel, type LedgerEntry } from './ledgerEntry.model';
+import {
+  LedgerEntryModel,
+  type LEDGER_REFERENCE_TYPES,
+  type LedgerEntry,
+} from './ledgerEntry.model';
 import { WalletModel, type Wallet } from './wallet.model';
 
 export type Bucket = 'paid' | 'promo' | 'held';
@@ -26,7 +30,7 @@ export interface LedgerLine {
   idempotencyKey: string;
   description: string;
   reference?: {
-    type: 'payment_order' | 'spend_batch' | 'ivt_reversal' | 'refund' | 'adjustment';
+    type: (typeof LEDGER_REFERENCE_TYPES)[number];
     id: Types.ObjectId;
   };
   createdBy?: Types.ObjectId | string;
@@ -196,7 +200,8 @@ export interface SpendResult extends PostResult {
 
 /**
  * Takes ad spend from the wallet (WAL-05 / TRK-03 call this): promo credit first, then paid credit
- * that is not held. Never more than the available balance.
+ * that is not held. Never more than the available balance. `type` is `spend_debit` unless given
+ * (Instagram, Facebook and Google spend and its service fee have their own types, plan 17 S9).
  */
 export async function spendFromWallet(
   advertiserId: Types.ObjectId | string,
@@ -205,6 +210,7 @@ export async function spendFromWallet(
     idempotencyKey: string;
     description: string;
     reference?: LedgerLine['reference'];
+    type?: LedgerEntryType;
   },
   options: { session?: ClientSession } = {},
 ): Promise<SpendResult> {
@@ -230,7 +236,7 @@ export async function spendFromWallet(
     const fromPaid = Math.min(wallet.paidPaise - wallet.heldPaise, input.amountPaise - fromPromo);
     const lines: LedgerLine[] = [];
     const base = {
-      type: LedgerEntryType.SpendDebit,
+      type: input.type ?? LedgerEntryType.SpendDebit,
       description: input.description,
       ...(input.reference ? { reference: input.reference } : {}),
     };

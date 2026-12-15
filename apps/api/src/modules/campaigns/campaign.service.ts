@@ -38,6 +38,7 @@ import {
 import { Types, trusted, type Model, type QueryFilter } from 'mongoose';
 import type { z } from 'zod';
 
+import { env } from '@/config/env';
 import { badRequest, conflict, notFound } from '@/lib/errors';
 import type { RequestContext } from '@/lib/requestContext';
 import { AdModel } from '@/modules/ads/ad.model';
@@ -51,6 +52,7 @@ import { notify, notifyAdmins } from '@/modules/notifications/notification.servi
 import { getSettings } from '@/modules/settings/settings.service';
 import { SiteModel } from '@/modules/sites/site.model';
 import { UserModel } from '@/modules/users/user.model';
+import { channelOf, isSocialCampaign, toSocialCampaignInfo } from '@/modules/social/social.info';
 
 import { StatsDailyModel } from '@/modules/stats/statsDaily.model';
 import { CampaignModel, type Campaign } from './campaign.model';
@@ -138,6 +140,8 @@ export function toCampaignInfo(
   return {
     id: campaign._id.toString(),
     name: campaign.name,
+    channel: channelOf(campaign),
+    social: toSocialCampaignInfo(campaign),
     format: campaign.format,
     pricingModel: campaign.pricingModel,
     bidPaise: campaign.bidPaise ?? null,
@@ -526,6 +530,11 @@ interface MoveOptions {
   set?: Record<string, unknown>;
   unset?: Record<string, 1>;
   now?: Date;
+  /**
+   * The change came from the channel itself (plan 17 S8: the channel's state wins), so it is not
+   * pushed back to Meta or Google.
+   */
+  fromChannel?: boolean;
 }
 
 /** Moves a campaign to `to` if nobody changed its status meanwhile. Returns false on a race. */
@@ -568,6 +577,11 @@ export async function moveCampaign(
       ctx,
       now,
     );
+  // Instagram, Facebook and Google (plan 17 S8): every status change is pushed at once.
+  if (moved && env.SOCIAL_ADS_ENABLED && !options.fromChannel) {
+    const { onCampaignMoved } = await import('@/modules/social/social.push');
+    await onCampaignMoved(campaign._id, to, ctx, now);
+  }
   return moved;
 }
 
@@ -657,7 +671,10 @@ export async function updateCampaign(
   const submitted = isSubmitted(campaign.status);
   const set: Record<string, unknown> = {};
 
-  if (input.basics) {
+  if (input.basics && isSocialCampaign(campaign)) {
+    // Social campaigns have no bid and keep their format (plan 17 S6): only the name changes.
+    set.name = input.basics.name;
+  } else if (input.basics) {
     const basics = input.basics as CampaignBasics & { bidPaise: number };
     if (
       submitted &&
@@ -743,6 +760,11 @@ export async function updateCampaign(
         after: Object.fromEntries(changed.map((key) => [key, set[key]])),
       });
     }
+    // Plan 17 S8: name, budget, dates and targeting of a social campaign go to the channel at once.
+    if (isSocialCampaign(campaign) && env.SOCIAL_ADS_ENABLED) {
+      const { onCampaignEdited } = await import('@/modules/social/social.push');
+      await onCampaignEdited(campaign._id, ctx, now);
+    }
   }
   return toCampaignDetail(await loadCampaign(campaignId));
 }
@@ -781,18 +803,25 @@ export async function submitCampaign(
   const campaign = await ownCampaign(advertiserId, campaignId);
   if (campaign.status !== CampaignStatus.Draft)
     throw conflict('Only draft campaigns can be submitted');
+  const social = isSocialCampaign(campaign);
+  if (social) {
+    const { assertSocialSubmittable } = await import('@/modules/social/social.campaigns');
+    await assertSocialSubmittable(campaign);
+  }
 
   const errors: FieldError[] = [];
-  if (!campaign.bidPaise) errors.push({ path: 'basics.bidPaise', message: 'Enter a bid' });
+  if (!social && !campaign.bidPaise)
+    errors.push({ path: 'basics.bidPaise', message: 'Enter a bid' });
   if (!campaign.totalBudgetPaise || !campaign.dailyBudgetPaise || !campaign.schedule.startAt)
     errors.push({ path: 'budget', message: 'Set the budget and start date' });
   if (errors.length > 0) throw badRequest('The campaign is not complete', errors);
 
-  await assertBid({
-    format: campaign.format,
-    pricingModel: campaign.pricingModel,
-    bidPaise: campaign.bidPaise!,
-  });
+  if (!social)
+    await assertBid({
+      format: campaign.format,
+      pricingModel: campaign.pricingModel,
+      bidPaise: campaign.bidPaise!,
+    });
   await assertBudget(
     {
       totalBudgetPaise: campaign.totalBudgetPaise!,
@@ -820,6 +849,9 @@ export async function submitCampaign(
   await assertTargeting(campaignTargetingSchema.parse(info.targeting));
 
   const ads = await AdModel.find({ campaignId: campaign._id, status: AdStatus.Draft }).lean();
+  // A Google search campaign's ad is its text (plan 17 S7): our admins review it on the campaign.
+  const textOnly = social && campaign.social?.google?.campaignType === 'search';
+  if (textOnly) return submitSearchCampaign(campaign, advertiserId, ctx, now);
   if (ads.length === 0)
     throw badRequest('Add at least one ad', [{ path: 'ads', message: 'Add at least one ad' }]);
   for (const ad of ads) {
@@ -862,6 +894,33 @@ export async function submitCampaign(
   });
   await queueAiReviews(ads.map((ad) => ad._id));
   return toCampaignDetail(await loadCampaign(campaignId));
+}
+
+/** Sends a Google search campaign for our review of its text ad (plan 17 S7). */
+async function submitSearchCampaign(
+  campaign: CampaignDoc,
+  advertiserId: string,
+  ctx: RequestContext,
+  now: Date,
+): Promise<CampaignDetail> {
+  const moved = await moveCampaign(campaign, CampaignStatus.PendingReview, ctx, {
+    now,
+    set: { submittedAt: now, wizardStep: 'review' },
+  });
+  if (!moved) throw conflict('The campaign changed meanwhile. Reload and try again.');
+  await audit(ctx, {
+    action: 'campaign.submit',
+    targetType: 'campaign',
+    targetId: campaign._id,
+    before: { status: campaign.status },
+    after: { status: CampaignStatus.PendingReview, ads: 0, channel: campaign.channel },
+  });
+  const advertiser = await UserModel.findById(advertiserId).select('name').lean();
+  await notifyAdmins('admin.ad_review_needed', {
+    count: 1,
+    advertiser: advertiser?.name ?? 'An advertiser',
+  });
+  return toCampaignDetail(await loadCampaign(campaign._id.toString()));
 }
 
 const PAUSABLE: CampaignStatus[] = [
@@ -973,6 +1032,11 @@ export async function duplicateCampaign(
 ): Promise<CampaignInfo> {
   const source = await ownCampaign(advertiserId, campaignId);
   await assertNativeAllowed(source.format, 'format');
+  if (isSocialCampaign(source)) {
+    const { socialActive } = await import('@/modules/social/social.switch');
+    if (!(await socialActive()))
+      throw conflict('Instagram, Facebook and Google campaigns are not available right now');
+  }
   const startAt =
     source.schedule.startAt && source.schedule.startAt > now ? source.schedule.startAt : undefined;
   const endAt =
@@ -980,6 +1044,16 @@ export async function duplicateCampaign(
   const copy = await CampaignModel.create({
     advertiserId: source.advertiserId,
     name: `Copy of ${source.name}`.slice(0, 120),
+    // A social copy keeps its channel fields, never the channel ids or state (plan 17 S6).
+    channel: channelOf(source),
+    ...(isSocialCampaign(source) && source.social
+      ? {
+          social: {
+            ...(source.social.meta ? { meta: source.social.meta } : {}),
+            ...(source.social.google ? { google: source.social.google } : {}),
+          },
+        }
+      : {}),
     format: source.format,
     pricingModel: source.pricingModel,
     bidPaise: source.bidPaise,

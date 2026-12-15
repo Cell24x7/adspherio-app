@@ -150,6 +150,25 @@ const baseSchema = z.object({
     .regex(/^[a-z0-9.-]{3,80}$/, 'must be a model id such as claude-opus-5-5')
     .default('claude-opus-5-5'),
 
+  // M15 (plan 17 S2, S3): Instagram, Facebook and Google ads. Off by default; the business
+  // setting `socialAdsEnabled` must be on too. `fake` (the default) never calls Meta or Google;
+  // `live` uses the real APIs with the credentials below (only ever read here, never logged).
+  SOCIAL_ADS_ENABLED: booleanString.default(false),
+  SOCIAL_PROVIDER_MODE: z.enum(['fake', 'live']).default('fake'),
+  META_APP_ID: z
+    .string()
+    .regex(/^\d{5,30}$/, 'must be the numeric Meta app id')
+    .optional(),
+  META_APP_SECRET: z.string().min(16).optional(),
+  GOOGLE_ADS_CLIENT_ID: z.string().min(10).optional(),
+  GOOGLE_ADS_CLIENT_SECRET: z.string().min(10).optional(),
+  GOOGLE_ADS_DEVELOPER_TOKEN: z.string().min(10).optional(),
+  /** Adspherio's Google Ads manager (MCC) customer id, 10 digits without dashes. */
+  GOOGLE_ADS_LOGIN_CUSTOMER_ID: z
+    .string()
+    .regex(/^\d{10}$/, 'must be 10 digits without dashes')
+    .optional(),
+
   // DB-03: first super admin (only read by `db:seed:admin`; leave empty to be asked)
   SEED_ADMIN_EMAIL: z.email().optional(),
   SEED_ADMIN_PASSWORD: z.string().min(8).optional(),
@@ -245,6 +264,17 @@ export const envSchema = baseSchema.superRefine((value, ctx) => {
       code: 'custom',
       path: ['AD_TOKEN_SECRET'],
       message: 'must be different from the other secrets',
+    });
+  }
+  if (
+    value.SOCIAL_ADS_ENABLED &&
+    value.SOCIAL_PROVIDER_MODE === 'fake' &&
+    value.APP_ENV === 'production'
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['SOCIAL_PROVIDER_MODE'],
+      message: 'must be live when SOCIAL_ADS_ENABLED=true and APP_ENV=production',
     });
   }
   if (value.JWT_ACCESS_SECRET === value.DATA_ENCRYPTION_KEY) {

@@ -83,6 +83,10 @@ describe('NTF-03: every notification type is sent from somewhere', () => {
       'payouts.earnings_released',
       'payouts.paid',
       'admin.payouts_ready',
+      // Instagram, Facebook and Google ads (plan 17 S4, S7, S8, S9).
+      'campaigns.social_review_rejected',
+      'campaigns.social_paused',
+      'admin.social_connection_problem',
     ];
     for (const type of required) expect(Object.keys(NOTIFICATION_TYPES)).toContain(type);
   });

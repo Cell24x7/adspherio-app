@@ -11,6 +11,10 @@ export const LedgerEntryType = {
   RefundDebit: 'refund_debit',
   AdjustmentCredit: 'adjustment_credit',
   AdjustmentDebit: 'adjustment_debit',
+  /** Instagram, Facebook or Google spend charged from the wallet (M15, plan 17 S9). */
+  ChannelSpendDebit: 'channel_spend_debit',
+  /** Adspherio's service fee on that spend (`socialServiceFeeBps`, plan 17 S9). */
+  ServiceFeeDebit: 'service_fee_debit',
 } as const;
 export type LedgerEntryType = (typeof LedgerEntryType)[keyof typeof LedgerEntryType];
 export const LedgerEntryTypeSchema = z.enum(LedgerEntryType);

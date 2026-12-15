@@ -127,6 +127,17 @@ export const businessSettingsSchema = z
      * note. 0 = none.
      */
     aiDailyReviewsPerAccount: count(0, 10_000).default(20),
+    /**
+     * Instagram, Facebook and Google ads (M15, plan 17 S2). Works only while the API's
+     * `SOCIAL_ADS_ENABLED` is also on. Off: advertisers' social routes answer 404 and the social
+     * jobs do nothing; admins see the setup page only. Social campaigns already made stay.
+     */
+    socialAdsEnabled: z.boolean().default(false),
+    /**
+     * Adspherio's service fee on Instagram, Facebook and Google spend (plan 17 S9), charged from
+     * the wallet with the spend: 1,500 = 15%. A campaign keeps the fee it was launched with.
+     */
+    socialServiceFeeBps: bps.default(1_500),
   })
   .refine((value) => value.maxTopupPaise >= value.minTopupPaise, {
     path: ['maxTopupPaise'],

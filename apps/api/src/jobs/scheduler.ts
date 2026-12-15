@@ -98,6 +98,28 @@ export const SCHEDULES = [
     jobName: SYSTEM_JOB.experimentsCheck,
     data: {},
   },
+  // Instagram, Facebook and Google (plan 17). Each does nothing while the feature is off (S2).
+  {
+    id: SYSTEM_JOB.socialSync,
+    queue: QUEUE.system,
+    pattern: '*/15 * * * *', // every 15 minutes
+    jobName: SYSTEM_JOB.socialSync,
+    data: {},
+  },
+  {
+    id: SYSTEM_JOB.socialSpend,
+    queue: QUEUE.system,
+    pattern: '10 * * * *', // hourly, at :10
+    jobName: SYSTEM_JOB.socialSpend,
+    data: {},
+  },
+  {
+    id: SYSTEM_JOB.socialTokens,
+    queue: QUEUE.system,
+    pattern: '40 * * * *', // hourly, at :40
+    jobName: SYSTEM_JOB.socialTokens,
+    data: {},
+  },
   {
     id: SYSTEM_JOB.reportsSchedules,
     queue: QUEUE.system,

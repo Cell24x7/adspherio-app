@@ -18,6 +18,7 @@ import {
   startOfIstMonth,
   type AdminDashboard,
   type AdvertiserDashboard,
+  type ChannelStats,
   type DashboardAlert,
   type DashboardPoint,
   type PublisherDashboard,
@@ -187,8 +188,17 @@ export async function advertiserDashboard(
     activeCampaigns,
     adsInReview,
     alerts,
+    channels: await channelCards(userId, now),
     lastUpdated: await updated(),
   };
+}
+
+/** One card per channel for the last 30 days (plan 17 S11); null while social ads are off. */
+async function channelCards(userId: string, now: Date): Promise<ChannelStats | null> {
+  const { socialActive } = await import('@/modules/social/social.switch');
+  if (!(await socialActive())) return null;
+  const { channelStats } = await import('@/modules/social/social.stats');
+  return channelStats(userId, istDayKey(new Date(now.getTime() - 29 * DAY)), istDayKey(now));
 }
 
 // --- PUB-06 ---------------------------------------------------------------------------------

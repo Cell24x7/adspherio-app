@@ -21,6 +21,7 @@ import { experiments } from '@/migrations/20261212-002-experiments';
 import { partialEventIndexes } from '@/migrations/20261212-003-partial-event-indexes';
 import { interests } from '@/migrations/20261213-001-interests';
 import { nativeCssRecheck } from '@/migrations/20261213-002-native-css-recheck';
+import { socialAds } from '@/migrations/20261215-001-social-ads';
 import { AdModel } from '@/modules/ads/ad.model';
 import { AuditLogModel } from '@/modules/audit/auditLog.model';
 import { CampaignModel } from '@/modules/campaigns/campaign.model';
@@ -313,6 +314,29 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
     await units.deleteMany({ _id: { $in: [kept, removed, plain].map((r) => r.insertedId) } });
   });
 
+  it('marks every campaign saved before M15 as an Adspherio campaign (plan 17 S6)', async () => {
+    const campaigns = db().collection('campaigns');
+    const [old, meta] = await Promise.all([
+      campaigns.insertOne({ name: 'mig-social-old', status: 'active' }),
+      campaigns.insertOne({ name: 'mig-social-meta', status: 'draft', channel: 'meta' }),
+    ]);
+    const context = {
+      db: db(),
+      client: mongoose.connection.getClient(),
+      session: mongoose.connection.getClient().startSession(),
+    };
+    await socialAds.up(context);
+    await socialAds.up(context);
+    const channel = async (id: unknown) =>
+      ((await campaigns.findOne({ _id: id as never })) as { channel?: string } | null)?.channel;
+    expect(await channel(old.insertedId)).toBe('adspherio');
+    expect(await channel(meta.insertedId)).toBe('meta');
+    expect(
+      (await CampaignModel.diffIndexes()).toCreate.map((index) => JSON.stringify(index)),
+    ).toEqual([]);
+    await campaigns.deleteMany({ _id: { $in: [old.insertedId, meta.insertedId] } });
+  });
+
   it('the lock stops a parallel run, and a crashed lock is reported', async () => {
     await db()
       .collection('migrationLocks')
@@ -322,7 +346,8 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
   });
 
   it('down rolls back the last migration, and up runs it again', async () => {
-    expect(await createMigrator().down(8)).toEqual([
+    expect(await createMigrator().down(9)).toEqual([
+      '20261215-001-social-ads',
       '20261214-001-apps',
       '20261213-002-native-css-recheck',
       '20261213-001-interests',
@@ -342,6 +367,7 @@ describe('migrate up on an empty database (DB-03)', { timeout: 60_000 }, () => {
       '20261213-001-interests',
       '20261213-002-native-css-recheck',
       '20261214-001-apps',
+      '20261215-001-social-ads',
     ]);
     expect(await GeoCountryModel.countDocuments()).toBe(249);
   });

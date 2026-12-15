@@ -66,6 +66,12 @@ export const SYSTEM_JOB = {
   payoutsDay: 'payouts.day',
   /** Hourly: A/B test winners, the 24-hour rule and the 30-day limit (ABT-03). */
   experimentsCheck: 'experiments.check',
+  /** Every 15 minutes: pending pushes, then status and reviews from Meta and Google (plan 17 S8). */
+  socialSync: 'social.sync',
+  /** Hourly: Meta and Google spend into the stats and the wallets, with the fee (plan 17 S9). */
+  socialSpend: 'social.spend',
+  /** Hourly: renew the Meta and Google tokens that are due (plan 17 S4). */
+  socialTokens: 'social.tokens',
 } as const;
 export type SystemJobName = (typeof SYSTEM_JOB)[keyof typeof SYSTEM_JOB];
 
@@ -89,6 +95,9 @@ export const systemJobSchemas = {
   [SYSTEM_JOB.payoutsDay]: z.strictObject({}),
   [SYSTEM_JOB.reportsSchedules]: z.strictObject({}),
   [SYSTEM_JOB.experimentsCheck]: z.strictObject({}),
+  [SYSTEM_JOB.socialSync]: z.strictObject({}),
+  [SYSTEM_JOB.socialSpend]: z.strictObject({}),
+  [SYSTEM_JOB.socialTokens]: z.strictObject({}),
   [SYSTEM_JOB.reportsScheduleSend]: z.strictObject({
     scheduleId: objectIdSchema,
     day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),

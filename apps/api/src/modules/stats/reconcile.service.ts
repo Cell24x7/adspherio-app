@@ -5,6 +5,7 @@
  * 2. wallet charges = publisher earnings + platform commission (gross revenue of that day's
  *    events against the billed event micros of that day)
  * 3. captured payments = top-up credits in the ledger
+ * 4. Instagram, Facebook and Google spend against the channels and the wallets (plan 17 S10)
  * The result is stored; a mismatch notifies the admins.
  */
 import { LedgerEntryType, MICROS_PER_PAISE, istDayKey, startOfIstDay } from '@adspherio/shared';
@@ -125,6 +126,8 @@ export async function reconcileDay(
       'micros',
     ),
     check('payments_vs_topup_credits', capturedPaise, creditedPaise, 0, 'paise'),
+    // Instagram, Facebook and Google (plan 17 S10); none while that feature is off.
+    ...(await (await import('@/modules/social/social.reconcile')).socialReconcileChecks(date)),
   ];
   const ok = checks.every((item) => item.ok);
   await ReconciliationModel.updateOne({ date }, { $set: { checks, ok } }, { upsert: true });
