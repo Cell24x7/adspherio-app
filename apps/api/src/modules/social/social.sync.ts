@@ -40,8 +40,9 @@ export interface SyncResult {
   errors: number;
 }
 
+/** Same instant to the second: Meta and Google keep end times in whole seconds. */
 const sameTime = (a: Date | null | undefined, b: Date | null | undefined) =>
-  (a?.getTime() ?? null) === (b?.getTime() ?? null);
+  (a ? Math.floor(a.getTime() / 1000) : null) === (b ? Math.floor(b.getTime() / 1000) : null);
 
 /** Groups launched campaigns by channel and account. */
 function byAccount(rows: SocialCampaignDoc[]) {

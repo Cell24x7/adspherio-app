@@ -1,0 +1,346 @@
+{
+  "_about": "Hand-written Graph / Marketing API v27.0 answers, shaped as documented on developers.facebook.com (2026-12-15). Ids, keys and tokens are fake.",
+  "oauthCode": {
+    "status": 200,
+    "body": { "access_token": "test-short-token", "token_type": "bearer", "expires_in": 5400 }
+  },
+  "oauthLongLived": {
+    "status": 200,
+    "body": { "access_token": "test-long-token", "token_type": "bearer", "expires_in": 5183944 }
+  },
+  "oauthSystemUser": {
+    "status": 200,
+    "body": { "access_token": "test-system-user-token", "token_type": "bearer" }
+  },
+  "debugToken": {
+    "status": 200,
+    "body": {
+      "data": {
+        "app_id": "100000000001",
+        "type": "USER",
+        "application": "Adspherio",
+        "expires_at": 1786000000,
+        "data_access_expires_at": 1793000000,
+        "is_valid": true,
+        "issued_at": 1781000000,
+        "scopes": ["ads_management", "ads_read", "business_management"],
+        "user_id": "100000000099"
+      }
+    }
+  },
+  "debugTokenNeverExpires": {
+    "status": 200,
+    "body": {
+      "data": {
+        "app_id": "100000000001",
+        "expires_at": 0,
+        "is_valid": true,
+        "scopes": ["ads_management", "ads_read", "business_management"],
+        "user_id": "100000000098"
+      }
+    }
+  },
+  "debugTokenOtherApp": {
+    "status": 200,
+    "body": { "data": { "app_id": "999999999999", "is_valid": true, "scopes": [] } }
+  },
+  "business": { "status": 200, "body": { "id": "200000000002", "name": "Adspherio Media" } },
+  "adAccountCreated": {
+    "status": 200,
+    "body": {
+      "id": "act_300000000003",
+      "account_id": "300000000003",
+      "business_id": "200000000002",
+      "end_advertiser_id": "NONE",
+      "media_agency_id": "400000000004",
+      "partner_id": "NONE"
+    }
+  },
+  "me": { "status": 200, "body": { "id": "100000000099" } },
+  "success": { "status": 200, "body": { "success": true } },
+  "imageUploaded": {
+    "status": 200,
+    "body": {
+      "images": {
+        "bytes": {
+          "hash": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+          "url": "https://scontent.example.invalid/temporary.jpg",
+          "name": "bytes"
+        }
+      }
+    }
+  },
+  "videoUploaded": { "status": 200, "body": { "id": "500000000005" } },
+  "videoPicture": {
+    "status": 200,
+    "body": { "id": "500000000005", "picture": "https://scontent.example.invalid/thumb.jpg" }
+  },
+  "videoProcessing": { "status": 200, "body": { "id": "500000000005" } },
+  "campaignCreated": { "status": 200, "body": { "id": "120200000000001" } },
+  "adSetCreated": { "status": 200, "body": { "id": "120200000000002" } },
+  "creativeCreated": { "status": 200, "body": { "id": "120200000000003" } },
+  "adCreated": { "status": 200, "body": { "id": "120200000000004" } },
+  "campaignRead": {
+    "status": 200,
+    "body": { "id": "120200000000001", "status": "ACTIVE", "effective_status": "ACTIVE" }
+  },
+  "campaignArchived": {
+    "status": 200,
+    "body": { "id": "120200000000011", "status": "ARCHIVED", "effective_status": "ARCHIVED" }
+  },
+  "adSetsRead": {
+    "status": 200,
+    "body": {
+      "data": [
+        {
+          "id": "120200000000002",
+          "daily_budget": "85000",
+          "end_time": "2027-01-31T23:59:59+0530"
+        }
+      ],
+      "paging": { "cursors": { "before": "QVFIUmJ", "after": "QVFIUmJ" } }
+    }
+  },
+  "adsApproved": {
+    "status": 200,
+    "body": {
+      "data": [{ "id": "120200000000004", "effective_status": "ACTIVE" }],
+      "paging": { "cursors": { "before": "QVFIUmA", "after": "QVFIUmA" } }
+    }
+  },
+  "adsDisapproved": {
+    "status": 200,
+    "body": {
+      "data": [
+        {
+          "id": "120200000000004",
+          "effective_status": "DISAPPROVED",
+          "ad_review_feedback": {
+            "global": { "Misleading claims": "Ads must not make misleading claims." }
+          }
+        }
+      ],
+      "paging": { "cursors": { "before": "QVFIUmA", "after": "QVFIUmA" } }
+    }
+  },
+  "adsPending": {
+    "status": 200,
+    "body": {
+      "data": [{ "id": "120200000000004", "effective_status": "PENDING_REVIEW" }],
+      "paging": { "cursors": { "before": "QVFIUmA", "after": "QVFIUmA" } }
+    }
+  },
+  "insightsPage1": {
+    "status": 200,
+    "headers": {
+      "x-business-use-case-usage": "{\"300000000003\":[{\"type\":\"ads_insights\",\"call_count\":12,\"total_cputime\":7,\"total_time\":9,\"estimated_time_to_regain_access\":0}]}"
+    },
+    "body": {
+      "data": [
+        {
+          "campaign_id": "120200000000001",
+          "publisher_platform": "instagram",
+          "spend": "5339.5",
+          "impressions": "361324",
+          "clicks": "4120",
+          "inline_link_clicks": "3801",
+          "conversions": [{ "action_type": "offsite_conversion.fb_pixel_lead", "value": "12" }],
+          "date_start": "2026-12-14",
+          "date_stop": "2026-12-14"
+        }
+      ],
+      "paging": {
+        "cursors": { "before": "MAZDZD", "after": "MQZDZD" },
+        "next": "https://graph.facebook.com/v27.0/act_300000000003/insights?after=MQZDZD"
+      }
+    }
+  },
+  "insightsPage2": {
+    "status": 200,
+    "body": {
+      "data": [
+        {
+          "campaign_id": "120200000000001",
+          "publisher_platform": "facebook",
+          "spend": "120.07",
+          "impressions": "9001",
+          "clicks": "88",
+          "inline_link_clicks": "80",
+          "date_start": "2026-12-14",
+          "date_stop": "2026-12-14"
+        },
+        {
+          "campaign_id": "120200000000001",
+          "publisher_platform": "audience_network",
+          "spend": "0.01",
+          "impressions": "3",
+          "clicks": "0",
+          "date_start": "2026-12-14",
+          "date_stop": "2026-12-14"
+        }
+      ],
+      "paging": { "cursors": { "before": "MgZDZD", "after": "MgZDZD" } }
+    }
+  },
+  "accountSpend": {
+    "status": 200,
+    "body": {
+      "data": [{ "spend": "5459.58", "date_start": "2026-12-14", "date_stop": "2026-12-14" }],
+      "paging": { "cursors": { "before": "MAZDZD", "after": "MAZDZD" } }
+    }
+  },
+  "searchRegion": {
+    "status": 200,
+    "body": {
+      "data": [
+        {
+          "key": "1734",
+          "name": "Maharashtra",
+          "type": "region",
+          "country_code": "IN",
+          "country_name": "India",
+          "supports_region": true,
+          "supports_city": true
+        }
+      ]
+    }
+  },
+  "searchCity": {
+    "status": 200,
+    "body": {
+      "data": [
+        {
+          "key": "1035921",
+          "name": "Pune",
+          "type": "city",
+          "country_code": "IN",
+          "country_name": "India",
+          "region": "Maharashtra",
+          "region_id": 1734,
+          "supports_region": true,
+          "supports_city": true
+        },
+        {
+          "key": "1035999",
+          "name": "Pune",
+          "type": "city",
+          "country_code": "IN",
+          "country_name": "India",
+          "region": "Goa",
+          "region_id": 1720,
+          "supports_region": true,
+          "supports_city": true
+        }
+      ]
+    }
+  },
+  "searchZip": {
+    "status": 200,
+    "body": {
+      "data": [
+        {
+          "key": "IN:411001",
+          "name": "411001",
+          "type": "zip",
+          "country_code": "IN",
+          "country_name": "India",
+          "region": "Maharashtra",
+          "region_id": 1734
+        }
+      ]
+    }
+  },
+  "searchLocale": {
+    "status": 200,
+    "body": { "data": [{ "key": 46, "name": "Hindi" }] }
+  },
+  "searchEmpty": { "status": 200, "body": { "data": [] } },
+  "errorRateLimit": {
+    "status": 400,
+    "headers": {
+      "x-business-use-case-usage": "{\"300000000003\":[{\"type\":\"ads_management\",\"call_count\":100,\"total_cputime\":34,\"total_time\":51,\"estimated_time_to_regain_access\":3}]}",
+      "x-ad-account-usage": "{\"acc_id_util_pct\":97,\"reset_time_duration\":120,\"ads_api_access_tier\":\"development_access\"}"
+    },
+    "body": {
+      "error": {
+        "message": "(#80004) There have been too many calls to this ad-account. Wait a bit and try again.",
+        "type": "OAuthException",
+        "code": 80004,
+        "error_subcode": 2446079,
+        "fbtrace_id": "AbCdEfGhIjK"
+      }
+    }
+  },
+  "errorUserRateLimit": {
+    "status": 400,
+    "body": {
+      "error": {
+        "message": "(#17) User request limit reached",
+        "type": "OAuthException",
+        "code": 17,
+        "error_subcode": 2446079,
+        "fbtrace_id": "AbCdEfGhIjL"
+      }
+    }
+  },
+  "errorTokenExpired": {
+    "status": 400,
+    "body": {
+      "error": {
+        "message": "Error validating access token: Session has expired.",
+        "type": "OAuthException",
+        "code": 190,
+        "error_subcode": 463,
+        "fbtrace_id": "AbCdEfGhIjM"
+      }
+    }
+  },
+  "errorInvalidParameter": {
+    "status": 400,
+    "body": {
+      "error": {
+        "message": "Invalid parameter",
+        "type": "OAuthException",
+        "code": 100,
+        "error_subcode": 1885183,
+        "error_user_title": "Ads creative post was created by an app that is in development mode",
+        "error_user_msg": "The app must be live to create ads.",
+        "fbtrace_id": "AbCdEfGhIjN"
+      }
+    }
+  },
+  "errorPermission": {
+    "status": 403,
+    "body": {
+      "error": {
+        "message": "(#200) Requires ads_management permission",
+        "type": "OAuthException",
+        "code": 200,
+        "fbtrace_id": "AbCdEfGhIjO"
+      }
+    }
+  },
+  "errorService": {
+    "status": 500,
+    "body": {
+      "error": {
+        "message": "An unexpected error has occurred. Please retry your request later.",
+        "type": "OAuthException",
+        "code": 2,
+        "fbtrace_id": "AbCdEfGhIjP"
+      }
+    }
+  },
+  "errorNotFound": {
+    "status": 404,
+    "body": {
+      "error": {
+        "message": "Unsupported get request. Object with ID '120200000000099' does not exist.",
+        "type": "GraphMethodException",
+        "code": 100,
+        "error_subcode": 33,
+        "fbtrace_id": "AbCdEfGhIjQ"
+      }
+    }
+  }
+}

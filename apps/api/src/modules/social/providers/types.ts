@@ -19,7 +19,7 @@ import type {
   SocialPlacementChannel,
 } from '@adspherio/shared';
 
-import type { GoogleCriterion, MetaTargetingSpec } from '../mapping';
+import type { CodedGeoRule, GoogleCriterion, MetaTargetingSpec, TargetResolver } from '../mapping';
 
 /** Why a channel call failed. Only `rate_limited` and `unavailable` are retried (S13). */
 export type ChannelErrorCode =
@@ -197,4 +197,17 @@ export interface ChannelProvider {
   ): Promise<ChannelInsightRow[]>;
   /** The account's whole spend of a day, as the channel bills it (reconciliation, S10). */
   readAccountSpend(ctx: CallContext, accountId: string, date: string): Promise<number>;
+  /**
+   * Live adapters only: looks up the channel's keys for our location codes and languages (Meta
+   * region/city/zip keys and locale ids; Google geo target and language constants), so the
+   * mapping can use them. Places the channel does not know resolve to null (listed as
+   * unmapped). The fake has none: it stores our own codes.
+   */
+  resolveTargets?(ctx: CallContext, accountId: string, input: TargetQuery): Promise<TargetResolver>;
+}
+
+/** What `resolveTargets` looks up: the campaign's coded location rules and its languages. */
+export interface TargetQuery {
+  locations: CodedGeoRule[];
+  languages: string[];
 }

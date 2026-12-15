@@ -11,6 +11,9 @@ const booleanString = z
   .enum(['true', 'false', '1', '0'])
   .transform((value) => value === 'true' || value === '1');
 
+/** A numeric Meta object id (business, page, Instagram account, pixel, …). */
+const numericId = z.string().regex(/^\d{5,30}$/, 'must be a numeric id');
+
 const baseSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   APP_ENV: z.enum(['local', 'test', 'staging', 'production']).default('local'),
@@ -160,9 +163,35 @@ const baseSchema = z.object({
     .regex(/^\d{5,30}$/, 'must be the numeric Meta app id')
     .optional(),
   META_APP_SECRET: z.string().min(16).optional(),
+  /** Graph / Marketing API version the Meta adapter is pinned to (plan 17 S3). */
+  META_API_VERSION: z
+    .string()
+    .regex(/^v\d{2}\.0$/, 'must look like v27.0')
+    .default('v27.0'),
+  /** Adspherio's Meta Business Manager (business portfolio) id: child ad accounts live under it. */
+  META_BUSINESS_ID: numericId.optional(),
+  /** Adspherio's Facebook Page: the identity of the ads (object_story_spec.page_id). */
+  META_PAGE_ID: numericId.optional(),
+  /** Adspherio's Instagram account for Instagram placements (creative instagram_user_id). */
+  META_INSTAGRAM_USER_ID: numericId.optional(),
+  /** Facebook Login for Business configuration id; without it the classic `scope` login is used. */
+  META_LOGIN_CONFIG_ID: numericId.optional(),
+  /** Meta pixel for the "leads" objective (OUTCOME_LEADS needs pixel_id + custom_event_type). */
+  META_PIXEL_ID: numericId.optional(),
+  /** Payment method id attached to new child ad accounts (funding_id); optional. */
+  META_FUNDING_ID: numericId.optional(),
   GOOGLE_ADS_CLIENT_ID: z.string().min(10).optional(),
   GOOGLE_ADS_CLIENT_SECRET: z.string().min(10).optional(),
+  /**
+   * Legacy: Google sunset developer tokens on 2026-09-09 (access now follows the Cloud project
+   * of the OAuth client). Sent as the `developer-token` header only when set; leave it empty.
+   */
   GOOGLE_ADS_DEVELOPER_TOKEN: z.string().min(10).optional(),
+  /** Google Ads API version the Google adapter is pinned to (plan 17 S3). */
+  GOOGLE_ADS_API_VERSION: z
+    .string()
+    .regex(/^v\d{2}$/, 'must look like v26')
+    .default('v26'),
   /** Adspherio's Google Ads manager (MCC) customer id, 10 digits without dashes. */
   GOOGLE_ADS_LOGIN_CUSTOMER_ID: z
     .string()

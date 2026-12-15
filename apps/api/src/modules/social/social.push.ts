@@ -29,13 +29,17 @@ import { getSettings } from '@/modules/settings/settings.service';
 
 import { callChannel, ensureChildAccount, shortReason, toChannelError } from './connection.service';
 import {
+  PASS_THROUGH_RESOLVER,
+  codedRulesOf,
   desiredChannelState,
   toGoogleCriteria,
   toMetaTargeting,
+  type TargetResolver,
   type TargetingInput,
 } from './mapping';
 import {
   ChannelError,
+  providerFor,
   type ChannelCampaignIds,
   type ChannelCampaignSpec,
   type CreativeInput,
@@ -68,8 +72,32 @@ export function targetingOf(campaign: Pick<Campaign, 'targeting'>): TargetingInp
   };
 }
 
+/**
+ * The channel's keys for the campaign's places and languages. Live adapters look them up
+ * (Batch 2); the fake keeps our own codes.
+ */
+async function resolverFor(
+  campaign: SocialCampaignDoc,
+  channel: SocialChannel,
+  accountExternalId: string,
+): Promise<TargetResolver> {
+  if (!providerFor(channel).resolveTargets) return PASS_THROUGH_RESOLVER;
+  const targeting = targetingOf(campaign);
+  return callChannel(channel, 'resolveTargets', (provider, call) =>
+    provider.resolveTargets
+      ? provider.resolveTargets(call, accountExternalId, {
+          locations: codedRulesOf(targeting),
+          languages: targeting.languages,
+        })
+      : Promise.resolve(PASS_THROUGH_RESOLVER),
+  );
+}
+
 /** The channel fields of a campaign as the provider wants them, and what could not be mapped. */
-export function channelPartsOf(campaign: SocialCampaignDoc): {
+export function channelPartsOf(
+  campaign: SocialCampaignDoc,
+  resolver: TargetResolver = PASS_THROUGH_RESOLVER,
+): {
   meta?: ChannelCampaignSpec['meta'];
   google?: ChannelCampaignSpec['google'];
   unmapped: string[];
@@ -77,12 +105,16 @@ export function channelPartsOf(campaign: SocialCampaignDoc): {
   const social = campaign.social!;
   const targeting = targetingOf(campaign);
   if (campaign.channel === 'meta' && social.meta) {
-    const { spec, unmapped } = toMetaTargeting(targeting, {
-      placements: [...social.meta.placements],
-      ageMin: social.meta.ageMin,
-      ageMax: social.meta.ageMax,
-      genders: [...social.meta.genders],
-    });
+    const { spec, unmapped } = toMetaTargeting(
+      targeting,
+      {
+        placements: [...social.meta.placements],
+        ageMin: social.meta.ageMin,
+        ageMax: social.meta.ageMax,
+        genders: [...social.meta.genders],
+      },
+      resolver,
+    );
     return {
       meta: {
         objective: social.meta.objective,
@@ -95,10 +127,14 @@ export function channelPartsOf(campaign: SocialCampaignDoc): {
     };
   }
   const google = social.google!;
-  const { criteria, unmapped } = toGoogleCriteria(targeting, {
-    genders: [...google.genders],
-    withAudience: google.campaignType !== GoogleCampaignType.Search,
-  });
+  const { criteria, unmapped } = toGoogleCriteria(
+    targeting,
+    {
+      genders: [...google.genders],
+      withAudience: google.campaignType !== GoogleCampaignType.Search,
+    },
+    resolver,
+  );
   return {
     google: {
       campaignType: google.campaignType,
@@ -253,7 +289,8 @@ export async function launchCampaign(
       uploaded.push({ externalId, landingUrl: creative.landingUrl, name: creative.name });
     }
     const channelDaily = channelDailyOf(claimed, feeBps);
-    const { unmapped, ...parts } = channelPartsOf(claimed);
+    const resolver = await resolverFor(claimed, channel, account.externalId);
+    const { unmapped, ...parts } = channelPartsOf(claimed, resolver);
     const spec: ChannelCampaignSpec = {
       name: claimed.name,
       status,
@@ -346,7 +383,8 @@ export async function pushUpdate(
   const channel = campaign.channel as SocialChannel;
   const feeBps = campaign.social!.feeBps ?? 0;
   const channelDaily = dailyPaiseOverride ?? channelDailyOf(campaign, feeBps);
-  const { unmapped, ...parts } = channelPartsOf(campaign);
+  const resolver = await resolverFor(campaign, channel, accountOf(campaign));
+  const { unmapped, ...parts } = channelPartsOf(campaign, resolver);
   await callChannel(channel, 'updateCampaign', (provider, call) =>
     provider.updateCampaign(call, accountOf(campaign), idsOf(campaign), {
       name: campaign.name,

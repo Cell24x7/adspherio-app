@@ -1,0 +1,564 @@
+{
+  "_about": "Hand-written Google OAuth 2.0 and Google Ads API v26 REST answers, shaped as documented on developers.google.com (2026-12-15). Ids and tokens are fake.",
+  "tokenExchange": {
+    "status": 200,
+    "body": {
+      "access_token": "test-access-token",
+      "expires_in": 3599,
+      "refresh_token": "test-refresh-token",
+      "scope": "https://www.googleapis.com/auth/adwords",
+      "token_type": "Bearer"
+    }
+  },
+  "tokenExchangeNoRefresh": {
+    "status": 200,
+    "body": {
+      "access_token": "test-access-token",
+      "expires_in": 3599,
+      "scope": "https://www.googleapis.com/auth/adwords",
+      "token_type": "Bearer"
+    }
+  },
+  "tokenRefresh": {
+    "status": 200,
+    "body": {
+      "access_token": "test-access-token-2",
+      "expires_in": 3920,
+      "scope": "https://www.googleapis.com/auth/adwords",
+      "token_type": "Bearer"
+    }
+  },
+  "tokenInvalidGrant": {
+    "status": 400,
+    "body": { "error": "invalid_grant", "error_description": "Bad Request" }
+  },
+  "managerCustomer": {
+    "status": 200,
+    "body": [
+      {
+        "results": [
+          {
+            "customer": {
+              "resourceName": "customers/1234567890",
+              "id": "1234567890",
+              "descriptiveName": "Adspherio Manager",
+              "manager": true
+            }
+          }
+        ],
+        "fieldMask": "customer.id,customer.descriptiveName,customer.manager",
+        "requestId": "fake-request-1"
+      }
+    ]
+  },
+  "clientCustomer": {
+    "status": 200,
+    "body": [
+      {
+        "results": [
+          {
+            "customer": {
+              "resourceName": "customers/1234567890",
+              "id": "1234567890",
+              "descriptiveName": "Not a manager",
+              "manager": false
+            }
+          }
+        ],
+        "fieldMask": "customer.id,customer.descriptiveName,customer.manager",
+        "requestId": "fake-request-2"
+      }
+    ]
+  },
+  "customerClientCreated": {
+    "status": 200,
+    "body": { "resourceName": "customers/9876543210" }
+  },
+  "assetCreated": {
+    "status": 200,
+    "body": {
+      "mutateOperationResponses": [
+        { "assetResult": { "resourceName": "customers/9876543210/assets/7001" } }
+      ]
+    }
+  },
+  "searchCampaignCreated": {
+    "status": 200,
+    "body": {
+      "mutateOperationResponses": [
+        { "campaignBudgetResult": { "resourceName": "customers/9876543210/campaignBudgets/8001" } },
+        { "campaignResult": { "resourceName": "customers/9876543210/campaigns/8002" } },
+        {
+          "campaignCriterionResult": {
+            "resourceName": "customers/9876543210/campaignCriteria/8002~2356"
+          }
+        },
+        {
+          "campaignCriterionResult": {
+            "resourceName": "customers/9876543210/campaignCriteria/8002~9001"
+          }
+        },
+        {
+          "campaignCriterionResult": {
+            "resourceName": "customers/9876543210/campaignCriteria/8002~30000"
+          }
+        },
+        {
+          "campaignCriterionResult": {
+            "resourceName": "customers/9876543210/campaignCriteria/8002~30001"
+          }
+        },
+        { "adGroupResult": { "resourceName": "customers/9876543210/adGroups/8003" } },
+        {
+          "adGroupCriterionResult": {
+            "resourceName": "customers/9876543210/adGroupCriteria/8003~1"
+          }
+        },
+        {
+          "adGroupCriterionResult": {
+            "resourceName": "customers/9876543210/adGroupCriteria/8003~2"
+          }
+        },
+        { "adGroupAdResult": { "resourceName": "customers/9876543210/adGroupAds/8003~8004" } }
+      ]
+    }
+  },
+  "displayCampaignCreated": {
+    "status": 200,
+    "body": {
+      "mutateOperationResponses": [
+        { "campaignBudgetResult": { "resourceName": "customers/9876543210/campaignBudgets/8101" } },
+        { "campaignResult": { "resourceName": "customers/9876543210/campaigns/8102" } },
+        {
+          "campaignCriterionResult": {
+            "resourceName": "customers/9876543210/campaignCriteria/8102~2356"
+          }
+        },
+        {
+          "campaignCriterionResult": {
+            "resourceName": "customers/9876543210/campaignCriteria/8102~1000"
+          }
+        },
+        { "adGroupResult": { "resourceName": "customers/9876543210/adGroups/8103" } },
+        {
+          "adGroupCriterionResult": {
+            "resourceName": "customers/9876543210/adGroupCriteria/8103~11"
+          }
+        },
+        { "adGroupAdResult": { "resourceName": "customers/9876543210/adGroupAds/8103~8104" } }
+      ]
+    }
+  },
+  "mutateOk": {
+    "status": 200,
+    "body": {
+      "mutateOperationResponses": [
+        { "campaignResult": { "resourceName": "customers/9876543210/campaigns/8002" } }
+      ]
+    }
+  },
+  "partialFailure": {
+    "status": 200,
+    "body": {
+      "partialFailureError": {
+        "code": 3,
+        "message": "Multiple errors in 'details'. First error: The keyword text is too long.",
+        "details": [
+          {
+            "@type": "type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure",
+            "errors": [
+              {
+                "errorCode": { "criterionError": "KEYWORD_TEXT_TOO_LONG" },
+                "message": "The keyword text is too long.",
+                "location": {
+                  "fieldPathElements": [
+                    { "fieldName": "mutate_operations", "index": 1 },
+                    { "fieldName": "ad_group_criterion_operation" },
+                    { "fieldName": "create" }
+                  ]
+                }
+              }
+            ],
+            "requestId": "fake-request-3"
+          }
+        ]
+      },
+      "mutateOperationResponses": [
+        {
+          "adGroupCriterionResult": {
+            "resourceName": "customers/9876543210/adGroupCriteria/8003~3"
+          }
+        },
+        {}
+      ]
+    }
+  },
+  "budgetOfCampaign": {
+    "status": 200,
+    "body": [
+      {
+        "results": [
+          {
+            "campaign": {
+              "resourceName": "customers/9876543210/campaigns/8002",
+              "campaignBudget": "customers/9876543210/campaignBudgets/8001"
+            }
+          }
+        ],
+        "fieldMask": "campaign.campaignBudget",
+        "requestId": "fake-request-4"
+      }
+    ]
+  },
+  "existingCampaignCriteria": {
+    "status": 200,
+    "body": [
+      {
+        "results": [
+          {
+            "campaignCriterion": {
+              "resourceName": "customers/9876543210/campaignCriteria/8002~2356",
+              "type": "LOCATION",
+              "negative": false,
+              "location": { "geoTargetConstant": "geoTargetConstants/2356" }
+            }
+          },
+          {
+            "campaignCriterion": {
+              "resourceName": "customers/9876543210/campaignCriteria/8002~9001",
+              "type": "PROXIMITY",
+              "negative": false,
+              "proximity": {
+                "geoPoint": {
+                  "latitudeInMicroDegrees": 18520430,
+                  "longitudeInMicroDegrees": 73856740
+                },
+                "radius": 5,
+                "radiusUnits": "KILOMETERS"
+              }
+            }
+          },
+          {
+            "campaignCriterion": {
+              "resourceName": "customers/9876543210/campaignCriteria/8002~30000",
+              "type": "DEVICE",
+              "bidModifier": 0,
+              "device": { "type": "MOBILE" }
+            }
+          },
+          {
+            "campaignCriterion": {
+              "resourceName": "customers/9876543210/campaignCriteria/8002~30001",
+              "type": "DEVICE",
+              "bidModifier": 0,
+              "device": { "type": "TABLET" }
+            }
+          }
+        ],
+        "fieldMask": "campaignCriterion.resourceName,campaignCriterion.type",
+        "requestId": "fake-request-5"
+      }
+    ]
+  },
+  "existingAdGroupCriteria": {
+    "status": 200,
+    "body": [
+      {
+        "results": [
+          {
+            "adGroupCriterion": {
+              "resourceName": "customers/9876543210/adGroupCriteria/8003~1",
+              "type": "KEYWORD",
+              "negative": false,
+              "keyword": { "text": "running shoes", "matchType": "PHRASE" }
+            }
+          },
+          {
+            "adGroupCriterion": {
+              "resourceName": "customers/9876543210/adGroupCriteria/8003~2",
+              "type": "KEYWORD",
+              "negative": false,
+              "keyword": { "text": "cheap shoes", "matchType": "BROAD" }
+            }
+          }
+        ],
+        "fieldMask": "adGroupCriterion.resourceName",
+        "requestId": "fake-request-6"
+      }
+    ]
+  },
+  "campaignsRead": {
+    "status": 200,
+    "body": [
+      {
+        "results": [
+          {
+            "campaign": {
+              "resourceName": "customers/9876543210/campaigns/8002",
+              "id": "8002",
+              "status": "ENABLED",
+              "endDateTime": "2027-01-31 23:59:59"
+            },
+            "campaignBudget": {
+              "resourceName": "customers/9876543210/campaignBudgets/8001",
+              "amountMicros": "850000000"
+            }
+          },
+          {
+            "campaign": {
+              "resourceName": "customers/9876543210/campaigns/8102",
+              "id": "8102",
+              "status": "PAUSED",
+              "endDateTime": "2037-12-30 23:59:59"
+            },
+            "campaignBudget": {
+              "resourceName": "customers/9876543210/campaignBudgets/8101",
+              "amountMicros": "500000000"
+            }
+          },
+          {
+            "campaign": {
+              "resourceName": "customers/9876543210/campaigns/8202",
+              "id": "8202",
+              "status": "REMOVED"
+            },
+            "campaignBudget": {
+              "resourceName": "customers/9876543210/campaignBudgets/8201",
+              "amountMicros": "100000000"
+            }
+          }
+        ],
+        "fieldMask": "campaign.id,campaign.status,campaign.endDateTime,campaignBudget.amountMicros",
+        "requestId": "fake-request-7"
+      }
+    ]
+  },
+  "adsRead": {
+    "status": 200,
+    "body": [
+      {
+        "results": [
+          {
+            "campaign": { "resourceName": "customers/9876543210/campaigns/8002", "id": "8002" },
+            "adGroupAd": {
+              "resourceName": "customers/9876543210/adGroupAds/8003~8004",
+              "status": "ENABLED",
+              "policySummary": {
+                "approvalStatus": "DISAPPROVED",
+                "reviewStatus": "REVIEWED",
+                "policyTopicEntries": [{ "topic": "MISLEADING_CONTENT", "type": "PROHIBITED" }]
+              }
+            }
+          },
+          {
+            "campaign": { "resourceName": "customers/9876543210/campaigns/8102", "id": "8102" },
+            "adGroupAd": {
+              "resourceName": "customers/9876543210/adGroupAds/8103~8104",
+              "status": "ENABLED",
+              "policySummary": { "approvalStatus": "APPROVED", "reviewStatus": "REVIEWED" }
+            }
+          },
+          {
+            "campaign": { "resourceName": "customers/9876543210/campaigns/8202", "id": "8202" },
+            "adGroupAd": {
+              "resourceName": "customers/9876543210/adGroupAds/8203~8204",
+              "status": "ENABLED",
+              "policySummary": { "approvalStatus": "UNKNOWN", "reviewStatus": "REVIEW_IN_PROGRESS" }
+            }
+          }
+        ],
+        "fieldMask": "campaign.id,adGroupAd.status,adGroupAd.policySummary.approvalStatus",
+        "requestId": "fake-request-8"
+      }
+    ]
+  },
+  "insights": {
+    "status": 200,
+    "body": [
+      {
+        "results": [
+          {
+            "campaign": { "resourceName": "customers/9876543210/campaigns/8002", "id": "8002" },
+            "metrics": {
+              "costMicros": "312450000",
+              "impressions": "15230",
+              "clicks": "412",
+              "conversions": 7.6
+            },
+            "segments": { "date": "2026-12-14" }
+          }
+        ],
+        "fieldMask": "campaign.id,segments.date,metrics.costMicros,metrics.impressions,metrics.clicks,metrics.conversions",
+        "requestId": "fake-request-9"
+      }
+    ]
+  },
+  "accountSpend": {
+    "status": 200,
+    "body": [
+      {
+        "results": [{ "metrics": { "costMicros": "512450000" } }],
+        "fieldMask": "metrics.costMicros",
+        "requestId": "fake-request-10"
+      }
+    ]
+  },
+  "geoTargets": {
+    "status": 200,
+    "body": [
+      {
+        "results": [
+          {
+            "geoTargetConstant": {
+              "resourceName": "geoTargetConstants/2356",
+              "name": "India",
+              "canonicalName": "India",
+              "targetType": "Country"
+            }
+          },
+          {
+            "geoTargetConstant": {
+              "resourceName": "geoTargetConstants/20461",
+              "name": "Maharashtra",
+              "canonicalName": "Maharashtra,India",
+              "targetType": "State"
+            }
+          },
+          {
+            "geoTargetConstant": {
+              "resourceName": "geoTargetConstants/1007788",
+              "name": "Pune",
+              "canonicalName": "Pune,Maharashtra,India",
+              "targetType": "City"
+            }
+          },
+          {
+            "geoTargetConstant": {
+              "resourceName": "geoTargetConstants/9061642",
+              "name": "411001",
+              "canonicalName": "411001,Maharashtra,India",
+              "targetType": "Postal Code"
+            }
+          }
+        ],
+        "fieldMask": "geoTargetConstant.resourceName,geoTargetConstant.name,geoTargetConstant.canonicalName,geoTargetConstant.targetType",
+        "requestId": "fake-request-11"
+      }
+    ]
+  },
+  "languages": {
+    "status": 200,
+    "body": [
+      {
+        "results": [
+          { "languageConstant": { "resourceName": "languageConstants/1023", "code": "hi" } },
+          { "languageConstant": { "resourceName": "languageConstants/1000", "code": "en" } }
+        ],
+        "fieldMask": "languageConstant.resourceName,languageConstant.code",
+        "requestId": "fake-request-12"
+      }
+    ]
+  },
+  "errorQuota": {
+    "status": 429,
+    "body": {
+      "error": {
+        "code": 429,
+        "message": "Resource has been exhausted (e.g. check quota).",
+        "status": "RESOURCE_EXHAUSTED",
+        "details": [
+          {
+            "@type": "type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure",
+            "errors": [
+              {
+                "errorCode": { "quotaError": "RESOURCE_TEMPORARILY_EXHAUSTED" },
+                "message": "Too many requests in a short amount of time.",
+                "details": {
+                  "quotaErrorDetails": {
+                    "rateScope": "ACCOUNT",
+                    "rateName": "Requests per service per method",
+                    "retryDelay": "12s"
+                  }
+                }
+              }
+            ],
+            "requestId": "fake-request-13"
+          }
+        ]
+      }
+    }
+  },
+  "errorAuth": {
+    "status": 401,
+    "body": {
+      "error": {
+        "code": 401,
+        "message": "Request is missing required authentication credential.",
+        "status": "UNAUTHENTICATED",
+        "details": [
+          {
+            "@type": "type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure",
+            "errors": [
+              {
+                "errorCode": { "authenticationError": "OAUTH_TOKEN_EXPIRED" },
+                "message": "Authentication of the request failed."
+              }
+            ],
+            "requestId": "fake-request-14"
+          }
+        ]
+      }
+    }
+  },
+  "errorInvalid": {
+    "status": 400,
+    "body": {
+      "error": {
+        "code": 400,
+        "message": "Request contains an invalid argument.",
+        "status": "INVALID_ARGUMENT",
+        "details": [
+          {
+            "@type": "type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure",
+            "errors": [
+              {
+                "errorCode": { "fieldError": "REQUIRED" },
+                "message": "The required field was not present.",
+                "location": {
+                  "fieldPathElements": [
+                    { "fieldName": "operations", "index": 0 },
+                    { "fieldName": "create" },
+                    { "fieldName": "name" }
+                  ]
+                }
+              }
+            ],
+            "requestId": "AbCdEfGhIjKlMnOpQrStUv"
+          }
+        ]
+      }
+    }
+  },
+  "errorInternal": {
+    "status": 500,
+    "body": {
+      "error": {
+        "code": 500,
+        "message": "Internal error encountered.",
+        "status": "INTERNAL",
+        "details": [
+          {
+            "@type": "type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure",
+            "errors": [
+              {
+                "errorCode": { "internalError": "TRANSIENT_ERROR" },
+                "message": "The request failed due to a transient error."
+              }
+            ],
+            "requestId": "fake-request-15"
+          }
+        ]
+      }
+    }
+  }
+}

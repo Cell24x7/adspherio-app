@@ -1,42 +1,51 @@
 /**
- * The live Meta and Google adapters (plan 17 S3) are built in Batch 2: Graph Marketing API and
- * Google Ads REST API over `fetch`, API versions pinned here, calls only to the hosts below
- * (S13). Until then every call fails with `not_configured`, so `SOCIAL_PROVIDER_MODE=live` can
- * never reach a half-built adapter.
+ * The live Meta and Google adapters (plan 17 S3, Batch 2), wired to the environment: Graph
+ * Marketing API and Google Ads REST API over `fetch`, versions pinned in config
+ * (`META_API_VERSION`, `GOOGLE_ADS_API_VERSION`), outbound calls only to the hosts in `http.ts`
+ * (S13). Without the credentials a channel needs, every call fails with `not_configured`, so
+ * `SOCIAL_PROVIDER_MODE=live` can never reach a half-configured adapter.
  */
 import { SocialChannel } from '@adspherio/shared';
 
+import { env } from '@/config/env';
+import { getObjectBuffer } from '@/lib/storage';
+
+import { createGoogleAdsProvider, type GoogleConfig } from './google';
+import type { LiveDeps } from './http';
+import { createMetaAdsProvider, type MetaConfig } from './meta';
 import { ChannelError, type ChannelProvider } from './types';
 
-/** Pinned API versions (Batch 2 checks them against the channels' deprecation calendars). */
-export const META_GRAPH_VERSION = 'v24.0';
-export const GOOGLE_ADS_API_VERSION = 'v22';
+export { SOCIAL_API_HOSTS, isAllowedChannelUrl } from './http';
 
-/** The only hosts the live adapters may call (S13). */
-export const SOCIAL_API_HOSTS: Readonly<Record<SocialChannel, readonly string[]>> = {
-  [SocialChannel.Meta]: ['graph.facebook.com', 'www.facebook.com'],
-  [SocialChannel.Google]: [
-    'googleads.googleapis.com',
-    'oauth2.googleapis.com',
-    'accounts.google.com',
-  ],
-};
+/** Pinned API versions (verified against the channels' version calendars on 2026-12-15). */
+export const META_GRAPH_VERSION = env.META_API_VERSION;
+export const GOOGLE_ADS_API_VERSION = env.GOOGLE_ADS_API_VERSION;
 
-/** True when `url` is https on one of the channel's hosts. */
-export function isAllowedChannelUrl(channel: SocialChannel, url: string): boolean {
+export type { LiveDeps } from './http';
+
+/** Reads a creative from our own public bucket; any other URL is refused (no SSRF). */
+export async function loadOwnMedia(url: string): Promise<Buffer> {
+  const prefix = `${env.PUBLIC_ASSETS_URL}/`;
+  if (!url.startsWith(prefix)) throw new ChannelError('invalid', 'creative is not in our storage');
+  const key = decodeURIComponent(url.slice(prefix.length).split(/[?#]/)[0] ?? '');
+  if (!key || key.includes('..')) throw new ChannelError('invalid', 'bad creative key');
   try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' && SOCIAL_API_HOSTS[channel].includes(parsed.hostname);
+    return await getObjectBuffer('public', key);
   } catch {
-    return false;
+    throw new ChannelError('unavailable', 'creative could not be read from storage');
   }
 }
 
-function notConfigured(channel: SocialChannel): ChannelProvider {
+const defaultDeps = (): LiveDeps => ({
+  fetch: (url, init) => fetch(url, init),
+  loadMedia: loadOwnMedia,
+});
+
+function notConfigured(channel: SocialChannel, missing: string[]): ChannelProvider {
   const error = () =>
     new ChannelError(
       'not_configured',
-      `The live ${channel === SocialChannel.Meta ? 'Meta' : 'Google'} adapter is not built yet`,
+      `The live ${channel === SocialChannel.Meta ? 'Meta' : 'Google'} adapter needs ${missing.join(', ')}`,
     );
   const fail = () => Promise.reject(error());
   return {
@@ -60,8 +69,65 @@ function notConfigured(channel: SocialChannel): ChannelProvider {
   };
 }
 
-/** Meta (Instagram and Facebook) Marketing API adapter. Batch 2. */
-export const createMetaProvider = (): ChannelProvider => notConfigured(SocialChannel.Meta);
+/** The Meta config from the environment, or the names of what is missing. */
+export function metaConfigFromEnv(): MetaConfig | string[] {
+  const missing = (
+    [
+      ['META_APP_ID', env.META_APP_ID],
+      ['META_APP_SECRET', env.META_APP_SECRET],
+      ['META_BUSINESS_ID', env.META_BUSINESS_ID],
+      ['META_PAGE_ID', env.META_PAGE_ID],
+    ] as const
+  )
+    .filter(([, value]) => !value)
+    .map(([name]) => name);
+  if (missing.length) return missing;
+  return {
+    apiVersion: env.META_API_VERSION,
+    appId: env.META_APP_ID!,
+    appSecret: env.META_APP_SECRET!,
+    businessId: env.META_BUSINESS_ID!,
+    pageId: env.META_PAGE_ID!,
+    ...(env.META_INSTAGRAM_USER_ID ? { instagramUserId: env.META_INSTAGRAM_USER_ID } : {}),
+    ...(env.META_LOGIN_CONFIG_ID ? { loginConfigId: env.META_LOGIN_CONFIG_ID } : {}),
+    ...(env.META_PIXEL_ID ? { pixelId: env.META_PIXEL_ID } : {}),
+    ...(env.META_FUNDING_ID ? { fundingId: env.META_FUNDING_ID } : {}),
+  };
+}
 
-/** Google Ads API adapter. Batch 2. */
-export const createGoogleProvider = (): ChannelProvider => notConfigured(SocialChannel.Google);
+/** The Google config from the environment, or the names of what is missing. */
+export function googleConfigFromEnv(): GoogleConfig | string[] {
+  const missing = (
+    [
+      ['GOOGLE_ADS_CLIENT_ID', env.GOOGLE_ADS_CLIENT_ID],
+      ['GOOGLE_ADS_CLIENT_SECRET', env.GOOGLE_ADS_CLIENT_SECRET],
+      ['GOOGLE_ADS_LOGIN_CUSTOMER_ID', env.GOOGLE_ADS_LOGIN_CUSTOMER_ID],
+    ] as const
+  )
+    .filter(([, value]) => !value)
+    .map(([name]) => name);
+  if (missing.length) return missing;
+  return {
+    apiVersion: env.GOOGLE_ADS_API_VERSION,
+    clientId: env.GOOGLE_ADS_CLIENT_ID!,
+    clientSecret: env.GOOGLE_ADS_CLIENT_SECRET!,
+    loginCustomerId: env.GOOGLE_ADS_LOGIN_CUSTOMER_ID!,
+    ...(env.GOOGLE_ADS_DEVELOPER_TOKEN ? { developerToken: env.GOOGLE_ADS_DEVELOPER_TOKEN } : {}),
+  };
+}
+
+/** Meta (Instagram and Facebook) Marketing API adapter. */
+export function createMetaProvider(deps: LiveDeps = defaultDeps()): ChannelProvider {
+  const config = metaConfigFromEnv();
+  return Array.isArray(config)
+    ? notConfigured(SocialChannel.Meta, config)
+    : createMetaAdsProvider(config, deps);
+}
+
+/** Google Ads API adapter. */
+export function createGoogleProvider(deps: LiveDeps = defaultDeps()): ChannelProvider {
+  const config = googleConfigFromEnv();
+  return Array.isArray(config)
+    ? notConfigured(SocialChannel.Google, config)
+    : createGoogleAdsProvider(config, deps);
+}

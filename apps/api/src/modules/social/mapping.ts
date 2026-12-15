@@ -33,7 +33,9 @@ export interface TargetingInput {
   interests: string[];
 }
 
-type CodedRule = Exclude<GeoRule, { level: 'radius' }>;
+/** A location rule with a code (everything but radius). */
+export type CodedGeoRule = Exclude<GeoRule, { level: 'radius' }>;
+type CodedRule = CodedGeoRule;
 
 /** Channel keys for our location codes and languages; null = the channel has no such place. */
 export interface TargetResolver {
@@ -46,6 +48,32 @@ export const PASS_THROUGH_RESOLVER: TargetResolver = {
   location: (rule) => (rule.level === GeoLevel.Pincode ? `IN:${rule.code}` : rule.code),
   language: (code) => code,
 };
+
+/** The key a resolved table is indexed by: `level:code`. */
+export const geoRuleLookupKey = (rule: Pick<CodedRule, 'level' | 'code'>) =>
+  `${rule.level}:${rule.code}`;
+
+/** A resolver over tables the live adapters filled from the channel's look-ups (Batch 2). */
+export function tableResolver(
+  locations: ReadonlyMap<string, string | null>,
+  languages: ReadonlyMap<string, string | null>,
+): TargetResolver {
+  return {
+    location: (rule) => locations.get(geoRuleLookupKey(rule)) ?? null,
+    language: (code) => languages.get(code) ?? null,
+  };
+}
+
+/** Every coded location rule of the targeting (included and excluded), each once. */
+export function codedRulesOf(targeting: Pick<TargetingInput, 'geoInclude' | 'geoExclude'>) {
+  const seen = new Map<string, CodedRule>();
+  for (const rule of [...targeting.geoInclude, ...targeting.geoExclude])
+    if (rule.level !== GeoLevel.Radius) seen.set(geoRuleLookupKey(rule), rule);
+  // The default (no rule = all of India) needs the country too.
+  const india: CodedRule = { level: GeoLevel.Country, code: 'IN', label: 'India' };
+  seen.set(geoRuleLookupKey(india), seen.get(geoRuleLookupKey(india)) ?? india);
+  return [...seen.values()];
+}
 
 // ---------------------------------------------------------------------------------------------
 // Meta

@@ -23,6 +23,7 @@
     "email:test": "tsx --env-file-if-exists=.env scripts/email-test.ts",
     "email:preview": "email dev --dir src/emails/templates --port 3030",
     "brand:upload": "tsx --env-file-if-exists=.env scripts/upload-brand-assets.ts",
+    "social:test-connection": "tsx --env-file-if-exists=.env scripts/social-test-connection.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run"
