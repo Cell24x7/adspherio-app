@@ -100,7 +100,7 @@ export async function admitRequest(
   if (await budgetReached(now)) {
     await limited('monthly_budget');
     throw rateLimited(
-      'AI suggestions have reached this month’s limit. You can still write the ad yourself.',
+      'AI suggestions have reached this month’s limit. Everything still works without them.',
       secondsUntil(endOfIstMonth(now), now),
     );
   }

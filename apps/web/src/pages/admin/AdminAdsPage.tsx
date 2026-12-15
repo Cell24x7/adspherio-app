@@ -1,4 +1,9 @@
-import { AD_REJECTION_REASON_LABELS, type AdInfo, type AdRejectionReason } from '@adspherio/shared';
+import {
+  AD_REJECTION_REASON_LABELS,
+  type AdInfo,
+  type AdRejectionReason,
+  type AiReviewInfo,
+} from '@adspherio/shared';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCheck, ExternalLink, Link2 } from 'lucide-react';
 import { useState } from 'react';
@@ -25,11 +30,15 @@ import { formatDateTime, timeAgo } from '@/lib/format';
 import { categoryName, useCategories } from '@/lib/sites';
 import { CreativePreview } from '@/pages/campaigns/AdPreview';
 
+import { AiReviewNote, AiVerdictBadge } from './AiReviewNote';
+
 export interface AdminAdItem extends AdInfo {
   advertiser: { id: string; name: string; email: string; businessName: string | null };
   campaign: { id: string; name: string; status: string };
   queuedAt: string | null;
   isChange: boolean;
+  /** The AI review note (AIA-04): only a hint, the reviewer decides. */
+  aiReview?: AiReviewInfo | null;
 }
 
 interface AdminAdDetail {
@@ -145,6 +154,16 @@ export function AdminAdsPage() {
       cell: (row) =>
         categoryName(categories.data, row.pendingChange?.categorySlug ?? row.categorySlug),
     },
+    ...(view === 'review'
+      ? [
+          {
+            key: 'ai',
+            header: 'AI note',
+            cell: (row: AdminAdItem) =>
+              row.aiReview ? <AiVerdictBadge verdict={row.aiReview.verdict} /> : '—',
+          },
+        ]
+      : []),
     view === 'review'
       ? {
           key: 'waiting',
@@ -384,6 +403,7 @@ export function AdminAdDetailPage() {
           </Card>
         </div>
         <div className="space-y-4">
+          {ad.aiReview ? <AiReviewNote note={ad.aiReview} /> : null}
           <Card>
             <CardHeader>
               <CardTitle>Checks</CardTitle>

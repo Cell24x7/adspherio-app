@@ -450,6 +450,11 @@ export const routes: RouteObject[] = [
                         ...title('Fraud'),
                       },
                       {
+                        path: 'ai',
+                        ...page(() => import('./pages/admin/AdminAiPage'), 'AdminAiPage'),
+                        ...title('AI assistant'),
+                      },
+                      {
                         path: 'blocklist',
                         ...page(
                           () => import('./pages/admin/AdminBlocklistPage'),

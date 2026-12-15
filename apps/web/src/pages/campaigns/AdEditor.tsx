@@ -9,6 +9,7 @@ import {
   type InventoryChannel,
 } from '@adspherio/shared';
 import { useQueryClient } from '@tanstack/react-query';
+import { Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
@@ -29,6 +30,7 @@ import { FileUpload } from '@/components/ui/file-upload';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { aiAvailable, useAiStatus } from '@/lib/ai';
 import { ApiError, apiRequest } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
 import {
@@ -42,6 +44,7 @@ import { nativeDraftErrors, nativeDraftFrom, nativeDraftInput } from '@/lib/nati
 import { useCategories } from '@/lib/sites';
 
 import { BannerPreview, VideoPreview } from './AdPreview';
+import { AiAdTextDialog, type AiFillOption } from './AiAdTextDialog';
 import { NativeAdFields } from './NativeAdFields';
 
 interface FileChoice {
@@ -234,6 +237,24 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved, channels 
   const [native, setNative] = useState(() => nativeDraftFrom(source?.native));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const aiStatus = useAiStatus();
+  const [aiOpen, setAiOpen] = useState(false);
+
+  /** "Use this" in Write with AI: fills the texts; the advertiser checks and edits them. */
+  function applySuggestion(option: AiFillOption) {
+    if (option.format === 'native')
+      setNative((current) => ({
+        ...current,
+        headline: option.headline,
+        body: option.body,
+        ctaKey: option.ctaKey,
+      }));
+    else {
+      setAltText(option.title);
+      setCtaText(option.ctaText);
+    }
+    toast.success('Suggestion filled in. Check it and change anything before you save.');
+  }
 
   const approved = ad?.status === 'approved' || ad?.status === 'paused';
   const categoryOptions = (categories.data ?? []).map((category) => ({
@@ -339,7 +360,14 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved, channels 
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{ad ? `Edit “${ad.name}”` : `New ${format} ad`}</DialogTitle>
+        <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 pr-8">
+          <DialogTitle>{ad ? `Edit “${ad.name}”` : `New ${format} ad`}</DialogTitle>
+          {aiAvailable(aiStatus.data) ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => setAiOpen(true)}>
+              <Sparkles /> Write with AI
+            </Button>
+          ) : null}
+        </div>
         <DialogDescription>
           Every ad is checked by our team before it runs, usually within one working day.
         </DialogDescription>
@@ -593,6 +621,16 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved, channels 
           {saving ? 'Saving…' : ad ? 'Save ad' : 'Add ad'}
         </Button>
       </DialogFooter>
+      <AiAdTextDialog
+        open={aiOpen}
+        onOpenChange={setAiOpen}
+        campaignId={campaignId}
+        format={format}
+        landingUrl={landingUrl}
+        categorySlug={categorySlug}
+        status={aiStatus.data}
+        onUse={applySuggestion}
+      />
     </>
   );
 }

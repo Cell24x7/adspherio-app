@@ -2,9 +2,11 @@ import {
   AD_REJECTION_REASON_LABELS,
   CAMPAIGN_WIZARD_STEPS,
   describeDayParts,
+  geoRuleKey,
   suggestedBidPaise,
   type AdFormat,
   type AdInfo,
+  type AiTargetingSuggestion,
   type CampaignDetail,
   type CampaignWizardStep,
   type PricingModel,
@@ -61,13 +63,15 @@ import {
 } from '@/lib/apps';
 import { goalIdsOf } from '@/lib/conversions';
 import { usePublicConfig } from '@/lib/publicConfig';
-import { interestNames } from '@/lib/interests';
+import { useAiStatus } from '@/lib/ai';
+import { interestNames, interestTargetingOn } from '@/lib/interests';
 import { adStatusKey } from '@/lib/experiments';
 import { categoryName, useCategories } from '@/lib/sites';
 import { cn } from '@/lib/utils';
 
 import { AdEditor } from './AdEditor';
 import { CreativePreview } from './AdPreview';
+import { AiTargetingPanel } from './AiTargetingPanel';
 import { ConversionGoalNames, ConversionGoalsField } from './ConversionGoalsField';
 import { SitePicker } from './SitePicker';
 import { ReachEstimatePanel } from './ReachEstimatePanel';
@@ -1024,6 +1028,29 @@ function TargetingStep({
   const [value, setValue] = useState(() => targetingFrom(campaign));
   const [goalIds, setGoalIds] = useState(() => goalIdsOf(campaign));
   const steps = useSaveSteps(campaign.id);
+  const aiStatus = useAiStatus();
+  const limits = useCampaignLimits().data;
+  /** A daily budget from an applied AI suggestion; null = keep the campaign's own. */
+  const [dailyBudgetPaise, setDailyBudgetPaise] = useState<number | null>(null);
+  /** Remounts the editor after "Apply", so its own state (the hours grid) shows the new values. */
+  const [applied, setApplied] = useState(0);
+  const budgetChanged = dailyBudgetPaise !== null && dailyBudgetPaise !== campaign.dailyBudgetPaise;
+
+  function applySuggestion(suggestion: AiTargetingSuggestion) {
+    const include = new Set(suggestion.geoInclude.map(geoRuleKey));
+    setValue((current) => ({
+      ...current,
+      geoInclude: suggestion.geoInclude,
+      geoExclude: current.geoExclude.filter((rule) => !include.has(geoRuleKey(rule))),
+      devices: suggestion.devices,
+      dayParts: suggestion.dayParts,
+      interests: interestTargetingOn(limits) ? suggestion.interests : current.interests,
+    }));
+    setDailyBudgetPaise(suggestion.dailyBudgetPaise);
+    setApplied((count) => count + 1);
+    toast.success('Suggestion applied. Check the choices below and change anything you like.');
+  }
+
   return (
     <StepCard
       title="Who sees the ads"
@@ -1041,6 +1068,9 @@ function TargetingStep({
                   await steps.save({
                     targeting: value,
                     conversionGoalIds: goalIds,
+                    ...(budgetChanged
+                      ? { budget: budgetBody({ ...budgetFrom(campaign), dailyBudgetPaise }) }
+                      : {}),
                     wizardStep:
                       campaign.wizardStep === 'targeting' ? 'review' : campaign.wizardStep,
                   })
@@ -1054,8 +1084,44 @@ function TargetingStep({
         </>
       }
     >
-      <TargetingEditor value={value} onChange={setValue} />
-      <ReachEstimatePanel campaign={campaign} targeting={value} />
+      <AiTargetingPanel
+        format={campaign.format}
+        totalBudgetPaise={campaign.totalBudgetPaise}
+        status={aiStatus.data}
+        statusLoading={aiStatus.isPending}
+        onApply={applySuggestion}
+      />
+      {dailyBudgetPaise !== null ? (
+        <div className="space-y-1.5 rounded-control border p-4">
+          <Label htmlFor="targeting-daily-budget">Daily budget</Label>
+          <div className="flex flex-wrap items-center gap-3">
+            <RupeeInput
+              id="targeting-daily-budget"
+              className="w-48"
+              aria-describedby="targeting-daily-budget-hint"
+              value={dailyBudgetPaise}
+              onChange={(paise) => setDailyBudgetPaise(paise ?? 0)}
+            />
+            <Button type="button" variant="ghost" onClick={() => setDailyBudgetPaise(null)}>
+              Keep {rupees(campaign.dailyBudgetPaise)}
+            </Button>
+          </div>
+          <p id="targeting-daily-budget-hint" className="text-xs text-muted-foreground">
+            From the AI suggestion; change it if you like. It replaces the daily budget of the
+            Budget step ({rupees(campaign.dailyBudgetPaise)}) when you save. Total budget:{' '}
+            {rupees(campaign.totalBudgetPaise)}.
+          </p>
+        </div>
+      ) : null}
+      <TargetingEditor key={applied} value={value} onChange={setValue} />
+      <ReachEstimatePanel
+        campaign={
+          dailyBudgetPaise !== null && dailyBudgetPaise > 0
+            ? { ...campaign, dailyBudgetPaise }
+            : campaign
+        }
+        targeting={value}
+      />
       <div className="border-t pt-6">
         <ConversionGoalsField value={goalIds} onChange={setGoalIds} />
       </div>
