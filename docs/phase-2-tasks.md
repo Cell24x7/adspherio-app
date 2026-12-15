@@ -351,33 +351,33 @@ Revisit with the mobile SDK (M13), where an app can report its own installs and 
 
 ### AIA-01 · Claude API client and safety · M
 
-- [ ] Server-side only client (key never reaches the browser), latest suitable Claude model from config, timeouts and retries
-- [ ] Test mode without a key: fixed sample answers, so the screens and tests work
-- [ ] Limits: per-account daily cap, admin on/off switch, platform monthly budget; usage log (account, feature, tokens, cost, time)
-- [ ] Inputs are treated as data: the advertiser's text and landing page content never become instructions; structured output validated with Zod; any invalid answer is dropped
-- [ ] No personal data in prompts beyond what the feature needs (no email, phone, KYC)
+- [x] Server-side only client (key never reaches the browser), latest suitable Claude model from config, timeouts and retries
+- [x] Test mode without a key: fixed sample answers, so the screens and tests work
+- [x] Limits: per-account daily cap, admin on/off switch, platform monthly budget; usage log (account, feature, tokens, cost, time)
+- [x] Inputs are treated as data: the advertiser's text and landing page content never become instructions; structured output validated with Zod; any invalid answer is dropped
+- [x] No personal data in prompts beyond what the feature needs (no email, phone, KYC)
 
 **Done when:** the client works with a real key and in test mode, limits are enforced, and usage is logged.
 
 ### AIA-02 · Ad text writer · M · Needs: AIA-01
 
-- [ ] In the ad editor: "Write with AI" for banner and native text and video titles: from the product, offer and landing page (fetched and summarised server-side), gives 3–5 options in English, Hindi or Hinglish
-- [ ] Respects field limits and the ad policy (no false claims, no prohibited categories); the advertiser picks and edits, nothing is published without them
-- [ ] Optional: banner image text suggestions (no image generation in Phase 2)
+- [x] In the ad editor: "Write with AI" for banner and native text and video titles: from the product, offer and landing page (fetched and summarised server-side), gives 3–5 options in English, Hindi or Hinglish
+- [x] Respects field limits and the ad policy (no false claims, no prohibited categories); the advertiser picks and edits, nothing is published without them
+- [x] Optional: banner image text suggestions (no image generation in Phase 2)
 
 **Done when:** an advertiser can generate, edit and save ad text, and the policy check rejects a risky option in tests.
 
 ### AIA-03 · Targeting and budget suggestions · M · Needs: AIA-01
 
-- [ ] From the business type, location and goal, suggests locations, radius, devices, hours, interests and a daily budget with the expected views/clicks from real platform averages (the numbers come from Adspherio's data, the AI only explains and picks)
-- [ ] "Apply" fills the wizard; the advertiser can change anything
+- [x] From the business type, location and goal, suggests locations, radius, devices, hours, interests and a daily budget with the expected views/clicks from real platform averages (the numbers come from Adspherio's data, the AI only explains and picks)
+- [x] "Apply" fills the wizard; the advertiser can change anything
 
 **Done when:** suggestions for a Pune bakery fill the wizard with sensible values and the reach estimate matches.
 
 ### AIA-04 · Review helper for admins · S · Needs: AIA-01
 
-- [ ] In ad review, an AI note flags likely policy problems (misleading claims, sensitive categories) with the reason; the reviewer still decides
-- [ ] Tracks how often reviewers agree, to judge if the helper is useful
+- [x] In ad review, an AI note flags likely policy problems (misleading claims, sensitive categories) with the reason; the reviewer still decides
+- [x] Tracks how often reviewers agree, to judge if the helper is useful
 
 **Done when:** the note appears on pending ads and the agreement rate shows in admin.
 
@@ -439,7 +439,7 @@ Behind the feature flag `SOCIAL_ADS_ENABLED` until Meta and Google approve the a
 
 ### WEB-01 · Ship features on the public site · S (per feature)
 
-- [ ] Move each shipped feature from "Coming soon" to its page (formats, targeting, reports, publishers → apps, advertisers → AI and A/B). M10 done: reports page, conversions and email reports; M11 done: A/B testing on the advertisers page; M12 done: native, in-stream video and interests on the formats and targeting pages
+- [ ] Move each shipped feature from "Coming soon" to its page (formats, targeting, reports, publishers → apps, advertisers → AI and A/B). M10 done: reports page, conversions and email reports; M11 done: A/B testing on the advertisers page; M12 done: native, in-stream video and interests on the formats and targeting pages; M13 done: apps on the publishers and formats pages; M14 done: AI assistant on the advertisers page
 - [ ] New help pages: conversion setup, VAST setup, Android and iOS install guides. M10 done: conversion setup (`/help/conversion-tracking`); M12 done: `/help/vast-setup`, `/help/native-ads`
 - [ ] Site facts updated (new floors, formats, SDK sizes); website quality checks stay green
 
