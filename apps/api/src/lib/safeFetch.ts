@@ -6,7 +6,9 @@
  * - DNS is resolved here; private, loopback, link-local, CGNAT, multicast and reserved addresses
  *   are refused, and the connection goes to the address that was checked (no DNS rebinding)
  * - every redirect is checked again, at most 3
- * - 10 s timeout, 512 KB body limit, no cookies, no credentials
+ * - 10 s timeout for the whole call: DNS, connecting, every redirect and reading the body
+ *   together (a timer destroys the request when the time is up, so a server that sends one byte
+ *   a second cannot hold it open), 512 KB body limit, no cookies, no credentials
  */
 import { lookup as dnsLookup } from 'node:dns/promises';
 import http from 'node:http';
@@ -118,6 +120,21 @@ export interface SafeResponse {
 
 const USER_AGENT = 'AdspherioBot/1.0 (+https://adspherio.com/bot; site verification)';
 
+const timeoutError = () => new SafeFetchError('The site took too long to answer', 'timeout');
+
+/** `promise`, or a timeout error when `deadline` (epoch ms) passes first. */
+function beforeDeadline<T>(promise: Promise<T>, deadline: number): Promise<T> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return Promise.reject(timeoutError());
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(timeoutError()), remaining);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 async function resolveSafely(
   hostname: string,
   options: Required<Pick<SafeFetchOptions, 'resolver' | 'isAllowedAddress'>>,
@@ -144,14 +161,29 @@ async function resolveSafely(
   return records[0]!;
 }
 
+/**
+ * One GET. `deadline` (epoch ms) is the end of the whole safeFetch call: a timer destroys the
+ * request then, whatever stage it is in (connecting, waiting, reading the body).
+ */
 function requestOnce(
   url: URL,
   target: { address: string; family: 4 | 6 },
-  timeoutMs: number,
+  deadline: number,
   maxBytes: number,
   accept: string,
 ): Promise<SafeResponse> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return Promise.reject(timeoutError());
   return new Promise((resolve, reject) => {
+    const clock: { timer?: NodeJS.Timeout } = {};
+    const settle =
+      <A>(fn: (arg: A) => void) =>
+      (arg: A) => {
+        clearTimeout(clock.timer);
+        fn(arg);
+      };
+    const done = settle(resolve);
+    const fail = settle(reject);
     const client = url.protocol === 'https:' ? https : http;
     const request = client.request(
       {
@@ -168,7 +200,8 @@ function requestOnce(
           else callback(null, target.address, target.family);
         },
         servername: url.hostname,
-        timeout: timeoutMs,
+        // Idle socket timeout; the overall deadline is the timer below.
+        timeout: remaining,
         agent: false,
       },
       (response) => {
@@ -184,7 +217,7 @@ function requestOnce(
         });
         response.on('end', () => {
           const bytes = Buffer.concat(chunks);
-          resolve({
+          done({
             status: response.statusCode ?? 0,
             url: url.toString(),
             headers: response.headers,
@@ -192,14 +225,19 @@ function requestOnce(
             bytes,
           });
         });
-        response.on('error', reject);
+        response.on('error', (error) =>
+          fail(
+            error instanceof SafeFetchError
+              ? error
+              : new SafeFetchError(`Could not read the page: ${error.message}`, 'network'),
+          ),
+        );
       },
     );
-    request.on('timeout', () =>
-      request.destroy(new SafeFetchError('The site took too long to answer', 'timeout')),
-    );
+    clock.timer = setTimeout(() => request.destroy(timeoutError()), remaining);
+    request.on('timeout', () => request.destroy(timeoutError()));
     request.on('error', (error) =>
-      reject(
+      fail(
         error instanceof SafeFetchError
           ? error
           : new SafeFetchError(`Could not connect: ${error.message}`, 'network'),
@@ -240,13 +278,15 @@ export async function safeFetch(
     ) {
       throw new SafeFetchError('Only the standard web ports are allowed', 'bad_url');
     }
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new SafeFetchError('The site took too long to answer', 'timeout');
-    const target = await resolveSafely(url.hostname.replace(/^\[|\]$/g, ''), settings);
+    if (deadline - Date.now() <= 0) throw timeoutError();
+    const target = await beforeDeadline(
+      resolveSafely(url.hostname.replace(/^\[|\]$/g, ''), settings),
+      deadline,
+    );
     const response = await requestOnce(
       url,
       target,
-      remaining,
+      deadline,
       settings.maxBytes,
       options.accept ?? 'text/html,text/plain;q=0.9,*/*;q=0.5',
     );

@@ -49,6 +49,8 @@ aiUsageSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 aiUsageSchema.index({ day: 1, feature: 1 });
 aiUsageSchema.index({ month: 1 });
 aiUsageSchema.index({ accountId: 1, at: -1 });
+// One account's spend this month (the account share, plan 16 security fixes M3).
+aiUsageSchema.index({ accountId: 1, month: 1 });
 
 export type AiUsage = InferSchemaType<typeof aiUsageSchema> & { _id: Types.ObjectId };
 export const AiUsageModel = model('AiUsage', aiUsageSchema);

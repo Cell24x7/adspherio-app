@@ -2,7 +2,12 @@
  * The Claude API client (plan 16 A1, A2, A14). Server only: the key never reaches the browser,
  * a log or a response.
  *
- * - `ANTHROPIC_API_KEY` set → the official SDK, 60 s timeout, the SDK's own retries (2).
+ * - `ANTHROPIC_API_KEY` set → the official SDK, 60 s timeout per attempt, one SDK retry
+ *   (`AI_MAX_RETRIES`). One retry covers a passing 429/529/5xx or dropped connection; more would
+ *   make an advertiser wait minutes (each attempt can take the full timeout) and the review job
+ *   has a time limit of its own (`AI_JOB_TIMEOUT_MS`, above two attempts). Every feature asks for
+ *   at most 8,000 output tokens, which fits in the 60 s timeout. A caller can abort a call with an
+ *   AbortSignal (the review job's time limit).
  *   Without a key → test mode (`isTestMode()`): the features answer with fixed samples and call
  *   nothing. The key is read from env.ts only (never the SDK's own environment or `ant` profile
  *   lookup), so tests and local runs without a key can never reach the API.
@@ -16,7 +21,9 @@
  *   (1.20.0) supports together with `output_config.format`. A refusal that is still a refusal
  *   after the fallback (`stop_reason: "refusal"`) means "no suggestion".
  * - `stop_reason` is checked before the answer is read; every call writes a usage row (tokens,
- *   cost, latency, result).
+ *   cost, latency, result). A call that timed out, lost its connection or was aborted may still
+ *   have been billed: its row carries an estimated cost (the prompt's input tokens, estimated
+ *   from its size, at the input price, once per attempt that may have reached the API).
  * - Tests inject a fake with the same `beta.messages.parse` shape (`setAiClientForTests`).
  */
 import Anthropic from '@anthropic-ai/sdk';
@@ -33,7 +40,9 @@ import { PROMPTS } from './prompts';
 import { recordUsage, type UsageRow } from './usage';
 
 export const AI_TIMEOUT_MS = 60_000;
-export const AI_MAX_RETRIES = 2;
+export const AI_MAX_RETRIES = 1;
+/** The most output tokens any feature asks for (thinking and answer): fits `AI_TIMEOUT_MS`. */
+export const AI_MAX_TOKENS = 8_000;
 export const AI_FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 type ParseParams = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
@@ -62,8 +71,16 @@ export interface AiResponse {
 }
 
 /** What this module needs from the SDK client (the real one, or a test fake). */
+export interface AiRequestOptions {
+  signal?: AbortSignal;
+}
+
 export interface AiClient {
-  beta: { messages: { parse(params: ParseParams): PromiseLike<AiResponse> } };
+  beta: {
+    messages: {
+      parse(params: ParseParams, options?: AiRequestOptions): PromiseLike<AiResponse>;
+    };
+  };
 }
 
 let override: AiClient | null | undefined;
@@ -101,13 +118,15 @@ export interface AiCallInput<S extends z.ZodType, R> {
    */
   accept: (output: z.output<S>) => R | null;
   effort: AiEffort;
-  /** Room for the adaptive thinking and the answer. */
+  /** Room for the adaptive thinking and the answer (at most `AI_MAX_TOKENS`). */
   maxTokens: number;
   /** The user message: the server's request block and the data blocks. */
   user: string;
   accountId: string | Types.ObjectId | null;
   role: UsageRow['role'];
   now?: Date;
+  /** Aborts the call (the review job's time limit). */
+  signal?: AbortSignal;
 }
 
 export type AiCallOutcome<T> =
@@ -121,6 +140,7 @@ function errorReason(error: unknown): string {
   if (error instanceof Anthropic.NotFoundError) return 'not_found';
   if (error instanceof Anthropic.RateLimitError) return 'rate_limited';
   if (error instanceof Anthropic.BadRequestError) return 'bad_request';
+  if (error instanceof Anthropic.APIUserAbortError) return 'aborted';
   if (error instanceof Anthropic.APIConnectionTimeoutError) return 'timeout';
   if (error instanceof Anthropic.APIConnectionError) return 'connection';
   if (error instanceof Anthropic.InternalServerError) return 'server_error';
@@ -145,7 +165,7 @@ function usageOf(response: AiResponse): { tokens: TokenUsage; cost: number; fall
   const fallback = iterations.some((entry) => entry.type === 'fallback_message');
   if (!fallback) {
     const tokens = tokensOf(response.usage);
-    return { tokens, cost: costUsdMicros(tokens, priceOf(env.AI_MODEL, env.AI_MODEL)), fallback };
+    return { tokens, cost: costUsdMicros(tokens, priceOf(env.AI_MODEL)), fallback };
   }
   const tokens: TokenUsage = {
     inputTokens: 0,
@@ -161,7 +181,7 @@ function usageOf(response: AiResponse): { tokens: TokenUsage; cost: number; fall
     tokens.outputTokens += part.outputTokens;
     tokens.cacheReadTokens += part.cacheReadTokens;
     tokens.cacheWriteTokens += part.cacheWriteTokens;
-    cost += costUsdMicros(part, priceOf(entry.model ?? env.AI_MODEL, env.AI_MODEL));
+    cost += costUsdMicros(part, priceOf(entry.model ?? env.AI_MODEL));
   }
   return { tokens, cost, fallback };
 }
@@ -174,6 +194,31 @@ const NO_TOKENS: TokenUsage = {
 };
 
 /**
+ * The input tokens of a prompt, estimated from its size: UTF-8 bytes / 3. English runs about
+ * 4 characters (bytes) per token and Devanagari about 1 character (3 bytes) per token, so this
+ * errs on the high side, as a budget estimate should.
+ */
+export function estimateInputTokens(texts: readonly string[]): number {
+  return Math.ceil(texts.reduce((sum, text) => sum + Buffer.byteLength(text, 'utf8'), 0) / 3);
+}
+
+/**
+ * What a failed call may have cost: a timeout means every attempt ran until the timeout (each
+ * one's input billed); a lost connection or an abort, one attempt. Input tokens only, at the
+ * input price (no cache discount): the output, if any, is unknown.
+ */
+function failedCallCost(reason: string, inputTokens: number): number {
+  const attempts =
+    reason === 'timeout'
+      ? AI_MAX_RETRIES + 1
+      : reason === 'connection' || reason === 'aborted'
+        ? 1
+        : 0;
+  if (attempts === 0) return 0;
+  return attempts * costUsdMicros({ ...NO_TOKENS, inputTokens }, priceOf(env.AI_MODEL));
+}
+
+/**
  * One Messages API call for a feature (see the file comment). Never throws for API problems:
  * the outcome says what happened, and it is logged in the usage log. Only for real calls:
  * callers answer in test mode themselves.
@@ -183,6 +228,7 @@ export async function callAi<S extends z.ZodType, R>(
 ): Promise<AiCallOutcome<R>> {
   const client = currentClient();
   if (!client) throw new Error('callAi needs an API key (test mode answers with samples)');
+  if (input.maxTokens > AI_MAX_TOKENS) throw new Error('maxTokens is above AI_MAX_TOKENS');
   const prompt = PROMPTS[input.feature];
   const now = input.now ?? new Date();
   const base = {
@@ -210,15 +256,18 @@ export async function callAi<S extends z.ZodType, R>(
   const started = performance.now();
   let response: AiResponse;
   try {
-    response = await client.beta.messages.parse({
-      model: env.AI_MODEL,
-      max_tokens: input.maxTokens,
-      betas: [AI_FALLBACK_BETA],
-      fallbacks: 'default',
-      system: [{ type: 'text', text: prompt.system, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: input.user }],
-      output_config: { effort: input.effort, format: lenientFormat },
-    });
+    response = await client.beta.messages.parse(
+      {
+        model: env.AI_MODEL,
+        max_tokens: input.maxTokens,
+        betas: [AI_FALLBACK_BETA],
+        fallbacks: 'default',
+        system: [{ type: 'text', text: prompt.system, cache_control: { type: 'ephemeral' } }],
+        messages: [{ role: 'user', content: input.user }],
+        output_config: { effort: input.effort, format: lenientFormat },
+      },
+      input.signal ? { signal: input.signal } : undefined,
+    );
   } catch (error) {
     const reason = errorReason(error);
     const latencyMs = Math.round(performance.now() - started);
@@ -232,8 +281,18 @@ export async function callAi<S extends z.ZodType, R>(
       },
       'AI request failed',
     );
+    // A call that may have reached the API is logged with its estimated cost (tokens stay 0:
+    // they are not known), so the budgets count it.
+    const cost = failedCallCost(reason, estimateInputTokens([prompt.system, input.user]));
     await recordUsage(
-      { ...base, ...NO_TOKENS, result: 'error', costUsdMicros: 0, latencyMs, reason },
+      {
+        ...base,
+        ...NO_TOKENS,
+        result: 'error',
+        costUsdMicros: cost,
+        latencyMs,
+        reason,
+      },
       now,
     );
     return { result: 'error', output: null, reason };

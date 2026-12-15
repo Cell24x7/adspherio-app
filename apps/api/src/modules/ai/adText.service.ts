@@ -23,12 +23,13 @@ import {
 import { Types, trusted } from 'mongoose';
 import { z } from 'zod';
 
+import { badRequest } from '@/lib/errors';
 import { logger } from '@/lib/logger';
 import { AdvertiserProfileModel } from '@/modules/accounts/advertiserProfile.model';
 import { AdModel } from '@/modules/ads/ad.model';
 import { ownCampaign } from '@/modules/campaigns/campaign.service';
 
-import { callAi, isTestMode, recordTestModeUsage } from './client';
+import { AI_MAX_TOKENS, callAi, isTestMode, recordTestModeUsage } from './client';
 import { landingPageText } from './landing';
 import { admitRequest } from './limits';
 import { checkPolicy, dataText } from './policy';
@@ -238,26 +239,90 @@ const NO_SUGGESTION = {
   error: 'AI suggestions are not available right now. Try again in a few minutes.',
 } as const;
 
-/** The landing URL and category to use: the request's, else the campaign's newest ad's. */
+/** A host in lower case without a leading "www.". */
+const siteHost = (host: string) =>
+  host
+    .toLowerCase()
+    .replace(/\.$/, '')
+    .replace(/^www\./, '');
+
+function hostOf(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const host = siteHost(new URL(url.includes('://') ? url : `https://${url}`).hostname);
+    // A bare top-level name ("com") would match every site under it.
+    return host.includes('.') ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when `host` is the site `allowed` or one of its subdomains. */
+const onSite = (host: string, allowed: string) => host === allowed || host.endsWith(`.${allowed}`);
+
+/**
+ * The advertiser's own sites (A5): the website in their profile and the landing domains of
+ * their ads (pending changes included).
+ */
+async function advertiserSites(advertiserId: string): Promise<string[]> {
+  const userId = new Types.ObjectId(advertiserId);
+  const [profile, domains, changeDomains] = await Promise.all([
+    AdvertiserProfileModel.findOne({ userId }).select('website').lean(),
+    AdModel.distinct('landingDomain', { advertiserId: userId }),
+    AdModel.distinct('pendingChange.landingDomain', { advertiserId: userId }),
+  ]);
+  const sites = new Set<string>();
+  for (const domain of [...domains, ...changeDomains].map(String)) {
+    const host = hostOf(domain);
+    if (host) sites.add(host);
+  }
+  const website = hostOf(profile?.website);
+  if (website) sites.add(website);
+  return [...sites];
+}
+
+const NOT_OWN_SITE =
+  'The AI reads only pages on your own sites: the website in your profile or the landing pages of your ads. Save the ad with this landing page first, or leave the landing page empty.';
+
+/**
+ * The landing URL and category to use (A5, A9):
+ * - URL: the request's, only on the advertiser's own sites, or (for a campaign's first ad) the
+ *   page sent with the campaignId; else the campaign's newest ad's. 400 for another site.
+ * - Category: never the client's word alone (it would lift the restricted-category check). With
+ *   a campaign: the request's category if one of the campaign's saved ads has it, else the
+ *   newest ad's. Without a campaign: none.
+ */
 async function landingFor(
   advertiserId: string,
   input: Input,
 ): Promise<{ url: string | null; categorySlug: string | null }> {
   let url = input.landingUrl ?? null;
-  let categorySlug = input.categorySlug ?? null;
+  let categorySlug: string | null = null;
+  let firstAd = false;
   if (input.campaignId) {
     const campaign = await ownCampaign(advertiserId, input.campaignId);
-    if (!url || !categorySlug) {
-      const ad = await AdModel.findOne({
-        campaignId: campaign._id,
-        status: trusted({ $ne: AdStatus.Archived }),
-      })
-        .sort({ createdAt: -1 })
-        .select('landingUrl categorySlug')
-        .lean();
-      url ??= ad?.landingUrl ?? null;
-      categorySlug ??= ad?.categorySlug ?? null;
-    }
+    const ads = await AdModel.find({
+      campaignId: campaign._id,
+      status: trusted({ $ne: AdStatus.Archived }),
+    })
+      .sort({ createdAt: -1 })
+      .select('landingUrl categorySlug pendingChange.categorySlug')
+      .lean();
+    firstAd = ads.length === 0;
+    const categories = new Set(
+      ads.flatMap((ad) => [ad.categorySlug, ad.pendingChange?.categorySlug].filter(Boolean)),
+    );
+    categorySlug =
+      input.categorySlug && categories.has(input.categorySlug)
+        ? input.categorySlug
+        : (ads[0]?.categorySlug ?? null);
+    url ??= ads[0]?.landingUrl ?? null;
+  }
+  if (input.landingUrl && !firstAd) {
+    const host = hostOf(input.landingUrl);
+    const sites = await advertiserSites(advertiserId);
+    if (!host || !sites.some((site) => onSite(host, site)))
+      throw badRequest(NOT_OWN_SITE, [{ path: 'landingUrl', message: NOT_OWN_SITE }]);
   }
   return { url, categorySlug };
 }
@@ -300,7 +365,7 @@ export async function writeAdText(
     feature: AiFeature.AdText,
     schema: AD_TEXT_WIRE_SCHEMAS[input.format],
     effort: 'low',
-    maxTokens: 8_000,
+    maxTokens: AI_MAX_TOKENS,
     user: adTextUserMessage({
       ...base,
       businessName: profile?.businessName ?? null,

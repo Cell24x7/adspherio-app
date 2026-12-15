@@ -101,8 +101,9 @@ const pendingChangeSchema = new Schema(
 
 /**
  * The AI review note (AIA-04, plan 16 A11) on the version waiting for review: the ad itself, or
- * its pending change. `forSubmittedAt` is that version's `submittedAt`: a note whose time no
- * longer matches is about an older version. Written by the `ai.review` job, only a hint for the
+ * its pending change. `revision` identifies that exact version (an edit while it waits keeps
+ * `submittedAt`, so the time alone cannot); a note whose revision no longer matches is about an
+ * older version. Written by the `ai.review` job, only a hint for the
  * reviewer; never shown to the advertiser.
  */
 const aiReviewSchema = new Schema(
@@ -128,6 +129,12 @@ const aiReviewSchema = new Schema(
     /** True when the note is about a pending change of an approved ad. */
     change: { type: Boolean, required: true },
     forSubmittedAt: { type: Date, required: true },
+    /**
+     * The review revision of that version (a hash of its texts, landing URL, category and
+     * creative files): the note is current only while the version in review has the same one.
+     * Notes made before it existed have none and count as about an older version.
+     */
+    revision: { type: String, maxlength: 64 },
     at: { type: Date, required: true },
   },
   { _id: false },

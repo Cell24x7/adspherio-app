@@ -78,7 +78,11 @@ export const aiAdTextRequestSchema = z
   .strictObject({
     /** One of the advertiser's campaigns: its newest ad's landing page is read. */
     campaignId: objectIdSchema.optional(),
-    /** The landing page the ad will use (read server-side, SSRF-safe). */
+    /**
+     * The landing page the ad will use (read server-side, SSRF-safe). Only a page on the
+     * advertiser's own sites (the website in their profile, their ads' landing pages), or, for
+     * a campaign's first ad, the page given with the campaignId; otherwise 400.
+     */
     landingUrl: httpsUrlSchema.optional(),
     product: z
       .string()
@@ -88,7 +92,10 @@ export const aiAdTextRequestSchema = z
     offer: z.string().trim().max(AI_TEXT_LIMITS.offer).optional(),
     language: AiLanguageSchema.default('en'),
     format: AdFormatSchema,
-    /** The ad's category: words of a restricted category are allowed only in its own ads. */
+    /**
+     * The ad's category: words of a restricted category are allowed only in its own ads. Used
+     * only when one of the campaign's saved ads has it (never on the client's word alone).
+     */
     categorySlug: categorySlug.optional(),
   })
   .refine((value) => Boolean(value.campaignId ?? value.landingUrl), {
@@ -233,6 +240,10 @@ export const aiSettingsRequestSchema = z.strictObject({
   aiEnabled: z.boolean(),
   aiDailyRequestsPerAccount: z.number().int().min(0).max(10_000),
   aiMonthlyBudgetUsdCents: z.number().int().min(0).max(100_000_000),
+  /** Left out: unchanged. */
+  aiAccountMonthlyShareBps: z.number().int().min(0).max(10_000).optional(),
+  /** Left out: unchanged. */
+  aiDailyReviewsPerAccount: z.number().int().min(0).max(10_000).optional(),
   note: z.string().trim().max(500).optional(),
 });
 export type AiSettingsRequest = z.input<typeof aiSettingsRequestSchema>;
@@ -241,6 +252,12 @@ export interface AiSettingsInfo {
   aiEnabled: boolean;
   aiDailyRequestsPerAccount: number;
   aiMonthlyBudgetUsdCents: number;
+  /** The most one account may use per month, as a share of the budget (basis points). */
+  aiAccountMonthlyShareBps: number;
+  /** AI review notes per account per IST day. */
+  aiDailyReviewsPerAccount: number;
+  /** Only the super admin may raise the budget or the account share. */
+  canRaiseBudget: boolean;
   /** The business settings version (send it back when saving). */
   version: number;
   /** True while the API has no Anthropic key. */

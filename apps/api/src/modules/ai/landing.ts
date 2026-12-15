@@ -1,8 +1,8 @@
 /**
  * Landing page text for the AI (plan 16 A5): fetched server-side with `safeFetch` (SSRF-safe:
  * public addresses only, every redirect checked, 10 s, size limit), the main text extracted
- * (title, meta description, headings, first paragraphs), emails and phone numbers removed, at
- * most 6,000 characters. Cached 24 hours in Redis by URL hash: `ai:lp:<sha256(url)>`. A page that
+ * (title, meta description, headings, first paragraphs; from the first 100 KB of the HTML, in
+ * linear time), emails and phone numbers removed, at most 6,000 characters. Cached 24 hours in Redis by URL hash: `ai:lp:<sha256(url)>`. A page that
  * cannot be read is not cached; the feature then works without it.
  */
 import { createHash } from 'node:crypto';
@@ -44,7 +44,8 @@ const ENTITIES: Record<string, string> = {
 };
 
 function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, code: string) => {
+  // Bounded alternatives: every `&` is looked at once, a few characters ahead at most.
+  return text.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,10});/gi, (whole, code: string) => {
     if (code[0] === '#') {
       const value =
         code[1] === 'x' || code[1] === 'X' ? parseInt(code.slice(2), 16) : Number(code.slice(1));
@@ -56,43 +57,150 @@ function decodeEntities(text: string): string {
   });
 }
 
-const plain = (html: string) =>
-  decodeEntities(html.replace(/<[^>]*>/g, ' '))
-    .replace(/\s+/g, ' ')
-    .trim();
+/*
+ * Everything below runs in time linear in the page size (the page comes from the internet: a
+ * regex that backtracks over it would block the event loop). Only the first 100 KB of the HTML
+ * are read; tags are found with `/<[^<>]*>/g` (each `<` scans only up to the next `<` or `>`),
+ * and blocks such as <script> are skipped with indexOf, never with a lazy `[\s\S]*?` regex.
+ */
 
-function metaContent(html: string, name: string): string | null {
-  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
-    const key = /\b(?:name|property)\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]?.toLowerCase();
-    if (key !== name) continue;
+/** HTML read for the text: the main text of a page is near its top. */
+export const LANDING_HTML_MAX = 100 * 1024;
+/** Characters kept from one title, heading or paragraph. */
+const ITEM_MAX = 1_000;
+/** Characters of a tag read for its attributes (meta tags are short). */
+const TAG_MAX = 2_000;
+
+const TAG = /<[^<>]*>/g;
+
+const plain = (html: string) => decodeEntities(html.replace(TAG, ' ')).replace(/\s+/g, ' ').trim();
+
+/** ASCII letters in lower case, every other character unchanged (so indexes still match). */
+const asciiLower = (text: string) => text.replace(/[A-Z]+/g, (run) => run.toLowerCase());
+
+const SKIPPED_BLOCKS = ['script', 'style', 'noscript', 'svg', 'template', 'iframe'] as const;
+const isNameChar = (char: string | undefined) => char !== undefined && /[a-z0-9-]/.test(char);
+
+/**
+ * The HTML without comments and without script, style, noscript, svg, template and iframe
+ * blocks (each replaced by a space). One pass with indexOf: an unclosed comment or block ends
+ * the page there.
+ */
+export function stripBlocks(html: string): string {
+  const lower = asciiLower(html);
+  const out: string[] = [];
+  let position = 0;
+  for (;;) {
+    const open = lower.indexOf('<', position);
+    if (open === -1) {
+      out.push(html.slice(position));
+      break;
+    }
+    let end = -1;
+    let skipped = false;
+    if (lower.startsWith('<!--', open)) {
+      const close = lower.indexOf('-->', open + 4);
+      end = close === -1 ? -1 : close + 3;
+      skipped = true;
+    } else {
+      const name = SKIPPED_BLOCKS.find(
+        (block) => lower.startsWith(block, open + 1) && !isNameChar(lower[open + 1 + block.length]),
+      );
+      if (name) {
+        const close = lower.indexOf(`</${name}`, open + 1 + name.length);
+        const closeEnd = close === -1 ? -1 : lower.indexOf('>', close);
+        end = closeEnd === -1 ? -1 : closeEnd + 1;
+        skipped = true;
+      }
+    }
+    if (!skipped) {
+      out.push(html.slice(position, open + 1));
+      position = open + 1;
+      continue;
+    }
+    out.push(html.slice(position, open), ' ');
+    if (end === -1) break;
+    position = end;
+  }
+  return out.join('');
+}
+
+/** The name of a tag (`<h1 class="x">` → `h1`, `</p>` → `/p`), lower case; null if none. */
+function tagName(tag: string): string | null {
+  const match = /^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]{0,15})(?![a-zA-Z0-9])/.exec(tag.slice(0, 40));
+  return match ? `${match[1] ?? ''}${match[2]!.toLowerCase()}` : null;
+}
+
+/**
+ * The plain text of each element named in `names` (closed by its own end tag), in page order.
+ * Elements inside a collected element are part of its text (like `<li><p>…</p></li>`). An
+ * element that is never closed is left out.
+ */
+function collectText(body: string, names: ReadonlySet<string>, limit: number): string[] {
+  const items: string[] = [];
+  let open: { name: string; parts: string[]; size: number } | null = null;
+  let last = 0;
+  for (const match of body.matchAll(TAG)) {
+    if (open && open.size < ITEM_MAX) {
+      const text = body.slice(last, Math.min(match.index, last + ITEM_MAX - open.size));
+      open.parts.push(text);
+      open.size += text.length;
+    }
+    last = match.index + match[0].length;
+    const name = tagName(match[0]);
+    if (!name) continue;
+    if (open) {
+      if (name === `/${open.name}`) {
+        items.push(plain(open.parts.join(' ')));
+        open = null;
+        if (items.length >= limit) break;
+      } else if (open.size < ITEM_MAX) open.parts.push(' ');
+    } else if (names.has(name)) open = { name, parts: [], size: 0 };
+  }
+  return items;
+}
+
+function metaContent(body: string, wanted: readonly string[]): string | null {
+  const found = new Map<string, string>();
+  for (const match of body.matchAll(TAG)) {
+    if (tagName(match[0]) !== 'meta') continue;
+    const tag = match[0].slice(0, TAG_MAX);
+    const key = /\b(?:name|property)\s*=\s*["']([^"']{1,100})["']/i.exec(tag)?.[1]?.toLowerCase();
+    if (!key || !wanted.includes(key) || found.has(key)) continue;
     const content = /\bcontent\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1];
-    if (content) return plain(content);
+    if (content) found.set(key, plain(content));
+  }
+  for (const key of wanted) {
+    const value = found.get(key);
+    if (value) return value;
   }
   return null;
 }
 
-/** The page's title, description, headings and first paragraphs, as plain text lines. */
+/**
+ * The page's title, description, headings and first paragraphs, as plain text lines, with
+ * emails and phone numbers removed. At most `max` characters, in time linear in the page size
+ * (only the first 100 KB of the HTML are read).
+ */
 export function extractPageText(html: string, max = LANDING_TEXT_MAX): string {
-  const body = html
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(script|style|noscript|svg|template|iframe)\b[\s\S]*?<\/\1\s*>/gi, ' ');
+  const body = stripBlocks(html.slice(0, LANDING_HTML_MAX));
   const lines: string[] = [];
-  const title = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(body)?.[1];
-  if (title && plain(title)) lines.push(`Title: ${plain(title)}`);
-  const description = metaContent(body, 'description') ?? metaContent(body, 'og:description');
+  const title = collectText(body, new Set(['title']), 1)[0];
+  if (title) lines.push(`Title: ${title}`);
+  const description = metaContent(body, ['description', 'og:description']);
   if (description) lines.push(`Description: ${description}`);
-  const headings = [...body.matchAll(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]\s*>/gi)]
-    .map((match) => plain(match[1] ?? ''))
+  const headings = collectText(body, new Set(['h1', 'h2', 'h3']), 60)
     .filter((text) => text.length >= 2)
     .slice(0, 15);
   if (headings.length) lines.push(`Headings: ${headings.join(' | ')}`);
-  const paragraphs = [...body.matchAll(/<(p|li)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi)]
-    .map((match) => plain(match[2] ?? ''))
+  const paragraphs = collectText(body, new Set(['p', 'li']), 120)
     .filter((text) => text.length >= 20)
     .slice(0, 30);
   for (const paragraph of paragraphs) lines.push(paragraph);
-  const text = redactContacts(lines.join('\n'));
-  return [...text].slice(0, max).join('');
+  // Cut before removing contacts (so that runs on a few thousand characters only), with some
+  // room so a number at the edge is still seen whole; then cut to the limit.
+  const cut = [...lines.join('\n')].slice(0, max + 100).join('');
+  return [...redactContacts(cut)].slice(0, max).join('');
 }
 
 /**

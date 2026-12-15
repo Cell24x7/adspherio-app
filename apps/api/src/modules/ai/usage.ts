@@ -1,9 +1,17 @@
 /**
- * AI usage log and the platform's monthly AI spend (plan 16 A7, A8).
+ * AI usage log and the AI spend per IST month: the platform's, and each account's (plan 16 A7,
+ * A8).
  *
- * Redis keeps `ai:month:<IST YYYY-MM>`: the month's cost in US-dollar micros. It is a cache of
- * the `aiUsage` rows: when it is missing (Redis flushed or restarted) it is rebuilt from them, so
- * the budget check never starts again from zero.
+ * Redis keeps `ai:month:<IST YYYY-MM>` (the platform) and `ai:month:<IST YYYY-MM>:<accountId>`
+ * (one account): the month's cost in US-dollar micros. They are a cache of the `aiUsage` rows,
+ * the source of truth:
+ * - a missing total is rebuilt from the rows (Redis flushed or restarted), so a budget check
+ *   never starts again from zero;
+ * - a new row's cost is added in one Lua script, only to a total that exists (a missing one is
+ *   rebuilt with the row in it);
+ * - a rebuilt total lives 5 minutes (`REBUILT_TTL_SECONDS`), then it is rebuilt again. A row
+ *   written while a total was being rebuilt (after the rows were added up, before the total was
+ *   stored) is in the next rebuild: a total is never short for more than 5 minutes.
  */
 import { istDayKey, istMonthKey, type AiFeature, type AiResult } from '@adspherio/shared';
 import type { Redis } from 'ioredis';
@@ -16,9 +24,18 @@ import { AI_USAGE_TTL_DAYS, AiUsageModel } from './aiUsage.model';
 import type { TokenUsage } from './pricing';
 
 const DAY_MS = 86_400_000;
-const MONTH_KEY_TTL_SECONDS = 40 * 86_400;
+export const REBUILT_TTL_SECONDS = 300;
 
 export const monthSpendKey = (month: string) => `ai:month:${month}`;
+export const accountMonthSpendKey = (accountId: string, month: string) =>
+  `ai:month:${month}:${accountId}`;
+
+/** Adds ARGV[1] to every total in KEYS that exists; missing ones are left to be rebuilt. */
+const ADD_TO_EXISTING = `
+for _, key in ipairs(KEYS) do
+  if redis.call('exists', key) == 1 then redis.call('incrby', key, ARGV[1]) end
+end
+return 0`;
 
 export interface UsageRow extends TokenUsage {
   accountId: string | Types.ObjectId | null;
@@ -34,32 +51,51 @@ export interface UsageRow extends TokenUsage {
   promptVersion?: string;
 }
 
-/** The month's spend from the usage rows (the source of truth). */
-async function monthSpendFromDb(month: string): Promise<number> {
+/** A month's spend from the usage rows (the source of truth). */
+async function spendFromDb(month: string, accountId: string | null): Promise<number> {
   const [row] = await (AiUsageModel as unknown as Model<never>).aggregate<{ total: number }>([
-    { $match: { month } },
+    { $match: { month, ...(accountId ? { accountId: new Types.ObjectId(accountId) } : {}) } },
     { $group: { _id: null, total: { $sum: '$costUsdMicros' } } },
   ]);
   return row?.total ?? 0;
 }
 
-/** This IST month's AI spend in US-dollar micros. */
-export async function monthSpend(now = new Date(), redis: Redis = getRedis()): Promise<number> {
-  const month = istMonthKey(now);
+async function cachedSpend(
+  key: string,
+  month: string,
+  accountId: string | null,
+  redis: Redis,
+): Promise<number> {
   try {
-    const cached = await redis.get(monthSpendKey(month));
+    const cached = await redis.get(key);
     if (cached !== null) return Number(cached);
   } catch (error) {
     logger.warn({ err: error }, 'AI month spend: Redis unavailable, reading the usage log');
-    return monthSpendFromDb(month);
+    return spendFromDb(month, accountId);
   }
-  const total = await monthSpendFromDb(month);
+  const total = await spendFromDb(month, accountId);
   try {
-    await redis.set(monthSpendKey(month), String(total), 'EX', MONTH_KEY_TTL_SECONDS, 'NX');
+    await redis.set(key, String(total), 'EX', REBUILT_TTL_SECONDS, 'NX');
   } catch {
     // The next read rebuilds it.
   }
   return total;
+}
+
+/** This IST month's AI spend of the platform, in US-dollar micros. */
+export async function monthSpend(now = new Date(), redis: Redis = getRedis()): Promise<number> {
+  const month = istMonthKey(now);
+  return cachedSpend(monthSpendKey(month), month, null, redis);
+}
+
+/** This IST month's AI spend of one account (its requests and its ads' review notes). */
+export async function accountMonthSpend(
+  accountId: string,
+  now = new Date(),
+  redis: Redis = getRedis(),
+): Promise<number> {
+  const month = istMonthKey(now);
+  return cachedSpend(accountMonthSpendKey(accountId, month), month, accountId, redis);
 }
 
 /** Writes one usage row and adds its cost to the month's total. Never throws. */
@@ -91,11 +127,13 @@ export async function recordUsage(row: UsageRow, now = new Date()): Promise<void
     return;
   }
   if (row.costUsdMicros <= 0) return;
-  const key = monthSpendKey(istMonthKey(now));
+  const month = istMonthKey(now);
+  const keys = [
+    monthSpendKey(month),
+    ...(row.accountId ? [accountMonthSpendKey(String(row.accountId), month)] : []),
+  ];
   try {
-    const redis = getRedis();
-    // Only add to a total that exists; a missing one is rebuilt from the rows (this one included).
-    if ((await redis.exists(key)) === 1) await redis.incrby(key, row.costUsdMicros);
+    await getRedis().eval(ADD_TO_EXISTING, keys.length, ...keys, String(row.costUsdMicros));
   } catch (error) {
     logger.warn({ err: error }, 'AI month spend: Redis unavailable, the next read rebuilds it');
   }

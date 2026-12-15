@@ -659,6 +659,11 @@ describe('admin ad review: the AI note (AIA-04)', () => {
     expect(screen.getByText('AI suggestion — you decide')).toBeTruthy();
     expect(screen.getByText('Needs attention')).toBeTruthy();
     expect(screen.getByText('The claim and the landing page need a look.')).toBeTruthy();
+    // The summary is labelled as AI text from the advertiser's own content.
+    expect(
+      screen.getByRole('heading', { name: 'AI text, written from the advertiser’s own content' }),
+    ).toBeTruthy();
+    expect(screen.getByText(/what AdspherioBot saw on the landing page/)).toBeTruthy();
     expect(screen.getByText('Misleading or absolute claim')).toBeTruthy();
     expect(screen.getByText('(found by our rule check)')).toBeTruthy();
     expect(screen.getByText('Landing page does not match the ad')).toBeTruthy();
@@ -687,21 +692,38 @@ describe('admin ad review: the AI note (AIA-04)', () => {
     expect(screen.getByText('No flags.')).toBeTruthy();
   });
 
-  it('shows no note when there is none, and the verdict in the queue', async () => {
-    stubApi('admin', ({ path }) => {
+  it('shows only "Needs attention" in the queue: no "Looks OK", nothing for an old note', async () => {
+    const calls = stubApi('admin', ({ path }) => {
       if (path === '/admin/ads')
-        return json([adminAd(review()), { ...adminAd(null), id: 'a2', name: 'Plain ad' }], {
-          page: 1,
-          limit: 20,
-          total: 2,
-          totalPages: 1,
-        });
+        return json(
+          [
+            adminAd(review()),
+            { ...adminAd(review({ verdict: 'looks_ok', flags: [] })), id: 'a2', name: 'Fine ad' },
+            { ...adminAd(review({ current: false })), id: 'a3', name: 'Edited ad' },
+            { ...adminAd(null), id: 'a4', name: 'Plain ad' },
+          ],
+          { page: 1, limit: 20, total: 4, totalPages: 1 },
+        );
       return null;
     });
     renderAt('/admin/ads');
     const table = await screen.findByRole('table');
-    expect(await within(table).findByText('Needs attention')).toBeTruthy();
+    expect(await within(table).findAllByText('Needs attention')).toHaveLength(1);
+    expect(within(table).queryByText('Looks OK')).toBeNull();
     expect(within(table).getByRole('columnheader', { name: 'AI note' })).toBeTruthy();
+    // The verdict does not sort the queue: the rows stay in the server's order.
+    const names = within(table)
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => row.textContent ?? '');
+    expect(
+      names.map(
+        (text) => ['Fine ad', 'Edited ad', 'Plain ad'].find((n) => text.includes(n)) ?? 'first',
+      ),
+    ).toEqual(['first', 'Fine ad', 'Edited ad', 'Plain ad']);
+    // And it is not sent as a sort or filter.
+    const query = calls.find((call) => call.path === '/admin/ads')!.query;
+    expect([...query.keys()].some((key) => /ai|verdict/i.test(key))).toBe(false);
   });
 });
 
@@ -711,6 +733,9 @@ const settings = (over: Partial<AiSettingsInfo> = {}): AiSettingsInfo => ({
   aiEnabled: true,
   aiDailyRequestsPerAccount: 50,
   aiMonthlyBudgetUsdCents: 5_000,
+  aiAccountMonthlyShareBps: 2_000,
+  aiDailyReviewsPerAccount: 20,
+  canRaiseBudget: false,
   version: 7,
   testMode: true,
   model: 'claude-opus-5-5',
@@ -849,6 +874,22 @@ describe('admin AI page (plan 16 A7, A8, A11)', () => {
     const daily = screen.getByLabelText('Requests per advertiser per day');
     await user.clear(daily);
     await user.type(daily, '20');
+    // The share per advertiser (per cent → basis points) and the review notes per day.
+    const share = screen.getByLabelText('Most one advertiser may use per month (% of the budget)');
+    expect((share as HTMLInputElement).value).toBe('20');
+    await user.clear(share);
+    await user.type(share, '150');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Enter a share from 0 to 100, for example 20')).toBeTruthy();
+    expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+    await user.clear(share);
+    await user.type(share, '12.5');
+    const reviews = screen.getByLabelText('AI review notes per advertiser per day');
+    expect((reviews as HTMLInputElement).value).toBe('20');
+    await user.clear(reviews);
+    await user.type(reviews, '15');
+    // Only the super admin may raise the budget or the share.
+    expect(screen.getByText(/Only the super admin can raise the monthly budget/)).toBeTruthy();
     await user.type(screen.getByLabelText(/Note for the history/), 'Launch week');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
@@ -857,9 +898,24 @@ describe('admin AI page (plan 16 A7, A8, A11)', () => {
         aiEnabled: false,
         aiDailyRequestsPerAccount: 20,
         aiMonthlyBudgetUsdCents: 7_550,
+        aiAccountMonthlyShareBps: 1_250,
+        aiDailyReviewsPerAccount: 15,
         note: 'Launch week',
       }),
     );
+  });
+
+  it('shows the super admin no note about raising the limits', async () => {
+    stubApi('admin', ({ path }) => {
+      if (path === '/admin/ai/settings') return json(settings({ canRaiseBudget: true }));
+      if (path === '/admin/ai/usage') return json(usage());
+      if (path === '/admin/ai/agreement') return json(weeks);
+      return null;
+    });
+    renderAt('/admin/ai');
+    await screen.findByRole('switch', { name: 'AI suggestions' });
+    expect(screen.getByLabelText('AI review notes per advertiser per day')).toBeTruthy();
+    expect(screen.queryByText(/Only the super admin can raise the monthly budget/)).toBeNull();
   });
 
   it('shows when the budget is reached, and reloads after someone else saved', async () => {

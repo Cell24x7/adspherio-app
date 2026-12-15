@@ -153,21 +153,51 @@ const RESTRICTED_LABELS: Record<string, string> = {
   'health-medicine': 'health',
 };
 
-const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/u;
+/*
+ * Every repeat below is bounded (local part at most 64 characters, domain labels at most 63, at
+ * most 5 labels), so a search over long text without a match stays linear: an unbounded `+`
+ * before the `@` made a page of letters with no `@` take quadratic time.
+ */
+const EMAIL = /[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){1,4}/u;
 const PHONE_PATTERNS = [
   // Indian mobile, with or without +91 / 0, one space or dash allowed after 5 digits.
   /(?<!\d)(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/u,
   // Toll-free and landlines with an STD code.
   /(?<!\d)1800[\s-]?\d{3}[\s-]?\d{3,4}(?!\d)/u,
   /(?<!\d)0\d{2,4}[\s-]\d{6,8}(?!\d)/u,
-  // Any 10 or more digits in a row.
-  /\d{10,}/u,
+  // Any 10 or more digits in a row (a greedy run: linear, it never backtracks into itself).
+  /(?<!\d)\d{10,}/u,
 ];
 const URL_PATTERNS = [
   /https?:\/\//iu,
   /(?<![\p{L}\p{N}])www\./iu,
-  /(?<![\p{L}\p{N}@.])[a-z0-9-]{2,}\.(?:com|in|co\.in|net|org|co|io|shop|store|app|xyz|info|biz|online|site)(?![\p{L}\p{N}])/iu,
+  /(?<![\p{L}\p{N}@.])[a-z0-9-]{2,63}\.(?:com|in|co\.in|net|org|co|io|shop|store|app|xyz|info|biz|online|site)(?![\p{L}\p{N}])/iu,
 ];
+
+/**
+ * Cyrillic and Greek letters that look like Latin ones (NFKC does not change them): "gun" with a
+ * Cyrillic "u"-like letter, "guаranteed" with a Cyrillic "а".
+ */
+const LOOKALIKES = 'авеёкмнорстухіїјѕԁһԛԝӏɡıАВЕКМНОРСТУХІЈЅԀҺԚԜӀαεικνορτυχΑΒΕΖΗΙΚΜΝΟΡΤΥΧ';
+const LATIN = 'abeekmhopctyxiijsdhqwlgiABEKMHOPCTYXIJSDHQWIaeikvoptuxABEZHIKMNOPTYX';
+const HOMOGLYPHS = new Map([...LOOKALIKES].map((char, index) => [char, LATIN[index]!]));
+const HOMOGLYPH = new RegExp(`[${LOOKALIKES}]`, 'gu');
+/** Invisible format characters: zero-width space, ZWNJ, ZWJ, soft hyphen, word joiner, BOM… */
+const INVISIBLE = /\p{Cf}/gu;
+
+/**
+ * The text the rules are matched against (never shown or stored): compatibility forms folded
+ * (NFKC: full-width "ｇｕｎ", mathematical letters, ligatures; outside Devanagari, whose letters
+ * are left as written), look-alike Cyrillic and Greek letters made Latin, and invisible
+ * characters (ZWNJ and ZWJ included) removed, so "g\u200Dun" is "gun".
+ */
+export function policyText(text: string): string {
+  return text
+    .replace(/[^\p{Script=Devanagari}]+/gu, (run) => run.normalize('NFKC'))
+    .replace(HOMOGLYPH, (char) => HOMOGLYPHS.get(char) ?? char)
+    .replace(INVISIBLE, '')
+    .normalize('NFC');
+}
 
 function firstMatch(text: string, rules: readonly Rule[]): string | null {
   for (const rule of rules) if (rule.pattern.test(text)) return rule.label;
@@ -197,7 +227,7 @@ export function checkPolicy(
   texts: readonly string[],
   context: PolicyContext = {},
 ): AiPolicyIssue[] {
-  const text = texts.join('\n').normalize('NFC');
+  const text = policyText(texts.join('\n'));
   const issues: AiPolicyIssue[] = [];
   const claim = firstMatch(text, ABSOLUTE_CLAIMS);
   if (claim)

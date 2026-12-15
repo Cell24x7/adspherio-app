@@ -109,8 +109,24 @@ export const businessSettingsSchema = z
     aiEnabled: z.boolean().default(true),
     /** AI requests (ad text and targeting) one account may make per IST day. 0 = none. */
     aiDailyRequestsPerAccount: count(0, 10_000).default(50),
-    /** Platform AI spend per IST month, in US cents (5,000 = $50). Reached: requests answer 429. */
+    /**
+     * Platform AI spend per IST month, in US cents (5,000 = $50). Reached: requests answer 429
+     * and no review notes are made. Only the super admin may raise it.
+     */
     aiMonthlyBudgetUsdCents: count(0, 100_000_000).default(5_000),
+    /**
+     * The most one account's AI use (its suggestions and the review notes on its ads) may cost
+     * in an IST month, as a share of the monthly budget in basis points (2,000 = 20%). Reached:
+     * that account's requests answer 429 and its ads get no review note until the next month.
+     * Only the super admin may raise it.
+     */
+    aiAccountMonthlyShareBps: bps.default(2_000),
+    /**
+     * AI review notes made per account per IST day (separate from its own requests, so review
+     * notes never use up an advertiser's suggestions). Beyond it the ad goes to review without a
+     * note. 0 = none.
+     */
+    aiDailyReviewsPerAccount: count(0, 10_000).default(20),
   })
   .refine((value) => value.maxTopupPaise >= value.minTopupPaise, {
     path: ['maxTopupPaise'],

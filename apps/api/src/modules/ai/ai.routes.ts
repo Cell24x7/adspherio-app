@@ -60,8 +60,8 @@ export const adminAiRouter: Router = Router();
 adminAiRouter.use(authorize({ roles: [Role.Admin] }));
 adminAiRouter.get(
   '/settings',
-  h(async (_req, res) => {
-    ok(res, await admin.getAiSettings());
+  h(async (req, res) => {
+    ok(res, await admin.getAiSettings(authOf(req).isSuperAdmin));
   }),
 );
 adminAiRouter.put(

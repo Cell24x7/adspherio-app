@@ -365,9 +365,16 @@ export const AI_JOB = { review: 'ai.review' } as const;
 export const aiReviewJobSchema = z.strictObject({ adId: objectIdSchema });
 export type AiReviewJobData = z.infer<typeof aiReviewJobSchema>;
 
+/** How long a review note waits after the last submit or edit of an ad (coalescing). */
+export const AI_REVIEW_DELAY_MS = 60_000;
+
 /**
- * Queues an AI note for an ad that went to review. jobId = ad + time, so a quick second submit
- * queues again; the job skips a version that already has its note.
+ * Queues an AI note for an ad that went to review, 60 s later, at most one waiting per ad
+ * (BullMQ deduplication in debounce mode: `ttl` = the delay, `extend`, `replace`). While the
+ * job is still delayed, another submit or edit of the same ad replaces it and starts the 60 s
+ * again, so a burst of edits costs one note, about the last version. Once the job has started
+ * (or the ttl has passed) a new add makes a new job; the review then skips a version that already
+ * has its note (`already_done`) and never stores a note about a version that changed meanwhile.
  */
 export async function enqueueAiReview(
   data: AiReviewJobData,
@@ -375,7 +382,13 @@ export async function enqueueAiReview(
 ): Promise<string> {
   const parsed = aiReviewJobSchema.parse(data);
   const job = await queue.add(AI_JOB.review, parsed, {
-    jobId: `ai-review-${parsed.adId}-${Date.now().toString()}`,
+    delay: AI_REVIEW_DELAY_MS,
+    deduplication: {
+      id: `ai-review-${parsed.adId}`,
+      ttl: AI_REVIEW_DELAY_MS,
+      extend: true,
+      replace: true,
+    },
     attempts: 2,
     backoff: { type: 'exponential', delay: 30_000 },
     removeOnComplete: { age: 86_400, count: 1_000 },

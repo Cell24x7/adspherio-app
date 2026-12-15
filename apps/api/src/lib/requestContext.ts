@@ -8,6 +8,8 @@ import { hashIp } from '@/lib/crypto';
 export interface RequestContext {
   actorId?: string;
   actorRole: Role | 'system';
+  /** True for the super admin (AUTH-06): some limits only they may raise. */
+  isSuperAdmin?: boolean;
   ip: string;
   ipHash: string;
   userAgent: string;
@@ -20,6 +22,7 @@ export function requestContext(req: Request): RequestContext {
   return {
     ...(req.auth ? { actorId: req.auth.userId } : {}),
     actorRole: req.auth?.role ?? 'system',
+    ...(req.auth?.isSuperAdmin ? { isSuperAdmin: true } : {}),
     ip,
     ipHash: hashIp(ip),
     userAgent,

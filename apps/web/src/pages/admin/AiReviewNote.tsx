@@ -1,6 +1,8 @@
 /**
  * The AI note on an ad in review (AIA-04, plan 16 A11, A12): the verdict, the flags with their
- * reasons, and a clear "you decide". Only a hint: the reviewer decides as before.
+ * reasons, and a clear "you decide". Only a hint: the reviewer decides as before. The summary is
+ * labelled as AI text written from the advertiser's own content (it can repeat what the ad or
+ * the page says), and the note says it is based on what AdspherioBot saw.
  */
 import type { AiReviewInfo, AiReviewVerdict } from '@adspherio/shared';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
@@ -48,7 +50,14 @@ export function AiReviewNote({ note }: { note: AiReviewInfo }) {
             yourself.
           </Alert>
         )}
-        {note.summary ? <p>{note.summary}</p> : null}
+        {note.summary ? (
+          <div className="space-y-1">
+            <h3 className="text-xs font-medium text-muted-foreground">
+              AI text, written from the advertiser’s own content
+            </h3>
+            <p>{note.summary}</p>
+          </div>
+        ) : null}
         {note.flags.length ? (
           <div className="space-y-1.5">
             <h3 className="text-sm font-semibold text-brand-navy">
@@ -74,6 +83,10 @@ export function AiReviewNote({ note }: { note: AiReviewInfo }) {
         ) : (
           <p className="text-muted-foreground">No flags.</p>
         )}
+        <p className="text-xs text-muted-foreground">
+          Based on the ad and on what AdspherioBot saw on the landing page when the note was made;
+          the page may show other visitors something else. Open it yourself.
+        </p>
         <p className="text-xs text-muted-foreground">
           Made {formatDateTime(note.at)} (India time). The AI can be wrong; approve or reject on
           your own judgement.

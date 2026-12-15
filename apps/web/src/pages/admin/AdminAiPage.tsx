@@ -73,13 +73,35 @@ const shareBps = (part: number, whole: number) =>
 // Switch and limits
 // ---------------------------------------------------------------------------------------------
 
-type SettingsField = 'aiDailyRequestsPerAccount' | 'aiMonthlyBudgetUsdCents';
+type SettingsField =
+  | 'aiDailyRequestsPerAccount'
+  | 'aiMonthlyBudgetUsdCents'
+  | 'aiAccountMonthlyShareBps'
+  | 'aiDailyReviewsPerAccount';
+const SETTINGS_FIELDS: readonly string[] = [
+  'aiDailyRequestsPerAccount',
+  'aiMonthlyBudgetUsdCents',
+  'aiAccountMonthlyShareBps',
+  'aiDailyReviewsPerAccount',
+];
+
+/** "20" or "12.5" (per cent, up to 2 decimals) → basis points; null when not a share. */
+function bpsFromPercentText(text: string): number | null {
+  const value = text.trim();
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(value)) return null;
+  const bps = Math.round(Number(value) * 100);
+  return bps <= 10_000 ? bps : null;
+}
+
+const wholeCount = (text: string) => (/^\d{1,5}$/.test(text.trim()) ? Number(text.trim()) : null);
 
 function SettingsForm({ settings }: { settings: AiSettingsInfo }) {
   const client = useQueryClient();
   const [enabled, setEnabled] = useState(settings.aiEnabled);
   const [daily, setDaily] = useState(settings.aiDailyRequestsPerAccount.toString());
   const [budget, setBudget] = useState(dollarTextFromCents(settings.aiMonthlyBudgetUsdCents));
+  const [share, setShare] = useState((settings.aiAccountMonthlyShareBps / 100).toString());
+  const [reviews, setReviews] = useState(settings.aiDailyReviewsPerAccount.toString());
   const [note, setNote] = useState('');
   const [errors, setErrors] = useState<Partial<Record<SettingsField, string>>>({});
   const save = useMutation({
@@ -103,10 +125,7 @@ function SettingsForm({ settings }: { settings: AiSettingsInfo }) {
           Object.fromEntries(
             error.details
               .map((detail) => [detail.path.replace(/^values\./, ''), detail.message] as const)
-              .filter(
-                ([path]) =>
-                  path === 'aiDailyRequestsPerAccount' || path === 'aiMonthlyBudgetUsdCents',
-              ),
+              .filter(([path]) => SETTINGS_FIELDS.includes(path)),
           ),
         );
       }
@@ -116,19 +135,34 @@ function SettingsForm({ settings }: { settings: AiSettingsInfo }) {
 
   function submit() {
     const next: Partial<Record<SettingsField, string>> = {};
-    const dailyValue = /^\d{1,5}$/.test(daily.trim()) ? Number(daily.trim()) : null;
+    const dailyValue = wholeCount(daily);
     if (dailyValue === null || dailyValue > 10_000)
       next.aiDailyRequestsPerAccount = 'Enter a whole number from 0 to 10,000';
     const cents = centsFromDollarText(budget);
     if (cents === null || cents > 100_000_000)
       next.aiMonthlyBudgetUsdCents = 'Enter an amount in dollars, for example 50 or 49.99';
+    const shareBps = bpsFromPercentText(share);
+    if (shareBps === null)
+      next.aiAccountMonthlyShareBps = 'Enter a share from 0 to 100, for example 20';
+    const reviewsValue = wholeCount(reviews);
+    if (reviewsValue === null || reviewsValue > 10_000)
+      next.aiDailyReviewsPerAccount = 'Enter a whole number from 0 to 10,000';
     setErrors(next);
-    if (Object.keys(next).length || dailyValue === null || cents === null) return;
+    if (
+      Object.keys(next).length ||
+      dailyValue === null ||
+      cents === null ||
+      shareBps === null ||
+      reviewsValue === null
+    )
+      return;
     save.mutate({
       version: settings.version,
       aiEnabled: enabled,
       aiDailyRequestsPerAccount: dailyValue,
       aiMonthlyBudgetUsdCents: cents,
+      aiAccountMonthlyShareBps: shareBps,
+      aiDailyReviewsPerAccount: reviewsValue,
       ...(note.trim() ? { note: note.trim() } : {}),
     });
   }
@@ -209,7 +243,51 @@ function SettingsForm({ settings }: { settings: AiSettingsInfo }) {
           </p>
           {errorText('aiMonthlyBudgetUsdCents')}
         </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="ai-share">Most one advertiser may use per month (% of the budget)</Label>
+          <div className="relative">
+            <Input
+              id="ai-share"
+              inputMode="decimal"
+              className="pr-7 tabular-nums"
+              value={share}
+              onChange={(event) => setShare(event.target.value)}
+              aria-invalid={errors.aiAccountMonthlyShareBps ? true : undefined}
+              aria-describedby={describedBy('aiAccountMonthlyShareBps', 'ai-share-hint')}
+            />
+            <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-muted-foreground">
+              %
+            </span>
+          </div>
+          <p id="ai-share-hint" className="text-xs text-muted-foreground">
+            Their suggestions and the AI notes on their ads together. When it is reached, that
+            advertiser’s AI stops until the next month.
+          </p>
+          {errorText('aiAccountMonthlyShareBps')}
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="ai-reviews">AI review notes per advertiser per day</Label>
+          <Input
+            id="ai-reviews"
+            inputMode="numeric"
+            value={reviews}
+            onChange={(event) => setReviews(event.target.value)}
+            aria-invalid={errors.aiDailyReviewsPerAccount ? true : undefined}
+            aria-describedby={describedBy('aiDailyReviewsPerAccount', 'ai-reviews-hint')}
+          />
+          <p id="ai-reviews-hint" className="text-xs text-muted-foreground">
+            Notes on their ads waiting for review, per India day. More ads go to review without a
+            note. 0 = none.
+          </p>
+          {errorText('aiDailyReviewsPerAccount')}
+        </div>
       </div>
+      {settings.canRaiseBudget ? null : (
+        <p className="text-xs text-muted-foreground">
+          Only the super admin can raise the monthly budget or the share per advertiser. You can
+          lower them.
+        </p>
+      )}
       <div className="space-y-1.5">
         <Label htmlFor="ai-note">
           Note for the history <span className="font-normal text-muted-foreground">(optional)</span>

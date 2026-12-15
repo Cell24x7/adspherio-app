@@ -15,7 +15,7 @@ import mongoose from 'mongoose';
 import type { z } from 'zod';
 
 import { env } from '@/config/env';
-import { conflict, notFound } from '@/lib/errors';
+import { conflict, forbidden, notFound } from '@/lib/errors';
 import type { RequestContext } from '@/lib/requestContext';
 import { audit } from '@/modules/audit/audit.service';
 
@@ -63,6 +63,22 @@ export async function getSettingsGroup<K extends SettingKey>(key: K): Promise<Se
   };
 }
 
+/**
+ * AI spend limits only the super admin may raise (plan 16 security fixes L7): the monthly budget
+ * and one account's share of it. Lowering them, and system jobs and scripts, are not limited.
+ */
+const SUPER_ADMIN_RAISES = ['aiMonthlyBudgetUsdCents', 'aiAccountMonthlyShareBps'] as const;
+
+function assertMayRaise(before: unknown, after: unknown, ctx: RequestContext): void {
+  if (ctx.actorRole === 'system' || ctx.isSuperAdmin) return;
+  const old = SETTINGS_SCHEMAS.business.parse(before ?? {});
+  const next = after as SettingValues<'business'>;
+  if (SUPER_ADMIN_RAISES.some((field) => next[field] > old[field]))
+    throw forbidden(
+      'Only the super admin can raise the AI monthly budget or the share one account may use.',
+    );
+}
+
 /** Saves a whole group. 409 when someone saved a newer version meanwhile. */
 export async function updateSettings<K extends SettingKey>(
   key: K,
@@ -82,6 +98,7 @@ export async function updateSettings<K extends SettingKey>(
         );
       }
       before = current?.values ?? null;
+      if (key === 'business') assertMayRaise(before, values, ctx);
       const next = currentVersion + 1;
       await SettingModel.updateOne(
         { _id: key },

@@ -30,15 +30,29 @@ export interface TokenUsage {
 
 const warned = new Set<string>();
 
-/** The price of `model`; a model missing from the table is priced as the configured one. */
-export function priceOf(model: string, configured: string): ModelPrice {
-  const price = AI_PRICES[model] ?? AI_PRICES[configured];
-  if (price && AI_PRICES[model]) return price;
+/** Each part at the highest price in the table: for a model whose price is not known. */
+export const HIGHEST_PRICE: Readonly<ModelPrice> = Object.values(AI_PRICES).reduce(
+  (highest, price) => ({
+    input: Math.max(highest.input, price.input),
+    output: Math.max(highest.output, price.output),
+    cacheRead: Math.max(highest.cacheRead, price.cacheRead),
+    cacheWrite: Math.max(highest.cacheWrite, price.cacheWrite),
+  }),
+  { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+);
+
+/**
+ * The price of `model`. A model missing from the table (a server-side fallback model, or a new
+ * `AI_MODEL`) is priced at the highest known rate, so the budget is never under-counted.
+ */
+export function priceOf(model: string): ModelPrice {
+  const price = AI_PRICES[model];
+  if (price) return price;
   if (!warned.has(model)) {
     warned.add(model);
-    logger.warn({ model }, 'no AI price for this model: priced as the configured model');
+    logger.warn({ model }, 'no AI price for this model: priced at the highest known rate');
   }
-  return price ?? AI_PRICES['claude-opus-5-5']!;
+  return HIGHEST_PRICE;
 }
 
 /** Cost in US-dollar micros, rounded up so the budget is never under-counted. */

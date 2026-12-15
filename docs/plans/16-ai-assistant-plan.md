@@ -46,3 +46,17 @@
 ## Part C: Out of scope here
 
 - Image generation; AI chat assistant; automatic publishing of AI text; AI for publishers; fine-tuning.
+
+## Security review fixes (2026-12-15)
+
+- **H1** Landing page extraction is linear: the HTML is cut to 100 KB first, tags and blocks are removed with linear scans, the contact-detail patterns are bounded, and the text is cut before contacts are redacted (a 512 KB adversarial page is extracted in well under 200 ms).
+- **M1** `safeFetch` has a total deadline across the body and redirects (a slow-drip server can no longer hold a call open); AI jobs have a job-level timeout.
+- **M2** A review note belongs to a review revision (a hash of the reviewed fields); a note made for an older version is never stored or shown as current.
+- **M3** One review job per ad (coalesced, delayed), a per-account daily review cap (`aiDailyReviewsPerAccount`, default 20), and a per-account share of the monthly budget for every AI feature (`aiAccountMonthlyShareBps`, default 20%).
+- **L1** The admin review list shows only "Needs attention"; the verdict never drives sorting or bulk actions; the summary is labelled as AI text written from the advertiser's own content and the note says it is based on what AdspherioBot saw.
+- **L2** The ad-text landing URL must be on the advertiser's own landing domains.
+- **L3** One SDK retry on user-facing calls, an estimated cost is recorded on timeouts and dropped connections, the monthly spend counter is updated atomically, and unknown models are priced at the highest known rate.
+- **L4** Zero-width joiners and look-alike characters are normalised before the policy check.
+- **L5** Limits are checked before the targeting choices are built.
+- **L6** The policy exemption uses the campaign's stored category, never one sent by the client.
+- **L7** Only the super admin can raise the AI monthly budget or an account's share of it.

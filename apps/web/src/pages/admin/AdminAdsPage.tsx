@@ -159,8 +159,14 @@ export function AdminAdsPage() {
           {
             key: 'ai',
             header: 'AI note',
+            // Only "Needs attention" on a current note: no "Looks OK" in the queue, so the AI's
+            // verdict never reads as an approval (it drives no sorting or bulk action either).
             cell: (row: AdminAdItem) =>
-              row.aiReview ? <AiVerdictBadge verdict={row.aiReview.verdict} /> : '—',
+              row.aiReview?.verdict === 'needs_attention' && row.aiReview.current ? (
+                <AiVerdictBadge verdict="needs_attention" />
+              ) : (
+                '—'
+              ),
           },
         ]
       : []),

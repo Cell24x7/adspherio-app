@@ -46,7 +46,7 @@ import { GeoStateModel } from '@/modules/geo/geoState.model';
 import { matchInterests } from '@/modules/interests/match';
 import { getSettings, type SettingValues } from '@/modules/settings/settings.service';
 
-import { callAi, isTestMode, recordTestModeUsage } from './client';
+import { AI_MAX_TOKENS, callAi, isTestMode, recordTestModeUsage } from './client';
 import { admitRequest } from './limits';
 import { dataText } from './policy';
 
@@ -363,10 +363,11 @@ export async function suggestTargeting(
   input: Input,
   now = new Date(),
 ): Promise<AiTargetingAnswer> {
-  const business = await getSettings('business');
-  // Choices first: an unknown city or pincode is a 400 that does not use up a request.
-  const choices = await buildChoices(input, business);
+  // The switch and the limits first: nothing is looked up while the AI is off or used up (an
+  // unknown city or pincode then answers 400 and counts as a request).
   await admitRequest(advertiserId, AiFeature.Targeting, now);
+  const business = await getSettings('business');
+  const choices = await buildChoices(input, business);
   const fallbackExplanation = 'Suggested from your business type, location and goal.';
 
   let suggestion: AiTargetingSuggestion | null;
@@ -380,7 +381,7 @@ export async function suggestTargeting(
       feature: AiFeature.Targeting,
       schema: TARGETING_WIRE_SCHEMA,
       effort: 'medium',
-      maxTokens: 12_000,
+      maxTokens: AI_MAX_TOKENS,
       user: targetingUserMessage(input, choices),
       accountId: advertiserId,
       role: 'advertiser',

@@ -18,6 +18,17 @@ beforeAll(async () => {
       return res.writeHead(302, { Location: 'http://169.254.169.254/latest/meta-data' }).end();
     if (req.url === '/big') return res.end('x'.repeat(600 * 1024));
     if (req.url === '/slow') return setTimeout(() => res.end('late'), 2_000);
+    if (req.url === '/drip') {
+      // One byte a second, never finishing: each byte resets an idle timeout.
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      const timer = setInterval(() => res.write('x'), 1_000);
+      res.on('close', () => clearInterval(timer));
+      return;
+    }
+    if (req.url === '/drip-redirect') {
+      // Slow redirects: each answers just under the time limit, together they go over it.
+      return setTimeout(() => res.writeHead(302, { Location: '/drip' }).end(), 800);
+    }
     res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -130,5 +141,23 @@ describe('safeFetch', () => {
     await expect(safeFetch(`${base}/slow`, { ...local, timeoutMs: 300 })).rejects.toBeInstanceOf(
       SafeFetchError,
     );
+  });
+
+  it('stops a page that drips one byte a second at the total time limit', async () => {
+    const started = Date.now();
+    await expect(safeFetch(`${base}/drip`, { ...local, timeoutMs: 2_000 })).rejects.toMatchObject({
+      reason: 'timeout',
+    });
+    const took = Date.now() - started;
+    expect(took).toBeGreaterThanOrEqual(1_900);
+    expect(took).toBeLessThan(2_500);
+  });
+
+  it('counts redirects and the body against one total time limit', async () => {
+    const started = Date.now();
+    await expect(
+      safeFetch(`${base}/drip-redirect`, { ...local, timeoutMs: 1_500 }),
+    ).rejects.toMatchObject({ reason: 'timeout' });
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });

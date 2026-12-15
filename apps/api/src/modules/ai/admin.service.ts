@@ -28,19 +28,26 @@ import { monthSpend } from './usage';
 
 const DAY_MS = 86_400_000;
 
-export async function getAiSettings(): Promise<AiSettingsInfo> {
+/** The AI settings. `isSuperAdmin`: whether the reader may raise the budget and the share. */
+export async function getAiSettings(isSuperAdmin = false): Promise<AiSettingsInfo> {
   const group = await getSettingsGroup('business');
   return {
     aiEnabled: group.values.aiEnabled,
     aiDailyRequestsPerAccount: group.values.aiDailyRequestsPerAccount,
     aiMonthlyBudgetUsdCents: group.values.aiMonthlyBudgetUsdCents,
+    aiAccountMonthlyShareBps: group.values.aiAccountMonthlyShareBps,
+    aiDailyReviewsPerAccount: group.values.aiDailyReviewsPerAccount,
+    canRaiseBudget: isSuperAdmin,
     version: group.version,
     testMode: isTestMode(),
     model: env.AI_MODEL,
   };
 }
 
-/** Saves the three AI values into the business settings (versioned, history and audit log). */
+/**
+ * Saves the AI values into the business settings (versioned, history and audit log). Only the
+ * super admin may raise the budget or the account share (403 otherwise, settings.service).
+ */
 export async function updateAiSettings(
   input: z.output<typeof aiSettingsRequestSchema>,
   ctx: RequestContext,
@@ -55,12 +62,18 @@ export async function updateAiSettings(
         aiEnabled: input.aiEnabled,
         aiDailyRequestsPerAccount: input.aiDailyRequestsPerAccount,
         aiMonthlyBudgetUsdCents: input.aiMonthlyBudgetUsdCents,
+        ...(input.aiAccountMonthlyShareBps === undefined
+          ? {}
+          : { aiAccountMonthlyShareBps: input.aiAccountMonthlyShareBps }),
+        ...(input.aiDailyReviewsPerAccount === undefined
+          ? {}
+          : { aiDailyReviewsPerAccount: input.aiDailyReviewsPerAccount }),
       },
       note: input.note ?? 'AI settings',
     },
     ctx,
   );
-  return getAiSettings();
+  return getAiSettings(ctx.isSuperAdmin === true);
 }
 
 /** Usage per IST day and feature (default: the last 30 days), and this month's spend. */
