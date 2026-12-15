@@ -33,6 +33,7 @@ import { apiRequest } from '@/lib/api/client';
 import { REFRESH_MS, countOf, lastUpdatedText, percentOf, rupeesOf, shortDay } from '@/lib/reports';
 import { cn } from '@/lib/utils';
 import { vastErrorLabel } from '@/lib/vast';
+import { ChannelCards } from '@/pages/reports/AllChannels';
 
 function useDashboard<T>(path: string) {
   return useQuery({
@@ -298,6 +299,8 @@ export function AdvertiserHome() {
             </CardContent>
           </Card>
         </div>
+        {/* Same answer as the cards above, so nothing moves once it shows (plan 17 S11). */}
+        {data?.channels ? <ChannelCards stats={data.channels} /> : null}
         <div className="mt-6 grid gap-4 lg:grid-cols-2">
           <NextSteps
             steps={[

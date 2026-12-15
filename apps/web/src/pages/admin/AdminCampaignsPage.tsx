@@ -15,12 +15,15 @@ import { StatusBadge, statusLabel } from '@/components/ui/status-badge';
 import { Textarea } from '@/components/ui/textarea';
 import { PageHeader } from '@/layouts/PanelLayout';
 import { apiList, apiRequest } from '@/lib/api/client';
+import { errorMessage } from '@/lib/api/errors';
 import { FORMAT_LABELS, PRICING_LABELS, adminCampaignKeys, isEnded, rupees } from '@/lib/campaigns';
 import { adStatusKey } from '@/lib/experiments';
 import { formatDate, formatDateTime } from '@/lib/format';
+import { socialChannelLabel } from '@/lib/social';
 import { BudgetBar } from '@/pages/campaigns/CampaignsPage';
 import { AdminCampaignExperiments } from '@/pages/campaigns/Experiments';
 import { CampaignSummary } from '@/pages/campaigns/CampaignWizard';
+import { ChannelBadge } from '@/pages/campaigns/SocialCampaign';
 
 type Advertiser = { id: string; name: string; email: string; businessName: string | null };
 type AdminCampaignItem = CampaignInfo & { advertiser: Advertiser };
@@ -177,6 +180,7 @@ export function AdminCampaignDetailPage() {
         description={
           <span className="flex flex-wrap items-center gap-2">
             <StatusBadge status={campaign.status} />
+            {campaign.social ? <ChannelBadge channel={campaign.social.channel} /> : null}
             <Link
               className="text-muted-foreground underline"
               to={`/admin/users/${campaign.advertiser.id}`}
@@ -220,6 +224,9 @@ export function AdminCampaignDetailPage() {
               </div>
             </CardContent>
           </Card>
+          {campaign.social?.google?.campaignType === 'search' ? (
+            <SearchTextReview campaign={campaign} onDone={refresh} />
+          ) : null}
           <Card>
             <CardHeader>
               <CardTitle>Ads</CardTitle>
@@ -318,5 +325,91 @@ export function AdminCampaignDetailPage() {
         }}
       />
     </>
+  );
+}
+
+/**
+ * Our review of a Google search campaign's ad text (plan 17 S7): it has no Adspherio ad, so the
+ * text is reviewed here. Approving starts it; Google then reviews it too.
+ */
+function SearchTextReview({
+  campaign,
+  onDone,
+}: {
+  campaign: CampaignDetail;
+  onDone: () => Promise<unknown>;
+}) {
+  const [rejecting, setRejecting] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const waiting = campaign.status === 'pending_review';
+  async function decide(body: { decision: 'approve' } | { decision: 'reject'; reason: string }) {
+    await apiRequest(`/admin/social/campaigns/${campaign.id}/review`, { method: 'POST', body });
+    await onDone();
+    toast.success(body.decision === 'approve' ? 'Ad text approved' : 'Ad text not approved');
+  }
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Search ad text</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          {waiting
+            ? `This ${socialChannelLabel('google')} search campaign has no image ad: check its headlines, descriptions and landing page in the setup above. Approving starts it; Google then reviews it too.`
+            : 'The ad text is in the setup above.'}
+        </p>
+        {waiting ? (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                decide({ decision: 'approve' })
+                  .catch((error: unknown) => toast.error(errorMessage(error)))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Approve
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setReason('');
+                setRejecting(true);
+              }}
+            >
+              Reject
+            </Button>
+          </div>
+        ) : null}
+      </CardContent>
+      <ConfirmDialog
+        open={rejecting}
+        onOpenChange={setRejecting}
+        title="Reject this ad text?"
+        description="The advertiser gets the reason and can change the text to send it again."
+        confirmLabel="Reject"
+        destructive
+        confirmDisabled={reason.trim().length < 5}
+        onConfirm={() =>
+          decide({ decision: 'reject', reason: reason.trim() }).catch((error: unknown) => {
+            toast.error(errorMessage(error));
+            throw error;
+          })
+        }
+      >
+        <div className="space-y-1.5">
+          <Label htmlFor="search-text-reason">Reason (shown to the advertiser)</Label>
+          <Textarea
+            id="search-text-reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            maxLength={500}
+          />
+        </div>
+      </ConfirmDialog>
+    </Card>
   );
 }

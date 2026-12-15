@@ -37,6 +37,7 @@ const adminSites = () => import('./pages/admin/AdminSitesPage');
 const reports = () => import('./pages/reports/ReportsPage');
 const adminAds = () => import('./pages/admin/AdminAdsPage');
 const adminCampaigns = () => import('./pages/admin/AdminCampaignsPage');
+const adminSocial = () => import('./pages/admin/AdminSocialPage');
 const campaignsList = () => import('./pages/campaigns/CampaignsPage');
 const campaignWizard = () => import('./pages/campaigns/CampaignWizard');
 const campaignDetail = () => import('./pages/campaigns/CampaignPage');
@@ -453,6 +454,18 @@ export const routes: RouteObject[] = [
                         path: 'ai',
                         ...page(() => import('./pages/admin/AdminAiPage'), 'AdminAiPage'),
                         ...title('AI assistant'),
+                      },
+                      {
+                        path: 'social',
+                        ...title('Social channels'),
+                        children: [
+                          { index: true, ...page(adminSocial, 'AdminSocialPage') },
+                          {
+                            path: 'callback/:channel',
+                            ...page(adminSocial, 'AdminSocialCallbackPage'),
+                            ...title('Connecting'),
+                          },
+                        ],
                       },
                       {
                         path: 'blocklist',

@@ -30,6 +30,7 @@ import { apiDownload, apiList, apiRequest } from '@/lib/api/client';
 import { formatDate, formatDateTime, saveBlob } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { hasOpenRefund, useRefunds } from '@/lib/refunds';
+import { SOCIAL_LEDGER_TYPES, socialActive, useSocialStatus } from '@/lib/social';
 import { WALLET_KEY, openInvoice } from '@/lib/wallet';
 
 import { AddFundsDialog } from './AddFundsDialog';
@@ -45,6 +46,8 @@ function useWallet() {
 }
 
 function Transactions() {
+  /** Instagram, Facebook and Google lines (plan 17 S9) are offered only while that is on. */
+  const social = socialActive(useSocialStatus().data);
   const [page, setPage] = useState(1);
   const [type, setType] = useState<string>(ALL);
   const [range, setRange] = useState<DayRange>(presetRange('last30'));
@@ -91,57 +94,67 @@ function Transactions() {
     },
   ];
   return (
-    <DataTable
-      columns={columns}
-      rows={list.data?.items}
-      rowKey={(row) => row.id}
-      loading={list.isFetching}
-      meta={list.data?.meta}
-      onPageChange={setPage}
-      filters={
-        <>
-          <Select
-            value={type}
-            onValueChange={(value) => {
-              setType(value);
-              setPage(1);
-            }}
+    <>
+      <DataTable
+        columns={columns}
+        rows={list.data?.items}
+        rowKey={(row) => row.id}
+        loading={list.isFetching}
+        meta={list.data?.meta}
+        onPageChange={setPage}
+        filters={
+          <>
+            <Select
+              value={type}
+              onValueChange={(value) => {
+                setType(value);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="sm:w-56" aria-label="Type">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>All types</SelectItem>
+                {Object.values(LedgerEntryType)
+                  .filter((value) => social || !SOCIAL_LEDGER_TYPES.includes(value))
+                  .map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {LEDGER_ENTRY_LABELS[value]}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+            <DateRangePicker
+              value={range}
+              onChange={(next) => {
+                setRange(next);
+                setPage(1);
+              }}
+            />
+          </>
+        }
+        toolbarActions={
+          <Button
+            variant="outline"
+            onClick={() =>
+              void apiDownload('/advertiser/wallet/transactions/export', {
+                query: { type: query.type, from: range.from, to: range.to },
+              }).then(({ blob, fileName }) => saveBlob(blob, fileName))
+            }
           >
-            <SelectTrigger className="sm:w-56" aria-label="Type">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>All types</SelectItem>
-              {Object.values(LedgerEntryType).map((value) => (
-                <SelectItem key={value} value={value}>
-                  {LEDGER_ENTRY_LABELS[value]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <DateRangePicker
-            value={range}
-            onChange={(next) => {
-              setRange(next);
-              setPage(1);
-            }}
-          />
-        </>
-      }
-      toolbarActions={
-        <Button
-          variant="outline"
-          onClick={() =>
-            void apiDownload('/advertiser/wallet/transactions/export', {
-              query: { type: query.type, from: range.from, to: range.to },
-            }).then(({ blob, fileName }) => saveBlob(blob, fileName))
-          }
-        >
-          <Download /> Export CSV
-        </Button>
-      }
-      empty={{ title: 'No transactions in this period' }}
-    />
+            <Download /> Export CSV
+          </Button>
+        }
+        empty={{ title: 'No transactions in this period' }}
+      />
+      {social ? (
+        <p className="mt-3 text-xs text-muted-foreground">
+          Instagram, Facebook and Google spend and Adspherio’s service fee on it are separate lines,
+          taken every hour as the channel reports the spend.
+        </p>
+      ) : null}
+    </>
   );
 }
 

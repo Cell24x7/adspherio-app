@@ -15,6 +15,7 @@ import { apiList } from '@/lib/api/client';
 import { FORMAT_LABELS, PRICING_LABELS, campaignKeys, rupees } from '@/lib/campaigns';
 import { formatDate } from '@/lib/format';
 import { countOf, percentOf } from '@/lib/reports';
+import { socialChannelLabel } from '@/lib/social';
 
 const STATUSES: CampaignStatus[] = [
   'draft',
@@ -74,8 +75,19 @@ export function CampaignsPage() {
         <div>
           <p className="font-medium text-brand-navy">{row.name}</p>
           <p className="text-xs text-muted-foreground">
-            {FORMAT_LABELS[row.format]} · {PRICING_LABELS[row.pricingModel].short} · {row.ads.total}{' '}
-            ad{row.ads.total === 1 ? '' : 's'}
+            {row.social ? (
+              <>
+                {socialChannelLabel(row.social.channel)}
+                {row.social.google?.campaignType === 'search'
+                  ? ' · Search'
+                  : ` · ${row.ads.total.toString()} ad${row.ads.total === 1 ? '' : 's'}`}
+              </>
+            ) : (
+              <>
+                {FORMAT_LABELS[row.format]} · {PRICING_LABELS[row.pricingModel].short} ·{' '}
+                {row.ads.total} ad{row.ads.total === 1 ? '' : 's'}
+              </>
+            )}
           </p>
         </div>
       ),

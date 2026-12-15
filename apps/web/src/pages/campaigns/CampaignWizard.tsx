@@ -8,8 +8,10 @@ import {
   type AdInfo,
   type AiTargetingSuggestion,
   type CampaignDetail,
+  type CampaignInfo,
   type CampaignWizardStep,
   type PricingModel,
+  type SocialChannel,
   type WalletSummary,
 } from '@adspherio/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -66,6 +68,19 @@ import { usePublicConfig } from '@/lib/publicConfig';
 import { useAiStatus } from '@/lib/ai';
 import { interestNames, interestTargetingOn } from '@/lib/interests';
 import { adStatusKey } from '@/lib/experiments';
+import {
+  socialAvailable,
+  socialChannelLabel,
+  useSocialStatus,
+  type CampaignChannelChoice,
+} from '@/lib/social';
+import {
+  apiFieldErrors,
+  googleDraftFrom,
+  metaDraftFrom,
+  settingsBody,
+  type SocialErrors,
+} from '@/lib/socialForms';
 import { categoryName, useCategories } from '@/lib/sites';
 import { cn } from '@/lib/utils';
 
@@ -74,6 +89,14 @@ import { CreativePreview } from './AdPreview';
 import { AiTargetingPanel } from './AiTargetingPanel';
 import { ConversionGoalNames, ConversionGoalsField } from './ConversionGoalsField';
 import { SitePicker } from './SitePicker';
+import {
+  CampaignChannelField,
+  GoogleFields,
+  MetaFields,
+  SocialCampaignSummary,
+  SocialFeeSplit,
+  SocialTargetingFields,
+} from './SocialCampaign';
 import { ReachEstimatePanel } from './ReachEstimatePanel';
 import { EMPTY_TARGETING, TargetingEditor, type TargetingValue } from './TargetingEditor';
 
@@ -85,12 +108,40 @@ const STEP_LABELS: Record<CampaignWizardStep, string> = {
   targeting: 'Targeting',
   review: 'Review',
 };
-const STEPS = CAMPAIGN_WIZARD_STEPS.map((key) => ({ key, label: STEP_LABELS[key] }));
+
+/**
+ * The steps of a campaign. Instagram, Facebook and Google campaigns (plan 17 S6) have no
+ * placement step and their targeting step is the location; a Google search campaign has no ads
+ * (its ad is the text in the first step).
+ */
+function wizardStepsFor(
+  channel: CampaignChannelChoice,
+  googleSearch = false,
+): CampaignWizardStep[] {
+  if (channel === 'adspherio') return [...CAMPAIGN_WIZARD_STEPS];
+  return CAMPAIGN_WIZARD_STEPS.filter(
+    (step) => step !== 'placement' && !(googleSearch && step === 'ads'),
+  );
+}
+
+const stepItems = (steps: CampaignWizardStep[], social: boolean) =>
+  steps.map((key) => ({
+    key,
+    label: social && key === 'targeting' ? 'Location' : STEP_LABELS[key],
+  }));
+
+/** The saved furthest step after finishing `current`: moves on only from the furthest one. */
+const advance = (
+  saved: CampaignWizardStep,
+  current: CampaignWizardStep,
+  next: CampaignWizardStep,
+) => (saved === current ? next : saved);
 
 /** Server field errors as a readable list. */
-function ServerErrors({ error }: { error: unknown }) {
+function ServerErrors({ error, onFields }: { error: unknown; onFields?: boolean }) {
   if (!error) return null;
-  const details = error instanceof ApiError ? error.details : [];
+  // Details already shown next to their fields are not repeated here.
+  const details = error instanceof ApiError && !onFields ? error.details : [];
   return (
     <Alert tone="error" title={errorMessage(error)}>
       {details.length ? (
@@ -129,30 +180,57 @@ function StepCard({
   );
 }
 
+/** Step 1 of a new campaign: the channel (when social ads are on), then the basics. */
+function NewCampaign() {
+  const status = useSocialStatus();
+  const [channel, setChannel] = useState<CampaignChannelChoice>('adspherio');
+  // Wait for the answer, so the channel choice never pops in above the form.
+  if (status.isPending) return <PageSpinner />;
+  const available = socialAvailable(status.data);
+  const social = available && channel !== 'adspherio';
+  return (
+    <>
+      <PageHeader title="New campaign" description="Saved as a draft at every step." />
+      <Stepper
+        steps={stepItems(wizardStepsFor(social ? channel : 'adspherio'), social)}
+        current={0}
+      />
+      <div className="mt-6 space-y-6">
+        {available ? (
+          <Card>
+            <CardContent className="pt-6">
+              <CampaignChannelField value={channel} onChange={setChannel} status={status.data} />
+            </CardContent>
+          </Card>
+        ) : null}
+        {social ? <SocialBasicsStep key={channel} channel={channel} /> : <BasicsStep />}
+      </div>
+    </>
+  );
+}
+
 /** CMP-02: new campaign (step 1) and the setup of a draft (steps 2–6). */
 export function CampaignWizardPage() {
   const { campaignId } = useParams();
   const [params, setParams] = useSearchParams();
   const campaign = useCampaign(campaignId);
-  if (!campaignId)
-    return (
-      <>
-        <PageHeader title="New campaign" description="Saved as a draft at every step." />
-        <Stepper steps={STEPS} current={0} />
-        <div className="mt-6">
-          <BasicsStep />
-        </div>
-      </>
-    );
+  if (!campaignId) return <NewCampaign />;
   if (!campaign.data) return <PageSpinner />;
   if (campaign.data.status !== 'draft')
     return <Navigate to={`/advertiser/campaigns/${campaignId}`} replace />;
+  const social = campaign.data.social ?? null;
+  const steps = social
+    ? wizardStepsFor(social.channel, social.google?.campaignType === 'search')
+    : wizardStepsFor('adspherio');
   const fromQuery = params.get('step') as CampaignWizardStep | null;
-  const step =
-    fromQuery && CAMPAIGN_WIZARD_STEPS.includes(fromQuery) ? fromQuery : campaign.data.wizardStep;
-  const index = CAMPAIGN_WIZARD_STEPS.indexOf(step);
-  const furthest = CAMPAIGN_WIZARD_STEPS.indexOf(campaign.data.wizardStep);
+  const saved = steps.includes(campaign.data.wizardStep) ? campaign.data.wizardStep : steps[0]!;
+  const step = fromQuery && steps.includes(fromQuery) ? fromQuery : saved;
+  const index = steps.indexOf(step);
+  const furthest = steps.indexOf(saved);
   const go = (next: CampaignWizardStep) => setParams({ step: next });
+  const nextOf = (current: CampaignWizardStep) =>
+    steps[Math.min(steps.indexOf(current) + 1, steps.length - 1)]!;
+  const backOf = (current: CampaignWizardStep) => steps[Math.max(steps.indexOf(current) - 1, 0)]!;
   return (
     <>
       <PageHeader
@@ -165,28 +243,38 @@ export function CampaignWizardPage() {
         }
       />
       <Stepper
-        steps={STEPS}
+        steps={stepItems(steps, Boolean(social))}
         current={index}
         onStepClick={(target) => {
-          if (target <= Math.max(furthest, index)) go(CAMPAIGN_WIZARD_STEPS[target]!);
+          if (target <= Math.max(furthest, index)) go(steps[target]!);
         }}
       />
       <div className="mt-6">
-        {step === 'basics' ? (
+        {step === 'basics' && social ? (
+          <SocialBasicsStep
+            channel={social.channel}
+            campaign={campaign.data}
+            next={nextOf('basics')}
+            onDone={() => go(nextOf('basics'))}
+          />
+        ) : null}
+        {step === 'basics' && !social ? (
           <BasicsStep campaign={campaign.data} onDone={() => go('ads')} />
         ) : null}
         {step === 'ads' ? (
           <AdsStep
             campaign={campaign.data}
-            onBack={() => go('basics')}
-            onDone={() => go('budget')}
+            next={nextOf('ads')}
+            onBack={() => go(backOf('ads'))}
+            onDone={() => go(nextOf('ads'))}
           />
         ) : null}
         {step === 'budget' ? (
           <BudgetStep
             campaign={campaign.data}
-            onBack={() => go('ads')}
-            onDone={() => go('placement')}
+            next={nextOf('budget')}
+            onBack={() => go(backOf('budget'))}
+            onDone={() => go(nextOf('budget'))}
           />
         ) : null}
         {step === 'placement' ? (
@@ -196,14 +284,24 @@ export function CampaignWizardPage() {
             onDone={() => go('targeting')}
           />
         ) : null}
-        {step === 'targeting' ? (
+        {step === 'targeting' && social ? (
+          <SocialTargetingStep
+            campaign={campaign.data}
+            channel={social.channel}
+            onBack={() => go(backOf('targeting'))}
+            onDone={() => go('review')}
+          />
+        ) : null}
+        {step === 'targeting' && !social ? (
           <TargetingStep
             campaign={campaign.data}
             onBack={() => go('placement')}
             onDone={() => go('review')}
           />
         ) : null}
-        {step === 'review' ? <ReviewStep campaign={campaign.data} onEdit={go} /> : null}
+        {step === 'review' ? (
+          <ReviewStep campaign={campaign.data} onEdit={go} onBack={() => go(backOf('review'))} />
+        ) : null}
       </div>
     </>
   );
@@ -421,6 +519,223 @@ function BasicsStep({ campaign, onDone }: { campaign?: CampaignDetail; onDone?: 
 }
 
 // ---------------------------------------------------------------------------------------------
+// Step 1 of Instagram, Facebook and Google campaigns (plan 17 S6)
+// ---------------------------------------------------------------------------------------------
+
+export function SocialBasicsStep({
+  channel,
+  campaign,
+  next,
+  onDone,
+}: {
+  channel: SocialChannel;
+  /** A draft being edited; empty = a new campaign. */
+  campaign?: CampaignDetail;
+  next?: CampaignWizardStep;
+  onDone?: () => void;
+}) {
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const [name, setName] = useState(campaign?.name ?? '');
+  const [format, setFormat] = useState<'banner' | 'video'>(
+    campaign?.format === 'video' ? 'video' : 'banner',
+  );
+  const [meta, setMeta] = useState(() => metaDraftFrom(campaign?.social?.meta));
+  const [google, setGoogle] = useState(() => googleDraftFrom(campaign?.social?.google));
+  const [errors, setErrors] = useState<SocialErrors>({});
+  const [error, setError] = useState<unknown>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function submit() {
+    const checked = settingsBody(channel, meta, google);
+    const fieldErrors: SocialErrors = { ...checked.errors };
+    if (name.trim().length < 3) fieldErrors.name = 'Enter a campaign name of at least 3 characters';
+    setErrors(fieldErrors);
+    setError(null);
+    if (!checked.body || Object.keys(fieldErrors).length) return;
+    const body = checked.body;
+    setSaving(true);
+    try {
+      if (!campaign) {
+        const created = await apiRequest<CampaignInfo>('/advertiser/social/campaigns', {
+          method: 'POST',
+          body:
+            'meta' in body
+              ? { channel: 'meta', name: name.trim(), format, meta: body.meta }
+              : { channel: 'google', name: name.trim(), google: body.google },
+        });
+        await client.invalidateQueries({ queryKey: campaignKeys.all });
+        // The API sets the next step (ads, or the budget of a search campaign).
+        void navigate(`/advertiser/campaigns/${created.id}/setup`);
+        return;
+      }
+      let updated = await apiRequest<CampaignDetail>(
+        `/advertiser/social/campaigns/${campaign.id}/settings`,
+        { method: 'PUT', body },
+      );
+      // The name and the wizard step go through the usual update (the bid is not used).
+      const renamed = name.trim() !== campaign.name;
+      const moveOn = next !== undefined && campaign.wizardStep === 'basics';
+      if (renamed || moveOn)
+        updated = await apiRequest<CampaignDetail>(`/advertiser/campaigns/${campaign.id}`, {
+          method: 'PATCH',
+          body: {
+            ...(renamed
+              ? {
+                  basics: {
+                    name: name.trim(),
+                    format: campaign.format,
+                    pricingModel: campaign.pricingModel,
+                    bidPaise: campaign.bidPaise ?? 1,
+                  },
+                }
+              : {}),
+            ...(moveOn ? { wizardStep: next } : {}),
+          },
+        });
+      client.setQueryData(campaignKeys.one(campaign.id), updated);
+      await client.invalidateQueries({
+        queryKey: campaignKeys.all,
+        exact: false,
+        refetchType: 'none',
+      });
+      onDone?.();
+    } catch (caught) {
+      setErrors(apiFieldErrors(caught));
+      setError(caught);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const label = socialChannelLabel(channel);
+  return (
+    <StepCard
+      title={`${label} campaign`}
+      description={
+        channel === 'meta'
+          ? 'Choose the goal, where the ads show and who sees them, and write the ad text.'
+          : 'Choose the type. Search campaigns need keywords and the text of the ad.'
+      }
+      footer={
+        <>
+          <Button variant="outline" asChild>
+            <Link to="/advertiser/campaigns">Cancel</Link>
+          </Button>
+          <Button onClick={() => void submit()} disabled={saving}>
+            {saving ? 'Saving…' : 'Save and continue'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-1.5">
+        <Label htmlFor="social-campaign-name">Campaign name</Label>
+        <Input
+          id="social-campaign-name"
+          value={name}
+          maxLength={120}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="Diwali sale 2026"
+          aria-invalid={errors.name ? true : undefined}
+          aria-describedby={errors.name ? 'social-campaign-name-error' : undefined}
+        />
+        {errors.name ? (
+          <p id="social-campaign-name-error" className="text-sm text-destructive">
+            {errors.name}
+          </p>
+        ) : null}
+      </div>
+      {channel === 'meta' ? (
+        <>
+          <div className="space-y-2">
+            <Label id="social-format-label">Ad type</Label>
+            <RadioGroup
+              aria-labelledby="social-format-label"
+              aria-describedby={campaign ? 'social-format-locked' : undefined}
+              value={format}
+              disabled={Boolean(campaign)}
+              onValueChange={(value: 'banner' | 'video') => setFormat(value)}
+              className="grid gap-2 sm:grid-cols-2"
+            >
+              <label className="flex items-start gap-2 rounded-control border p-3 text-sm">
+                <RadioGroupItem value="banner" className="mt-0.5" />
+                <span className="font-medium">Image</span>
+              </label>
+              <label className="flex items-start gap-2 rounded-control border p-3 text-sm">
+                <RadioGroupItem value="video" className="mt-0.5" />
+                <span className="font-medium">Video</span>
+              </label>
+            </RadioGroup>
+            {campaign ? (
+              <p id="social-format-locked" className="text-xs text-muted-foreground">
+                The ad type is fixed. Make a new campaign to use the other type.
+              </p>
+            ) : null}
+          </div>
+          <MetaFields value={meta} onChange={setMeta} errors={errors} />
+        </>
+      ) : (
+        <GoogleFields
+          value={google}
+          onChange={setGoogle}
+          errors={errors}
+          typeLocked={Boolean(campaign)}
+        />
+      )}
+      <ServerErrors error={error} onFields={Object.keys(errors).length > 0} />
+    </StepCard>
+  );
+}
+
+/** The location step of a social campaign: location and languages only (plan 17 S6). */
+function SocialTargetingStep({
+  campaign,
+  channel,
+  onBack,
+  onDone,
+}: {
+  campaign: CampaignDetail;
+  channel: SocialChannel;
+  onBack: () => void;
+  onDone: () => void;
+}) {
+  const [value, setValue] = useState(() => targetingFrom(campaign));
+  const steps = useSaveSteps(campaign.id);
+  return (
+    <StepCard
+      title="Location and languages"
+      description={`Leave them empty to reach all of India. ${socialChannelLabel(channel)} finds the people inside these places.`}
+      footer={
+        <>
+          <Button variant="outline" onClick={onBack}>
+            Back
+          </Button>
+          <Button
+            disabled={steps.saving}
+            onClick={() =>
+              void (async () => {
+                if (
+                  await steps.save({
+                    targeting: value,
+                    wizardStep: advance(campaign.wizardStep, 'targeting', 'review'),
+                  })
+                )
+                  onDone();
+              })()
+            }
+          >
+            Save and continue
+          </Button>
+        </>
+      }
+    >
+      <SocialTargetingFields value={value} onChange={setValue} channel={channel} />
+      <ServerErrors error={steps.error} />
+    </StepCard>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
 // Step 2: ads
 // ---------------------------------------------------------------------------------------------
 
@@ -485,14 +800,17 @@ export function AdCard({
 
 function AdsStep({
   campaign,
+  next,
   onBack,
   onDone,
 }: {
   campaign: CampaignDetail;
+  next: CampaignWizardStep;
   onBack: () => void;
   onDone: () => void;
 }) {
   const client = useQueryClient();
+  const socialChannel = campaign.social?.channel;
   const ads = useCampaignAds(campaign.id);
   const [editing, setEditing] = useState<AdInfo | 'new' | null>(null);
   const steps = useSaveSteps(campaign.id);
@@ -509,7 +827,11 @@ function AdsStep({
   return (
     <StepCard
       title="Ads"
-      description={`Add one or more ${campaign.format} ads. They take turns, so you can see which works best.`}
+      description={
+        socialChannel
+          ? `Add one or more ${campaign.format === 'video' ? 'video' : 'image'} ads. Our team checks them first, then ${socialChannelLabel(socialChannel)} reviews them too.`
+          : `Add one or more ${campaign.format} ads. They take turns, so you can see which works best.`
+      }
       footer={
         <>
           <Button variant="outline" onClick={onBack}>
@@ -519,11 +841,7 @@ function AdsStep({
             disabled={list.length === 0 || steps.saving}
             onClick={() =>
               void (async () => {
-                if (
-                  await steps.save({
-                    wizardStep: campaign.wizardStep === 'ads' ? 'budget' : campaign.wizardStep,
-                  })
-                )
+                if (await steps.save({ wizardStep: advance(campaign.wizardStep, 'ads', next) }))
                   onDone();
               })()
             }
@@ -567,7 +885,8 @@ function AdsStep({
         onOpenChange={(open) => !open && setEditing(null)}
         campaignId={campaign.id}
         format={campaign.format}
-        channels={campaign.placement.channels}
+        channels={socialChannel ? undefined : campaign.placement.channels}
+        socialChannel={socialChannel}
         ad={editing === 'new' || editing === null ? undefined : editing}
       />
     </StepCard>
@@ -613,11 +932,14 @@ export function BudgetFields({
   onChange,
   startLocked,
   spentPaise = 0,
+  hidePacing,
 }: {
   value: BudgetValue;
   onChange: (value: BudgetValue) => void;
   startLocked?: boolean;
   spentPaise?: number;
+  /** Instagram, Facebook and Google pace the budget themselves (plan 17 S6). */
+  hidePacing?: boolean;
 }) {
   const limits = useCampaignLimits().data;
   return (
@@ -673,46 +995,53 @@ export function BudgetFields({
           <p className="text-xs text-muted-foreground">Empty = runs until the budget is used.</p>
         </div>
       </div>
-      <div className="space-y-2">
-        <Label>Delivery</Label>
-        <RadioGroup
-          value={value.pacing}
-          onValueChange={(pacing: 'even' | 'asap') => onChange({ ...value, pacing })}
-          className="grid gap-2 sm:grid-cols-2"
-        >
-          <label className="flex items-start gap-2 rounded-control border p-3 text-sm">
-            <RadioGroupItem value="even" className="mt-0.5" />
-            <span>
-              <span className="font-medium">Even through the day</span>
-              <span className="block text-xs text-muted-foreground">Recommended</span>
-            </span>
-          </label>
-          <label className="flex items-start gap-2 rounded-control border p-3 text-sm">
-            <RadioGroupItem value="asap" className="mt-0.5" />
-            <span>
-              <span className="font-medium">As fast as possible</span>
-              <span className="block text-xs text-muted-foreground">
-                The daily budget may run out early in the day
+      {hidePacing ? null : (
+        <div className="space-y-2">
+          <Label id="budget-pacing-label">Delivery</Label>
+          <RadioGroup
+            aria-labelledby="budget-pacing-label"
+            value={value.pacing}
+            onValueChange={(pacing: 'even' | 'asap') => onChange({ ...value, pacing })}
+            className="grid gap-2 sm:grid-cols-2"
+          >
+            <label className="flex items-start gap-2 rounded-control border p-3 text-sm">
+              <RadioGroupItem value="even" className="mt-0.5" />
+              <span>
+                <span className="font-medium">Even through the day</span>
+                <span className="block text-xs text-muted-foreground">Recommended</span>
               </span>
-            </span>
-          </label>
-        </RadioGroup>
-      </div>
+            </label>
+            <label className="flex items-start gap-2 rounded-control border p-3 text-sm">
+              <RadioGroupItem value="asap" className="mt-0.5" />
+              <span>
+                <span className="font-medium">As fast as possible</span>
+                <span className="block text-xs text-muted-foreground">
+                  The daily budget may run out early in the day
+                </span>
+              </span>
+            </label>
+          </RadioGroup>
+        </div>
+      )}
     </div>
   );
 }
 
 function BudgetStep({
   campaign,
+  next,
   onBack,
   onDone,
 }: {
   campaign: CampaignDetail;
+  next: CampaignWizardStep;
   onBack: () => void;
   onDone: () => void;
 }) {
   const [value, setValue] = useState(() => budgetFrom(campaign));
   const steps = useSaveSteps(campaign.id);
+  const social = campaign.social ?? null;
+  const status = useSocialStatus(Boolean(social));
   return (
     <StepCard
       title="Budget and schedule"
@@ -728,8 +1057,7 @@ function BudgetStep({
                 if (
                   await steps.save({
                     budget: budgetBody(value),
-                    wizardStep:
-                      campaign.wizardStep === 'budget' ? 'placement' : campaign.wizardStep,
+                    wizardStep: advance(campaign.wizardStep, 'budget', next),
                   })
                 )
                   onDone();
@@ -741,7 +1069,14 @@ function BudgetStep({
         </>
       }
     >
-      <BudgetFields value={value} onChange={setValue} />
+      <BudgetFields value={value} onChange={setValue} hidePacing={Boolean(social)} />
+      {social ? (
+        <SocialFeeSplit
+          dailyBudgetPaise={value.dailyBudgetPaise}
+          feeBps={social.feeBps ?? status.data?.feeBps ?? null}
+          channel={social.channel}
+        />
+      ) : null}
       <ServerErrors error={steps.error} />
     </StepCard>
   );
@@ -1168,6 +1503,19 @@ export function CampaignSummary({
   /** Show the conversion goals row (advertiser pages only: it reads the advertiser's goals). */
   conversionGoals?: boolean;
 }) {
+  if (campaign.social) return <SocialCampaignSummary campaign={campaign} onEdit={onEdit} />;
+  return <AdspherioSummary campaign={campaign} onEdit={onEdit} conversionGoals={conversionGoals} />;
+}
+
+function AdspherioSummary({
+  campaign,
+  onEdit,
+  conversionGoals,
+}: {
+  campaign: CampaignDetail;
+  onEdit?: ((step: CampaignWizardStep) => void) | undefined;
+  conversionGoals?: boolean | undefined;
+}) {
   const categories = useCategories();
   const names = (slugs: string[]) =>
     slugs.map((slug) => categoryName(categories.data, slug)).join(', ');
@@ -1253,10 +1601,14 @@ export function CampaignSummary({
 function ReviewStep({
   campaign,
   onEdit,
+  onBack,
 }: {
   campaign: CampaignDetail;
   onEdit: (step: CampaignWizardStep) => void;
+  onBack: () => void;
 }) {
+  const social = campaign.social ?? null;
+  const status = useSocialStatus(Boolean(social));
   const navigate = useNavigate();
   const client = useQueryClient();
   const wallet = useQuery({
@@ -1275,7 +1627,11 @@ function ReviewStep({
     try {
       await apiRequest(`/advertiser/campaigns/${campaign.id}/submit`, { method: 'POST' });
       await client.invalidateQueries({ queryKey: campaignKeys.all });
-      toast.success('Sent for review. We usually review ads within one working day.');
+      toast.success(
+        social
+          ? `Sent for review. We check it first, usually within one working day, then ${socialChannelLabel(social.channel)} reviews it too.`
+          : 'Sent for review. We usually review ads within one working day.',
+      );
       void navigate(`/advertiser/campaigns/${campaign.id}`);
     } catch (caught) {
       setError(caught);
@@ -1288,7 +1644,7 @@ function ReviewStep({
       title="Review and submit"
       footer={
         <>
-          <Button variant="outline" onClick={() => onEdit('targeting')}>
+          <Button variant="outline" onClick={onBack}>
             Back
           </Button>
           <Button onClick={() => void submit()} disabled={busy}>
@@ -1297,11 +1653,27 @@ function ReviewStep({
         </>
       }
     >
-      <CampaignSummary campaign={campaign} onEdit={onEdit} conversionGoals />
-      <Alert tone="info" title="Estimated reach">
-        Estimates appear here once there is enough traffic data on the platform. They are only an
-        estimate.
-      </Alert>
+      {social ? (
+        <SocialCampaignSummary
+          campaign={campaign}
+          onEdit={onEdit}
+          feeBps={status.data?.feeBps ?? null}
+        />
+      ) : (
+        <CampaignSummary campaign={campaign} onEdit={onEdit} conversionGoals />
+      )}
+      {social ? (
+        <Alert tone="info" title="Two reviews">
+          Our team checks the campaign first. Then {socialChannelLabel(social.channel)} reviews it
+          under its own ad rules, which can reject an ad we approved. The campaign starts once both
+          approve it.
+        </Alert>
+      ) : (
+        <Alert tone="info" title="Estimated reach">
+          Estimates appear here once there is enough traffic data on the platform. They are only an
+          estimate.
+        </Alert>
+      )}
       {low ? (
         <Alert tone="warning" title="Your wallet is low">
           Your balance ({rupees(wallet.data.availablePaise)}) is less than the daily budget. Ads

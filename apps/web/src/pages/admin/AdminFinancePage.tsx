@@ -1029,6 +1029,95 @@ const CHECK_LABEL: Record<string, string> = {
   payments_vs_topup_credits: 'Payments = top-up credits',
 };
 
+const SOCIAL_CHECK =
+  /^social_(meta|google)_(pulled_vs_channel|charged_vs_pulled|channel_unreachable)$/;
+const SOCIAL_NAMES = { meta: 'Instagram and Facebook', google: 'Google' } as const;
+
+/**
+ * Instagram, Facebook and Google checks (plan 17 S10): our pulled spend against what the
+ * channel bills, and the wallet charges against the pulled spend. Null for other checks.
+ */
+function socialCheckLabel(name: string): { channel: string; label: string } | null {
+  const match = SOCIAL_CHECK.exec(name);
+  if (!match) return null;
+  const channel = SOCIAL_NAMES[match[1] as keyof typeof SOCIAL_NAMES];
+  const label =
+    match[2] === 'pulled_vs_channel'
+      ? `${channel}: billed by the channel = spend we pulled`
+      : match[2] === 'charged_vs_pulled'
+        ? `${channel}: charged to wallets = spend we pulled`
+        : `${channel}: could not reach the channel`;
+  return { channel, label };
+}
+
+const checkLabel = (name: string) => CHECK_LABEL[name] ?? socialCheckLabel(name)?.label ?? name;
+
+/** The social checks that did not match, newest day first (plan 17 S10). */
+function SocialDifferences({ rows }: { rows: ReconciliationItem[] | undefined }) {
+  const differences = (rows ?? []).flatMap((row) =>
+    row.checks
+      .filter((check) => !check.ok && socialCheckLabel(check.name))
+      .map((check) => ({ date: row.date, ...check, ...socialCheckLabel(check.name)! })),
+  );
+  if (!differences.length) return null;
+  return (
+    <Card className="mt-4">
+      <CardHeader>
+        <CardTitle>Instagram, Facebook and Google differences</CardTitle>
+        <CardDescription>
+          Days on this page where the channel’s bill, our pulled spend and the wallet charges differ
+          by more than ₹1. Check the channel’s billing page for that day.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="overflow-x-auto">
+        <table className="w-full min-w-[36rem] text-sm">
+          <caption className="sr-only">Social reconciliation differences</caption>
+          <thead>
+            <tr className="border-b text-left text-xs text-muted-foreground">
+              <th scope="col" className="py-2 font-medium">
+                Day
+              </th>
+              <th scope="col" className="py-2 font-medium">
+                Check
+              </th>
+              <th scope="col" className="py-2 text-right font-medium">
+                Expected
+              </th>
+              <th scope="col" className="py-2 text-right font-medium">
+                Actual
+              </th>
+              <th scope="col" className="py-2 text-right font-medium">
+                Difference
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {differences.map((item) => (
+              <tr key={`${item.date}-${item.name}`} className="border-b last:border-b-0">
+                <td className="py-2 whitespace-nowrap">{item.date}</td>
+                <td className="py-2">{item.label}</td>
+                <td className="py-2 text-right">
+                  <Money paise={item.expected} />
+                </td>
+                <td className="py-2 text-right">
+                  <Money paise={item.actual} />
+                </td>
+                <td className="py-2 text-right font-semibold text-error">
+                  {item.name.endsWith('_channel_unreachable') ? (
+                    'Not checked'
+                  ) : (
+                    <Money paise={item.actual - item.expected} />
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </CardContent>
+    </Card>
+  );
+}
+
 function ReconciliationTab() {
   const [page, setPage] = useState(1);
   const list = useQuery({
@@ -1058,8 +1147,8 @@ function ReconciliationTab() {
         <ul className="space-y-1 text-xs">
           {row.checks.map((check) => (
             <li key={check.name} className={check.ok ? 'text-muted-foreground' : 'text-error'}>
-              {check.ok ? '✓' : '✗'} {CHECK_LABEL[check.name] ?? check.name}:{' '}
-              {amount(check.expected, check.unit)} vs {amount(check.actual, check.unit)}
+              {check.ok ? '✓' : '✗'} {checkLabel(check.name)}: {amount(check.expected, check.unit)}{' '}
+              vs {amount(check.actual, check.unit)}
             </li>
           ))}
         </ul>
@@ -1067,18 +1156,22 @@ function ReconciliationTab() {
     },
   ];
   return (
-    <DataTable
-      columns={columns}
-      rows={list.data?.items}
-      rowKey={(row) => row.date}
-      loading={list.isFetching}
-      meta={list.data?.meta}
-      onPageChange={setPage}
-      empty={{
-        title: 'No checks yet',
-        description: 'The daily money check runs at 01:30 IST for the day before.',
-      }}
-    />
+    <>
+      <DataTable
+        columns={columns}
+        rows={list.data?.items}
+        rowKey={(row) => row.date}
+        loading={list.isFetching}
+        meta={list.data?.meta}
+        onPageChange={setPage}
+        empty={{
+          title: 'No checks yet',
+          description: 'The daily money check runs at 01:30 IST for the day before.',
+        }}
+      />
+      {/* Below the table, so nothing above it moves when the list arrives. */}
+      <SocialDifferences rows={list.data?.items} />
+    </>
   );
 }
 

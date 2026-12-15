@@ -59,7 +59,9 @@ import {
   shortDay,
   useReport,
 } from '@/lib/reports';
+import { useSocialReportsOn } from '@/lib/social';
 
+import { AllChannelsCard } from './AllChannels';
 import { SavedViewsMenu } from './SavedViews';
 
 type Role = 'advertiser' | 'publisher' | 'admin';
@@ -193,10 +195,14 @@ const CONVERSION_COLUMNS: Column<ReportRow>[] = [
   },
 ];
 
-function columnsFor(role: Role, groupBy: ReportGroupBy): Column<ReportRow>[] {
+/** The grouping's name: the channel grouping is "All channels" once social ads are on (S11). */
+const groupLabel = (group: ReportGroupBy, socialOn: boolean) =>
+  group === 'channel' && socialOn ? 'All channels' : GROUP_LABELS[group];
+
+function columnsFor(role: Role, groupBy: ReportGroupBy, socialOn = false): Column<ReportRow>[] {
   const first: Column<ReportRow> = {
     key: 'label',
-    header: GROUP_LABELS[groupBy],
+    header: groupLabel(groupBy, socialOn),
     cell: (row) => <span className="font-medium text-brand-navy">{rowLabel(groupBy, row)}</span>,
     sortKey: 'key',
   };
@@ -298,6 +304,8 @@ export function ReportsPage({ role }: { role: Role }) {
     groups.filter((group) => GOAL_GROUP_BYS.includes(group)).map((group) => GROUP_LABELS[group]),
   )}`;
   const goalWorks = GOAL_GROUP_BYS.includes(groupBy);
+  /** Instagram, Facebook and Google rows in the channel grouping (plan 17 S11). */
+  const socialOn = useSocialReportsOn(role);
   const appliedGoal = goalWorks ? goalId : undefined;
   const [emailOpen, setEmailOpen] = useState(false);
   const set = (changes: Record<string, string | undefined>) => {
@@ -691,7 +699,7 @@ export function ReportsPage({ role }: { role: Role }) {
               .filter((group) => group !== 'hour')
               .map((group) => (
                 <TabsTrigger key={group} value={group}>
-                  {GROUP_LABELS[group]}
+                  {groupLabel(group, socialOn)}
                 </TabsTrigger>
               ))}
           </TabsList>
@@ -716,6 +724,9 @@ export function ReportsPage({ role }: { role: Role }) {
             <Info className="mt-px size-3.5 shrink-0" />
             Websites show ads through our tag; apps through our Android and iOS SDKs. Group by{' '}
             {GROUP_LABELS.site.toLowerCase()} to see each app, named with its platform.
+            {socialOn
+              ? ' Instagram, Facebook and Google numbers come from their own reports about once an hour; their spend includes Adspherio’s service fee.'
+              : ''}
           </p>
         ) : null}
         {groupBy === 'interest' ? (
@@ -736,7 +747,7 @@ export function ReportsPage({ role }: { role: Role }) {
         ) : null}
         <div className="mt-3">
           <DataTable
-            columns={columnsFor(role, groupBy)}
+            columns={columnsFor(role, groupBy, socialOn)}
             rows={table.data?.rows}
             rowKey={(row) => row.key}
             loading={table.isFetching}
@@ -750,6 +761,9 @@ export function ReportsPage({ role }: { role: Role }) {
             }}
           />
         </div>
+        {groupBy === 'channel' && socialOn && role !== 'publisher' && !campaignId && !siteId ? (
+          <AllChannelsCard role={role} from={from} to={to} />
+        ) : null}
       </div>
     </>
   );

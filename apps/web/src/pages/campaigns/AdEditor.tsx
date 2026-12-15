@@ -7,6 +7,7 @@ import {
   type AdRequest,
   type CampaignLimits,
   type InventoryChannel,
+  type SocialChannel,
 } from '@adspherio/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Sparkles } from 'lucide-react';
@@ -41,6 +42,7 @@ import {
   useCampaignLimits,
 } from '@/lib/campaigns';
 import { nativeDraftErrors, nativeDraftFrom, nativeDraftInput } from '@/lib/native';
+import { SOCIAL_SIZE_HINTS, socialSizeKeys } from '@/lib/social';
 import { useCategories } from '@/lib/sites';
 
 import { BannerPreview, VideoPreview } from './AdPreview';
@@ -181,6 +183,8 @@ export interface AdEditorProps {
   onSaved?: (ad: AdInfo) => void;
   /** Where the campaign shows (plan 15 R18), for the note on interstitial sizes. */
   channels?: readonly InventoryChannel[] | undefined;
+  /** Instagram and Facebook or Google campaign (plan 17 S7): only the channel's sizes. */
+  socialChannel?: SocialChannel | undefined;
 }
 
 /** Create or edit one ad (CRE-01 banner, CRE-02 video, CRE-03 re-review). */
@@ -194,7 +198,15 @@ export function AdEditor(props: AdEditorProps) {
   );
 }
 
-function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved, channels }: AdEditorProps) {
+function AdEditorForm({
+  onOpenChange,
+  campaignId,
+  format,
+  ad,
+  onSaved,
+  channels,
+  socialChannel,
+}: AdEditorProps) {
   const client = useQueryClient();
   const limits = useCampaignLimits().data;
   const categories = useCategories();
@@ -456,17 +468,33 @@ function AdEditorForm({ onOpenChange, campaignId, format, ad, onSaved, channels 
               <Label htmlFor="adeditor-sizes">Sizes</Label>
               <MultiSelect
                 id="adeditor-sizes"
-                aria-describedby={`adeditor-sizes-hint${appOnlySizes(sizes).length ? ' adeditor-sizes-apps' : ''}`}
-                options={AD_SIZE_OPTIONS}
+                aria-describedby={`adeditor-sizes-hint${appOnlySizes(sizes).length && !socialChannel ? ' adeditor-sizes-apps' : ''}`}
+                options={
+                  socialChannel
+                    ? AD_SIZE_OPTIONS.filter((option) =>
+                        socialSizeKeys(socialChannel).includes(option.value),
+                      ).map((option) => ({
+                        ...option,
+                        // Interstitial sizes are just image sizes on Instagram and Facebook.
+                        label: option.label.replace(' · apps only', ''),
+                      }))
+                    : AD_SIZE_OPTIONS
+                }
                 value={sizes}
                 onChange={setSizes}
                 placeholder="Choose sizes"
               />
               <p id="adeditor-sizes-hint" className="text-xs text-muted-foreground">
-                Upload one image for each size. More sizes fit more ad spaces. Sizes marked “apps
-                only” are full-screen interstitials in apps.
+                {socialChannel ? (
+                  `Upload one image for each size. ${SOCIAL_SIZE_HINTS[socialChannel]}`
+                ) : (
+                  <>
+                    Upload one image for each size. More sizes fit more ad spaces. Sizes marked
+                    “apps only” are full-screen interstitials in apps.
+                  </>
+                )}
               </p>
-              {appOnlySizes(sizes).length ? (
+              {appOnlySizes(sizes).length && !socialChannel ? (
                 <p id="adeditor-sizes-apps" className="text-xs text-brand-navy">
                   {appOnlySizes(sizes)
                     .map((size) => size.replace('x', '×'))

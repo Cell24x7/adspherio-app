@@ -25,6 +25,14 @@ import { errorMessage } from '@/lib/api/errors';
 import { campaignKeys, canPause, isEnded, useCampaign, useCampaignAds } from '@/lib/campaigns';
 import { goalIdsOf } from '@/lib/conversions';
 import { formatDateTime } from '@/lib/format';
+import { SOCIAL_HISTORY_REASONS, socialChannelLabel, useSocialStatus } from '@/lib/social';
+import {
+  apiFieldErrors,
+  googleDraftFrom,
+  metaDraftFrom,
+  settingsBody,
+  type SocialErrors,
+} from '@/lib/socialForms';
 
 import { AdEditor } from './AdEditor';
 import {
@@ -42,6 +50,15 @@ import { BudgetBar } from './CampaignsPage';
 import { ConversionGoalsField } from './ConversionGoalsField';
 import { DeliveryStats } from './DeliveryStats';
 import { CampaignExperiments } from './Experiments';
+import {
+  ChannelBadge,
+  GoogleFields,
+  MetaFields,
+  SocialChannelCard,
+  SocialFeeSplit,
+  SocialResults,
+  SocialTargetingFields,
+} from './SocialCampaign';
 import { TargetingEditor } from './TargetingEditor';
 import { VideoFunnelCard } from './VideoFunnel';
 
@@ -55,6 +72,7 @@ const HISTORY_REASONS: Record<string, string> = {
   admin_stop: 'Stopped by Adspherio',
   admin_release: 'Released by Adspherio',
   duplicated: 'Copied from another campaign',
+  ...SOCIAL_HISTORY_REASONS,
 };
 
 /** One edit dialog: a form plus save with server errors (CMP-04). */
@@ -172,10 +190,17 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const ads = useCampaignAds(campaign.id, true);
-  const { patch, action } = useCampaignActions(campaign);
+  const { patch, action, refresh } = useCampaignActions(campaign);
   const [dialog, setDialog] = useState<
-    'budget' | 'placement' | 'targeting' | 'goals' | 'stop' | null
+    'budget' | 'placement' | 'targeting' | 'goals' | 'social' | 'stop' | null
   >(null);
+  /** Instagram and Facebook or Google (plan 17): the channel's own card, fields and results. */
+  const social = campaign.social ?? null;
+  const socialStatus = useSocialStatus(Boolean(social));
+  const search = social?.google?.campaignType === 'search';
+  const [meta, setMeta] = useState(() => metaDraftFrom(social?.meta));
+  const [google, setGoogle] = useState(() => googleDraftFrom(social?.google));
+  const [socialErrors, setSocialErrors] = useState<SocialErrors>({});
   const [adEditing, setAdEditing] = useState<AdInfo | 'new' | null>(null);
   const ended = isEnded(campaign.status);
   const started =
@@ -203,8 +228,30 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
     setPlacement(campaign.placement);
     setTargeting(targetingFrom(campaign));
     setGoalIds(goalIdsOf(campaign));
+    setMeta(metaDraftFrom(social?.meta));
+    setGoogle(googleDraftFrom(social?.google));
+    setSocialErrors({});
     setDialog(name);
   };
+
+  /** Saves the channel fields; they go to the channel at once (S8). */
+  async function saveSocial() {
+    if (!social) return;
+    const checked = settingsBody(social.channel, meta, google);
+    setSocialErrors(checked.errors);
+    if (!checked.body) throw new Error('Check the fields marked below');
+    try {
+      const updated = await apiRequest<CampaignDetail>(
+        `/advertiser/social/campaigns/${campaign.id}/settings`,
+        { method: 'PUT', body: checked.body },
+      );
+      await refresh(updated);
+      toast.success(`Saved. The change goes to ${socialChannelLabel(social.channel)} at once.`);
+    } catch (error) {
+      setSocialErrors(apiFieldErrors(error));
+      throw error;
+    }
+  }
 
   async function adAction(
     ad: AdInfo,
@@ -243,7 +290,12 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
     <>
       <PageHeader
         title={campaign.name}
-        description={<StatusBadge status={campaign.status} />}
+        description={
+          <span className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={campaign.status} />
+            {social ? <ChannelBadge channel={social.channel} /> : null}
+          </span>
+        }
         actions={
           <>
             {campaign.status === 'draft' ? (
@@ -274,13 +326,25 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
       />
 
       <div className="space-y-4">
-        {campaign.status === 'pending_review' ? (
+        {campaign.status === 'pending_review' && social ? (
+          <Alert tone="info" title="In review">
+            Our team checks the {search ? 'ad text' : 'ads'} first, usually within one working day.
+            Then {socialChannelLabel(social.channel)} reviews it too.
+          </Alert>
+        ) : null}
+        {campaign.status === 'pending_review' && !social ? (
           <Alert tone="info" title="In review">
             Our team checks every ad, usually within one working day. The campaign starts once an ad
             is approved.
           </Alert>
         ) : null}
-        {campaign.status === 'rejected' ? (
+        {campaign.status === 'rejected' && search ? (
+          <Alert tone="error" title="The ad text was not approved">
+            Change the text under Channel settings and save it to send it again. The reason is in
+            the history.
+          </Alert>
+        ) : null}
+        {campaign.status === 'rejected' && !search ? (
           <Alert tone="error" title="No ad was approved">
             Fix the ads below (the reason is shown on each) and save them to send them again.
           </Alert>
@@ -300,30 +364,39 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
         <Tabs defaultValue="overview">
           <TabsList className="h-auto flex-wrap justify-start">
             <TabsTrigger value="overview">Overview</TabsTrigger>
-            <TabsTrigger value="ads">Ads ({campaign.ads.total})</TabsTrigger>
-            <TabsTrigger value="ab-test">A/B test</TabsTrigger>
+            {search ? null : <TabsTrigger value="ads">Ads ({campaign.ads.total})</TabsTrigger>}
+            {social ? null : <TabsTrigger value="ab-test">A/B test</TabsTrigger>}
             <TabsTrigger value="history">History</TabsTrigger>
           </TabsList>
           <TabsContent value="overview" className="space-y-4">
+            {social ? <SocialChannelCard campaign={campaign} /> : null}
             <Card>
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle>Budget</CardTitle>
                 {!ended ? (
                   <Button size="sm" variant="outline" onClick={() => open('budget')}>
-                    <Pencil /> Edit budget, dates and bid
+                    <Pencil /> {social ? 'Edit budget and dates' : 'Edit budget, dates and bid'}
                   </Button>
                 ) : null}
               </CardHeader>
               <CardContent>
                 <BudgetBar campaign={campaign} />
-                <DeliveryStats campaignId={campaign.id} pricingModel={campaign.pricingModel} />
+                {social ? null : (
+                  <DeliveryStats campaignId={campaign.id} pricingModel={campaign.pricingModel} />
+                )}
                 <p className="mt-3 text-sm text-muted-foreground">
-                  Spend is taken from your wallet every minute as ads run.
+                  {social
+                    ? `Spend and the service fee are taken from your wallet every hour, as ${socialChannelLabel(social.channel)} reports the spend.`
+                    : 'Spend is taken from your wallet every minute as ads run.'}
                 </p>
               </CardContent>
             </Card>
-            <CampaignPerformance campaignId={campaign.id} pricingModel={campaign.pricingModel} />
-            {campaign.format === 'video' ? (
+            {social ? (
+              <SocialResults campaign={campaign} />
+            ) : (
+              <CampaignPerformance campaignId={campaign.id} pricingModel={campaign.pricingModel} />
+            )}
+            {campaign.format === 'video' && !social ? (
               <VideoFunnelCard
                 campaignId={campaign.id}
                 ads={(ads.data ?? []).filter((ad) => ad.format === 'video')}
@@ -332,7 +405,17 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
             <Card>
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
                 <CardTitle>Setup</CardTitle>
-                {!ended ? (
+                {!ended && social ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="outline" onClick={() => open('social')}>
+                      <Pencil /> Channel settings
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => open('targeting')}>
+                      <Pencil /> Location and languages
+                    </Button>
+                  </div>
+                ) : null}
+                {!ended && !social ? (
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" variant="outline" onClick={() => open('placement')}>
                       <Pencil /> Placement
@@ -446,25 +529,67 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
       <EditDialog
         open={dialog === 'budget'}
         onOpenChange={(next) => !next && setDialog(null)}
-        title="Budget, dates and bid"
-        description="Budgets can go up or down, but not below what is already spent."
+        title={social ? 'Budget and dates' : 'Budget, dates and bid'}
+        description={
+          social
+            ? `Budgets can go up or down, but not below what is already spent. ${socialChannelLabel(social.channel)} gets the change at once.`
+            : 'Budgets can go up or down, but not below what is already spent.'
+        }
         onSave={() =>
-          patch({
-            basics: { ...basics, bidPaise: basics.bidPaise ?? 0 },
-            budget: budgetBody(budget),
-          })
+          social
+            ? patch({ budget: budgetBody(budget) })
+            : patch({
+                basics: { ...basics, bidPaise: basics.bidPaise ?? 0 },
+                budget: budgetBody(budget),
+              })
         }
       >
         <div className="space-y-6">
-          <BasicsFields value={basics} onChange={setBasics} locked />
+          {social ? null : <BasicsFields value={basics} onChange={setBasics} locked />}
           <BudgetFields
             value={budget}
             onChange={setBudget}
             startLocked={started}
             spentPaise={campaign.spentPaise}
+            hidePacing={Boolean(social)}
           />
+          {social ? (
+            <SocialFeeSplit
+              dailyBudgetPaise={budget.dailyBudgetPaise}
+              feeBps={social.feeBps ?? socialStatus.data?.feeBps ?? null}
+              channel={social.channel}
+            />
+          ) : null}
         </div>
       </EditDialog>
+      {social ? (
+        <EditDialog
+          open={dialog === 'social'}
+          onOpenChange={(next) => !next && setDialog(null)}
+          title={`${socialChannelLabel(social.channel)} settings`}
+          description={`Changes go to ${socialChannelLabel(social.channel)} at once.`}
+          onSave={saveSocial}
+          wide
+        >
+          {social.channel === 'meta' ? (
+            <MetaFields
+              value={meta}
+              onChange={setMeta}
+              errors={socialErrors}
+              textLocked={campaign.status !== 'draft'}
+              objectiveLocked={social.launched}
+            />
+          ) : (
+            <GoogleFields
+              value={google}
+              onChange={setGoogle}
+              errors={socialErrors}
+              typeLocked
+              textLocked={campaign.status !== 'draft' && campaign.status !== 'rejected'}
+            />
+          )}
+        </EditDialog>
+      ) : null}
       <EditDialog
         open={dialog === 'placement'}
         onOpenChange={(next) => !next && setDialog(null)}
@@ -482,12 +607,20 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
       <EditDialog
         open={dialog === 'targeting'}
         onOpenChange={(next) => !next && setDialog(null)}
-        title="Targeting"
+        title={social ? 'Location and languages' : 'Targeting'}
         description="Changes apply at once and need no review."
         onSave={() => patch({ targeting })}
         wide
       >
-        <TargetingEditor value={targeting} onChange={setTargeting} />
+        {social ? (
+          <SocialTargetingFields
+            value={targeting}
+            onChange={setTargeting}
+            channel={social.channel}
+          />
+        ) : (
+          <TargetingEditor value={targeting} onChange={setTargeting} />
+        )}
       </EditDialog>
       <EditDialog
         open={dialog === 'goals'}
@@ -512,7 +645,8 @@ function CampaignView({ campaign }: { campaign: CampaignDetail }) {
         onOpenChange={(next) => !next && setAdEditing(null)}
         campaignId={campaign.id}
         format={campaign.format}
-        channels={campaign.placement.channels}
+        channels={social ? undefined : campaign.placement.channels}
+        socialChannel={social?.channel}
         ad={adEditing === 'new' || adEditing === null ? undefined : adEditing}
         onSaved={() =>
           void client.invalidateQueries({ queryKey: campaignKeys.ads(campaign.id, true) })
