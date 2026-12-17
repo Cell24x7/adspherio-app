@@ -15,7 +15,7 @@ import mongoose from 'mongoose';
 import type { z } from 'zod';
 
 import { env } from '@/config/env';
-import { conflict, forbidden, notFound } from '@/lib/errors';
+import { badRequest, conflict, forbidden, notFound } from '@/lib/errors';
 import type { RequestContext } from '@/lib/requestContext';
 import { audit } from '@/modules/audit/audit.service';
 
@@ -69,12 +69,24 @@ export async function getSettingsGroup<K extends SettingKey>(key: K): Promise<Se
  */
 const SUPER_ADMIN_RAISES = ['aiMonthlyBudgetUsdCents', 'aiAccountMonthlyShareBps'] as const;
 
-function assertMayRaise(before: unknown, after: unknown, ctx: RequestContext): void {
-  if (ctx.actorRole === 'system' || ctx.isSuperAdmin) return;
+function assertMayRaise(
+  before: unknown,
+  after: unknown,
+  ctx: RequestContext,
+  note: string | undefined,
+): void {
+  if (ctx.actorRole === 'system') return;
   const old = SETTINGS_SCHEMAS.business.parse(before ?? {});
   const next = after as SettingValues<'business'>;
+  const socialSwitched = old.socialAdsEnabled !== next.socialAdsEnabled;
+  // Plan 17 security fixes L1: switching social ads needs a reason, kept in the audit log.
+  if (socialSwitched && !note?.trim())
+    throw badRequest('Write why you are switching Instagram, Facebook and Google ads', [
+      { path: 'note', message: 'Write a reason for switching social ads on or off' },
+    ]);
+  if (ctx.isSuperAdmin) return;
   // Plan 17 security fixes L1: Instagram, Facebook and Google ads are switched by the super admin.
-  if (old.socialAdsEnabled !== next.socialAdsEnabled)
+  if (socialSwitched)
     throw forbidden(
       'Only the super admin can switch Instagram, Facebook and Google ads on or off.',
     );
@@ -103,7 +115,7 @@ export async function updateSettings<K extends SettingKey>(
         );
       }
       before = current?.values ?? null;
-      if (key === 'business') assertMayRaise(before, values, ctx);
+      if (key === 'business') assertMayRaise(before, values, ctx, input.note);
       const next = currentVersion + 1;
       await SettingModel.updateOne(
         { _id: key },

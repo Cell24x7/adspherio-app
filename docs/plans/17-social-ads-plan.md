@@ -55,8 +55,8 @@ The review of commits 3672219, cd688fc and 7b583b1 found 2 High, 8 Medium and 7 
 
 **Follow-ups (not done yet):**
 
-- **L1** Connect, disconnect, refresh and the feature toggle are open to any admin with 2FA; add a confirmation and an audit reason (or an owner-only role when one exists), and revoke the token with the channel on disconnect.
-- **L4** Google keywords changed after approval should go back to review before they are pushed (`social.textReviewPending` exists in the model but is not used yet).
+- **L1** (done 2026-12-17) Connect, renew and disconnect a channel, and the social switch, are the super admin's (403 for other admins; the page hides the buttons). Switching social ads needs a reason, kept in the settings history and the audit log. Disconnect pauses the campaigns first and gives the token back to the channel.
+- **L4** (done 2026-12-17) The Google text and keywords are stored when our admin approves the search text (`social.approvedText`), and only those go to Google. Keywords changed on an approved campaign set `social.textReviewPending`; the admin approves them (sent to Google) or rejects them (the approved ones come back and the advertiser is told why). Changing them back to the approved ones clears the wait.
 - The e2e spec `e2e/tests/social.spec.ts` needs the dev API started with `SOCIAL_ADS_ENABLED=true` and a full run before it is committed.
 
 ## Part C: Out of scope here

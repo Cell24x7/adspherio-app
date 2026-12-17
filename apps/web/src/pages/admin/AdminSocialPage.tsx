@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
+import { useCurrentUser } from '@/app/guards';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -48,10 +49,14 @@ const CHANNEL_NAMES: Record<SocialChannel, string> = {
 
 function SwitchForm({ group, status }: { group: SettingsGroup<'business'>; status: SocialStatus }) {
   const client = useQueryClient();
+  const owner = useCurrentUser().isSuperAdmin;
   const [enabled, setEnabled] = useState(group.values.socialAdsEnabled);
   const [fee, setFee] = useState(String(group.values.socialServiceFeeBps / 100));
   const [note, setNote] = useState('');
   const [feeError, setFeeError] = useState<string | null>(null);
+  const [noteError, setNoteError] = useState<string | null>(null);
+  // Plan 17 security fixes L1: switching social ads on or off needs a reason (kept in the audit log).
+  const switching = enabled !== group.values.socialAdsEnabled;
   const save = useMutation({
     mutationFn: (values: { socialAdsEnabled: boolean; socialServiceFeeBps: number }) =>
       apiRequest<SettingsGroup>('/admin/settings/business', {
@@ -90,6 +95,11 @@ function SwitchForm({ group, status }: { group: SettingsGroup<'business'>; statu
       return;
     }
     setFeeError(null);
+    if (switching && !note.trim()) {
+      setNoteError('Write why you are switching social ads on or off');
+      return;
+    }
+    setNoteError(null);
     save.mutate({ socialAdsEnabled: enabled, socialServiceFeeBps: bps });
   }
 
@@ -121,6 +131,7 @@ function SwitchForm({ group, status }: { group: SettingsGroup<'business'>; statu
           <p id="social-enabled-hint" className="text-xs text-muted-foreground">
             Works only while the server switch is on too. Off: advertisers see nothing social and
             the social jobs do not run. Campaigns already made stay.
+            {owner ? '' : ' Only the super admin can switch this.'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -132,6 +143,7 @@ function SwitchForm({ group, status }: { group: SettingsGroup<'business'>; statu
             aria-describedby="social-enabled-hint"
             checked={enabled}
             onCheckedChange={setEnabled}
+            disabled={!owner}
           />
         </div>
       </div>
@@ -159,7 +171,10 @@ function SwitchForm({ group, status }: { group: SettingsGroup<'business'>; statu
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="social-note">
-            Note <span className="font-normal text-muted-foreground">(optional)</span>
+            {switching ? 'Reason' : 'Note'}{' '}
+            <span className="font-normal text-muted-foreground">
+              {switching ? '(needed to switch)' : '(optional)'}
+            </span>
           </Label>
           <Input
             id="social-note"
@@ -167,7 +182,14 @@ function SwitchForm({ group, status }: { group: SettingsGroup<'business'>; statu
             maxLength={500}
             onChange={(event) => setNote(event.target.value)}
             placeholder="Why are you changing this?"
+            aria-invalid={noteError ? true : undefined}
+            aria-describedby={noteError ? 'social-note-error' : undefined}
           />
+          {noteError ? (
+            <p id="social-note-error" className="text-sm text-destructive">
+              {noteError}
+            </p>
+          ) : null}
         </div>
       </div>
       <Button type="submit" disabled={save.isPending}>
@@ -225,6 +247,7 @@ const when = (iso: string | null, none = 'Not yet') => (iso ? formatDateTime(iso
 
 function ConnectionCard({ connection }: { connection: SocialConnectionInfo }) {
   const client = useQueryClient();
+  const owner = useCurrentUser().isSuperAdmin;
   const [disconnecting, setDisconnecting] = useState(false);
   const name = CHANNEL_NAMES[connection.channel];
   const state = CONNECTION_STATUS_LABELS[connection.status];
@@ -321,21 +344,27 @@ function ConnectionCard({ connection }: { connection: SocialConnectionInfo }) {
           <Row label="Last spend pull">{when(health.lastSpendPullAt)}</Row>
           <Row label="Advertiser ad accounts">{connection.childAccounts}</Row>
         </dl>
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={start.isPending} onClick={() => start.mutate()}>
-            {start.isPending ? 'Opening…' : connected ? 'Connect again' : 'Connect'}
-          </Button>
-          {connected ? (
-            <>
-              <Button variant="outline" disabled={renew.isPending} onClick={() => renew.mutate()}>
-                {renew.isPending ? 'Renewing…' : 'Renew token'}
-              </Button>
-              <Button variant="ghost" onClick={() => setDisconnecting(true)}>
-                Disconnect
-              </Button>
-            </>
-          ) : null}
-        </div>
+        {owner ? (
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={start.isPending} onClick={() => start.mutate()}>
+              {start.isPending ? 'Opening…' : connected ? 'Connect again' : 'Connect'}
+            </Button>
+            {connected ? (
+              <>
+                <Button variant="outline" disabled={renew.isPending} onClick={() => renew.mutate()}>
+                  {renew.isPending ? 'Renewing…' : 'Renew token'}
+                </Button>
+                <Button variant="ghost" onClick={() => setDisconnecting(true)}>
+                  Disconnect
+                </Button>
+              </>
+            ) : null}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            Only the super admin can connect, renew or disconnect a channel.
+          </p>
+        )}
       </CardContent>
       <ConfirmDialog
         open={disconnecting}

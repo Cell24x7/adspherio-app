@@ -117,6 +117,31 @@ const GOOGLE_TEXT = ['headlines', 'descriptions', 'finalUrl'] as const;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
+type GoogleFields = NonNullable<NonNullable<Campaign['social']>['google']>;
+type Keyword = { text: string; matchType: GoogleFields['keywords'][number]['matchType'] };
+const plainKeywords = (keywords: readonly Keyword[]): Keyword[] =>
+  keywords.map((keyword) => ({ text: keyword.text, matchType: keyword.matchType }));
+
+/** The Google text and keywords as our admins approve them (security fixes L4). */
+function googleApprovedText(google: GoogleFields) {
+  return {
+    keywords: plainKeywords(google.keywords),
+    headlines: [...google.headlines],
+    descriptions: [...google.descriptions],
+    ...(google.finalUrl ? { finalUrl: google.finalUrl } : {}),
+  };
+}
+
+/** A search campaign our admins approved: its keywords then change only through a review (L4). */
+function approvedSearch(campaign: CampaignDoc): boolean {
+  return (
+    campaign.social?.google?.campaignType === GoogleCampaignType.Search &&
+    isSubmitted(campaign.status) &&
+    campaign.status !== CampaignStatus.PendingReview &&
+    campaign.status !== CampaignStatus.Rejected
+  );
+}
+
 /** Changes the channel fields of a social campaign and pushes them to the channel (S8). */
 export async function updateSocialSettings(
   advertiserId: string,
@@ -134,6 +159,7 @@ export async function updateSocialSettings(
   let set: Record<string, unknown>;
   let before: unknown;
   let resubmit = false;
+  let keywordsToReview = false;
   if ('meta' in body) {
     if (campaign.channel !== SocialChannel.Meta || !campaign.social.meta)
       throw badRequest('This is not an Instagram and Facebook campaign');
@@ -168,13 +194,29 @@ export async function updateSocialSettings(
     resubmit = textChanged && campaign.status === CampaignStatus.Rejected;
     set = { 'social.google': body.google };
     before = current;
+    // Security fixes L4: keywords changed after our approval wait for review; the channel keeps
+    // the approved ones (`approvedText`) meanwhile. Changed back to those, nothing waits.
+    if (approvedSearch(campaign)) {
+      const approved = campaign.social.approvedText;
+      const approvedKeywords = approved?.google?.keywords ?? current.keywords;
+      const pending = !same(plainKeywords(approvedKeywords), plainKeywords(body.google.keywords));
+      set['social.textReviewPending'] = pending;
+      if (pending && !approved?.google)
+        set['social.approvedText'] = {
+          ...(approved?.meta ? { meta: approved.meta } : {}),
+          google: googleApprovedText(current),
+          at: approved?.at ?? now,
+        };
+      keywordsToReview = pending && !campaign.social.textReviewPending;
+    }
   }
   await CampaignModel.updateOne({ _id: campaign._id }, { $set: set });
-  if (resubmit) {
-    await moveCampaign(campaign, CampaignStatus.PendingReview, ctx, {
-      now,
-      reason: 'text_changed',
-    });
+  if (resubmit || keywordsToReview) {
+    if (resubmit)
+      await moveCampaign(campaign, CampaignStatus.PendingReview, ctx, {
+        now,
+        reason: 'text_changed',
+      });
     const advertiser = await UserModel.findById(advertiserId).select('name').lean();
     await notifyAdmins('admin.ad_review_needed', {
       count: 1,
@@ -188,6 +230,7 @@ export async function updateSocialSettings(
       targetId: campaign._id,
       before: { social: before as Record<string, unknown> },
       after: { social: Object.values(set)[0] as Record<string, unknown> },
+      ...(keywordsToReview ? { note: 'keywords wait for review' } : {}),
     });
   await onCampaignEdited(campaign._id, ctx, now);
   return toCampaignDetail(await loadCampaign(campaignId));
@@ -203,7 +246,11 @@ export async function assertSocialSubmittable(campaign: CampaignDoc): Promise<vo
     throw badRequest('Set up the Google fields first');
 }
 
-/** Our admins' review of a Google search campaign's text ad (S7); approve starts it. */
+/**
+ * Our admins' review of a Google search campaign's text ad (S7); approve starts it. A running
+ * campaign whose keywords changed (L4) is reviewed here too: approve sends the new keywords,
+ * reject puts the approved ones back.
+ */
 export async function reviewSearchText(
   campaignId: string,
   input: { decision: 'approve' } | { decision: 'reject'; reason: string },
@@ -216,8 +263,31 @@ export async function reviewSearchText(
     campaign.social?.google?.campaignType !== GoogleCampaignType.Search
   )
     throw notFound('Campaign not found');
-  if (campaign.status !== CampaignStatus.PendingReview)
+  if (campaign.status !== CampaignStatus.PendingReview) {
+    if (campaign.social.textReviewPending && approvedSearch(campaign))
+      return reviewKeywords(campaign, input, ctx, now);
     throw conflict('This campaign is not waiting for review');
+  }
+  if (input.decision === 'approve') {
+    // What is approved now is what the channel gets, whatever changes later (M6, L4).
+    const approved = await CampaignModel.updateOne(
+      { _id: campaign._id, status: CampaignStatus.PendingReview, updatedAt: campaign.updatedAt },
+      {
+        $set: {
+          'social.approvedText': {
+            ...(campaign.social.approvedText?.meta
+              ? { meta: campaign.social.approvedText.meta }
+              : {}),
+            google: googleApprovedText(campaign.social.google),
+            at: now,
+          },
+          'social.textReviewPending': false,
+        },
+      },
+    );
+    if (approved.modifiedCount === 0)
+      throw conflict('The campaign changed meanwhile. Reload and try again.');
+  }
   const next =
     input.decision === 'approve'
       ? runningStatusFor(campaign.schedule, now)
@@ -248,4 +318,54 @@ export async function reviewSearchText(
       campaignId: campaign._id.toString(),
     });
   return toCampaignDetail(await loadCampaign(campaignId));
+}
+
+/** Approves or rejects keywords changed after the text was approved (security fixes L4). */
+async function reviewKeywords(
+  campaign: CampaignDoc,
+  input: { decision: 'approve' } | { decision: 'reject'; reason: string },
+  ctx: RequestContext,
+  now: Date,
+): Promise<CampaignDetail> {
+  const social = campaign.social!;
+  const google = social.google!;
+  const approved = social.approvedText?.google;
+  const before = plainKeywords(approved?.keywords ?? []);
+  const after = plainKeywords(google.keywords);
+  const update =
+    input.decision === 'approve'
+      ? {
+          'social.approvedText.google': googleApprovedText(google),
+          'social.approvedText.at': now,
+          'social.textReviewPending': false,
+        }
+      : { 'social.google.keywords': before, 'social.textReviewPending': false };
+  // Only while the keywords reviewed are still the ones waiting.
+  const done = await CampaignModel.updateOne(
+    {
+      _id: campaign._id,
+      'social.textReviewPending': true,
+      updatedAt: campaign.updatedAt,
+    },
+    { $set: update },
+  );
+  if (done.modifiedCount === 0)
+    throw conflict('The campaign changed meanwhile. Reload and try again.');
+  await audit(ctx, {
+    action: input.decision === 'approve' ? 'campaign.keywords_approve' : 'campaign.keywords_reject',
+    targetType: 'campaign',
+    targetId: campaign._id,
+    before: { keywords: before },
+    after: { keywords: input.decision === 'approve' ? after : before },
+    ...(input.decision === 'reject' ? { note: input.reason } : {}),
+  });
+  if (input.decision === 'approve') await onCampaignEdited(campaign._id, ctx, now);
+  else
+    await notify(campaign.advertiserId, 'campaigns.ad_rejected', {
+      adName: 'Search keywords',
+      campaignName: campaign.name,
+      campaignId: campaign._id.toString(),
+      reason: input.reason,
+    });
+  return toCampaignDetail(await loadCampaign(campaign._id.toString()));
 }

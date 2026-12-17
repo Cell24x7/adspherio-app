@@ -93,7 +93,14 @@ afterAll(async () => {
 interface Admin {
   id: string;
   token: string;
-  ctx: { actorRole: 'admin'; actorId: string; ip: string; ipHash: string; userAgent: string };
+  ctx: {
+    actorRole: 'admin';
+    actorId: string;
+    ip: string;
+    ipHash: string;
+    userAgent: string;
+    isSuperAdmin: boolean;
+  };
 }
 
 async function enableSocial(values: Record<string, unknown> = {}) {
@@ -105,17 +112,19 @@ async function enableSocial(values: Record<string, unknown> = {}) {
   clearSettingsCache();
 }
 
-async function makeAdmin(): Promise<Admin> {
+/** An admin; `superAdmin` for the one super admin (only one may exist, L1). */
+async function makeAdmin(superAdmin = false): Promise<Admin> {
   const user = await createUser({
     email: `admin-${randomUUID()}@example.com`,
     role: Role.Admin,
     twoFactorSecret: 'JBSWY3DPEHPK3PXP', // gitleaks:allow
+    isSuperAdmin: superAdmin,
   });
   const id = user._id.toString();
   return {
     id,
     token: (await startSession(user, baseCtx)).accessToken,
-    ctx: { ...baseCtx, actorRole: 'admin', actorId: id },
+    ctx: { ...baseCtx, actorRole: 'admin', actorId: id, isSuperAdmin: superAdmin },
   };
 }
 
@@ -539,7 +548,7 @@ describe('S4: admin connection, tokens and health (SOC-01)', () => {
   beforeEach(async () => {
     await resetTestDb();
     await enableSocial();
-    admin = await makeAdmin();
+    admin = await makeAdmin(true);
   });
 
   it('connects through the OAuth routes; tokens are encrypted and never returned', async () => {
@@ -557,12 +566,13 @@ describe('S4: admin connection, tokens and health (SOC-01)', () => {
       .set(bearer(admin.token))
       .send({ code, state: 'x'.repeat(32) });
     expect(wrong.status).toBe(400);
+    // Another admin cannot finish it: the channel routes are the super admin's (L1).
     const other = await makeAdmin();
     const notYours = await request(app)
       .post('/api/v1/admin/social/connections/meta/callback')
       .set(bearer(other.token))
       .send({ code, state });
-    expect(notYours.status).toBe(400);
+    expect(notYours.status).toBe(403);
 
     const done = await request(app)
       .post('/api/v1/admin/social/connections/meta/callback')
@@ -657,6 +667,67 @@ describe('S4: admin connection, tokens and health (SOC-01)', () => {
     const row = await SocialConnectionModel.findOne({ channel: 'meta' }).lean();
     expect(row!.accessTokenEnc).toBeUndefined();
     expect(await auditCount('social.disconnect')).toBe(1);
+  });
+
+  it('leaves connect, renew and disconnect to the super admin (L1)', async () => {
+    await connect('meta', admin);
+    const other = await makeAdmin();
+    for (const [method, path] of [
+      ['post', '/connections/google/start'],
+      ['post', '/connections/meta/refresh'],
+      ['delete', '/connections/meta'],
+    ] as const) {
+      const res = await request(app)
+        [method](`/api/v1/admin/social${path}`)
+        .set(bearer(other.token));
+      expect(res.status, path).toBe(403);
+    }
+    const res = await request(app)
+      .post('/api/v1/admin/social/connections/google/callback')
+      .set(bearer(other.token))
+      .send({ code: 'c', state: 'x'.repeat(32) });
+    expect(res.status).toBe(403);
+    // Reading stays open to every admin.
+    const list = await request(app)
+      .get('/api/v1/admin/social/connections')
+      .set(bearer(other.token));
+    expect(list.status).toBe(200);
+    const row = await SocialConnectionModel.findOne({ channel: 'meta' }).lean();
+    expect(row!.status).toBe('connected');
+  });
+
+  it('switches social ads only with a reason, kept in the audit log (L1)', async () => {
+    const plain = await makeAdmin();
+    const all = await request(app).get('/api/v1/admin/settings').set(bearer(admin.token));
+    const business = (
+      all.body.data as { key: string; version: number; values: Record<string, unknown> }[]
+    ).find((group) => group.key === 'business')!;
+    const values = { ...business.values, socialAdsEnabled: false };
+    const body = { version: business.version, values };
+
+    const noReason = await request(app)
+      .put('/api/v1/admin/settings/business')
+      .set(bearer(admin.token))
+      .send(body);
+    expect(noReason.status).toBe(400);
+    expect(noReason.body.error.details).toEqual([
+      { path: 'note', message: 'Write a reason for switching social ads on or off' },
+    ]);
+
+    const notOwner = await request(app)
+      .put('/api/v1/admin/settings/business')
+      .set(bearer(plain.token))
+      .send({ ...body, note: 'Pausing for now' });
+    expect(notOwner.status).toBe(403);
+
+    const done = await request(app)
+      .put('/api/v1/admin/settings/business')
+      .set(bearer(admin.token))
+      .send({ ...body, note: 'Pausing for now' });
+    expect(done.status).toBe(200);
+    expect(done.body.data.values.socialAdsEnabled).toBe(false);
+    const log = await AuditLogModel.findOne({ action: 'settings.update' }).lean();
+    expect(log?.note).toBe('Pausing for now');
   });
 });
 
@@ -1005,6 +1076,77 @@ describe('S5–S8: social campaigns through the fake channel (SOC-01, SOC-02, SO
     }).lean();
     expect(account!.externalId).toMatch(/^\d{10}$/);
     expect(await auditCount('campaign.text_approve', id)).toBe(1);
+  });
+
+  it('keywords changed after approval wait for our review; the channel keeps the approved ones (L4)', async () => {
+    const id = await draft(adv, { channel: 'google', name: 'Search Diwali', google: SEARCH });
+    await request(app).post(`/api/v1/advertiser/campaigns/${id}/submit`).set(bearer(adv.token));
+    await request(app)
+      .post(`/api/v1/admin/social/campaigns/${id}/review`)
+      .set(bearer(admin.token))
+      .send({ decision: 'approve' });
+    const external = (await loadCampaign(id)).social!.externalIds!.campaignId!;
+    const keywordsOnChannel = async () =>
+      ((await fake.fakeCampaign(external))!.spec as { google: { keywords: unknown[] } }).google
+        .keywords;
+    expect(await keywordsOnChannel()).toEqual(SEARCH.keywords);
+
+    const changed = [{ text: 'kaju katli online', matchType: 'exact' }];
+    const edit = await request(app)
+      .put(`/api/v1/advertiser/social/campaigns/${id}/settings`)
+      .set(bearer(adv.token))
+      .send({ google: { ...SEARCH, keywords: changed } });
+    expect(edit.status, JSON.stringify(edit.body)).toBe(200);
+    expect(edit.body.data.status).toBe('active');
+    expect(edit.body.data.social).toMatchObject({
+      textReviewPending: true,
+      approvedKeywords: SEARCH.keywords,
+    });
+    expect(await keywordsOnChannel()).toEqual(SEARCH.keywords);
+    expect(await notifications('admin.ad_review_needed')).not.toHaveLength(0);
+
+    // Rejected: the approved keywords come back and the advertiser is told.
+    const reject = await request(app)
+      .post(`/api/v1/admin/social/campaigns/${id}/review`)
+      .set(bearer(admin.token))
+      .send({ decision: 'reject', reason: 'Another brand’s name' });
+    expect(reject.status, JSON.stringify(reject.body)).toBe(200);
+    expect(reject.body.data.status).toBe('active');
+    expect(reject.body.data.social.textReviewPending).toBe(false);
+    expect(reject.body.data.social.google.keywords).toEqual(SEARCH.keywords);
+    expect(await auditCount('campaign.keywords_reject', id)).toBe(1);
+
+    // Changed again and approved: now the channel gets them.
+    await request(app)
+      .put(`/api/v1/advertiser/social/campaigns/${id}/settings`)
+      .set(bearer(adv.token))
+      .send({ google: { ...SEARCH, keywords: changed } });
+    const approve = await request(app)
+      .post(`/api/v1/admin/social/campaigns/${id}/review`)
+      .set(bearer(admin.token))
+      .send({ decision: 'approve' });
+    expect(approve.status, JSON.stringify(approve.body)).toBe(200);
+    expect(approve.body.data.social.textReviewPending).toBe(false);
+    expect(await keywordsOnChannel()).toEqual(changed);
+    expect(await auditCount('campaign.keywords_approve', id)).toBe(1);
+
+    // Nothing waits: another review is refused.
+    const again = await request(app)
+      .post(`/api/v1/admin/social/campaigns/${id}/review`)
+      .set(bearer(admin.token))
+      .send({ decision: 'approve' });
+    expect(again.status).toBe(409);
+
+    // Changed back to the approved keywords: nothing waits.
+    await request(app)
+      .put(`/api/v1/advertiser/social/campaigns/${id}/settings`)
+      .set(bearer(adv.token))
+      .send({ google: { ...SEARCH, keywords: SEARCH.keywords } });
+    const back = await request(app)
+      .put(`/api/v1/advertiser/social/campaigns/${id}/settings`)
+      .set(bearer(adv.token))
+      .send({ google: { ...SEARCH, keywords: changed } });
+    expect(back.body.data.social.textReviewPending).toBe(false);
   });
 
   it('duplicates a social campaign with its channel fields only', async () => {

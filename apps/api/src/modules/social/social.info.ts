@@ -72,6 +72,13 @@ export function toSocialCampaignInfo(
     lastSyncAt: social.lastSyncAt?.toISOString() ?? null,
     syncPending: social.pendingPush ?? false,
     textReviewPending: social.textReviewPending ?? false,
+    approvedKeywords:
+      social.textReviewPending && social.approvedText?.google
+        ? social.approvedText.google.keywords.map((keyword) => ({
+            text: keyword.text,
+            matchType: keyword.matchType,
+          }))
+        : null,
     syncProblem: social.syncProblem ?? null,
   };
 }

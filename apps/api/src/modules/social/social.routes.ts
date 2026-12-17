@@ -114,6 +114,8 @@ const accountsSchemas = {
   query: z.strictObject({ channel: socialChannelParamsSchema.shape.channel.optional() }),
 };
 const simulateSchemas = { body: fakeSimulateRequestSchema };
+/** Plan 17 security fixes L1: connecting, refreshing and disconnecting a channel is the super admin's. */
+const superAdmin = authorize({ roles: [Role.Admin], superAdmin: true });
 
 export const adminSocialRouter: Router = Router();
 adminSocialRouter.use(authorize({ roles: [Role.Admin] }));
@@ -140,6 +142,7 @@ adminSocialRouter.get(
 );
 adminSocialRouter.post(
   '/connections/:channel/start',
+  superAdmin,
   validate(channelParams),
   h(async (req, res) => {
     const { params } = valid(req, channelParams);
@@ -148,6 +151,7 @@ adminSocialRouter.post(
 );
 adminSocialRouter.post(
   '/connections/:channel/callback',
+  superAdmin,
   validate(callbackSchemas),
   h(async (req, res) => {
     const { params, body } = valid(req, callbackSchemas);
@@ -156,6 +160,7 @@ adminSocialRouter.post(
 );
 adminSocialRouter.post(
   '/connections/:channel/refresh',
+  superAdmin,
   validate(channelParams),
   h(async (req, res) => {
     const { params } = valid(req, channelParams);
@@ -168,6 +173,7 @@ adminSocialRouter.post(
 );
 adminSocialRouter.delete(
   '/connections/:channel',
+  superAdmin,
   validate(channelParams),
   h(async (req, res) => {
     const { params } = valid(req, channelParams);

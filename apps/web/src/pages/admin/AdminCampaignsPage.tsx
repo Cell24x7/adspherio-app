@@ -342,11 +342,17 @@ function SearchTextReview({
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const waiting = campaign.status === 'pending_review';
+  const keywordsWaiting = campaign.social?.textReviewPending === true;
+  const waiting = campaign.status === 'pending_review' || keywordsWaiting;
+  const keywordList = (keywords: { text: string; matchType: string }[]) =>
+    keywords.length
+      ? keywords.map((keyword) => `${keyword.text} (${keyword.matchType})`).join(', ')
+      : 'None';
   async function decide(body: { decision: 'approve' } | { decision: 'reject'; reason: string }) {
     await apiRequest(`/admin/social/campaigns/${campaign.id}/review`, { method: 'POST', body });
     await onDone();
-    toast.success(body.decision === 'approve' ? 'Ad text approved' : 'Ad text not approved');
+    const what = keywordsWaiting ? 'Keywords' : 'Ad text';
+    toast.success(body.decision === 'approve' ? `${what} approved` : `${what} not approved`);
   }
   return (
     <Card>
@@ -354,10 +360,24 @@ function SearchTextReview({
         <CardTitle>Search ad text</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
+        {keywordsWaiting ? (
+          <dl className="grid gap-2">
+            <div>
+              <dt className="text-xs text-muted-foreground">Running now (approved)</dt>
+              <dd>{keywordList(campaign.social?.approvedKeywords ?? [])}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">New keywords to check</dt>
+              <dd>{keywordList(campaign.social?.google?.keywords ?? [])}</dd>
+            </div>
+          </dl>
+        ) : null}
         <p className="text-muted-foreground">
-          {waiting
-            ? `This ${socialChannelLabel('google')} search campaign has no image ad: check its headlines, descriptions and landing page in the setup above. Approving starts it; Google then reviews it too.`
-            : 'The ad text is in the setup above.'}
+          {keywordsWaiting
+            ? 'The advertiser changed the keywords of this running campaign. Approving sends the new ones to Google; rejecting puts the approved ones back and tells the advertiser why.'
+            : waiting
+              ? `This ${socialChannelLabel('google')} search campaign has no image ad: check its headlines, descriptions and landing page in the setup above. Approving starts it; Google then reviews it too.`
+              : 'The ad text is in the setup above.'}
         </p>
         {waiting ? (
           <div className="flex flex-wrap gap-2">

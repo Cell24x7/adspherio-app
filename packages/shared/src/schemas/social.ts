@@ -322,6 +322,8 @@ export interface SocialCampaignInfo {
    * approved ones meanwhile (security fixes L4).
    */
   textReviewPending: boolean;
+  /** While keywords wait for review: the approved ones the channel still runs. Null otherwise. */
+  approvedKeywords: { text: string; matchType: KeywordMatchType }[] | null;
   /**
    * Why the last change was refused by the channel or by our checks, when the advertiser can fix
    * it (for example a place that cannot be targeted there). Null otherwise.

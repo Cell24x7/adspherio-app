@@ -750,6 +750,12 @@ export function SocialChannelCard({ campaign }: { campaign: CampaignDetail }) {
             contact support.
           </Alert>
         ) : null}
+        {social.textReviewPending ? (
+          <Alert tone="info" title="New keywords wait for our review">
+            {name} keeps showing the ads for the keywords we approved until we check the new ones,
+            usually within a working day.
+          </Alert>
+        ) : null}
         {social.syncPending ? (
           <Alert tone="info" title="Waiting to send a change">
             {name} could not take the latest change yet. We try again every 15 minutes; nothing for

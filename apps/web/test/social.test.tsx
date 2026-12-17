@@ -33,6 +33,7 @@ import {
   campaign,
   fail,
   json,
+  me,
   metrics,
   renderAt,
   renderWithProviders,
@@ -74,6 +75,7 @@ const metaSocial = (over: Partial<SocialCampaignInfo> = {}): SocialCampaignInfo 
   lastSyncAt: null,
   syncPending: false,
   textReviewPending: false,
+  approvedKeywords: null,
   syncProblem: null,
   ...over,
 });
@@ -781,24 +783,26 @@ const adminSocial =
   ) =>
   (call: ApiCall) =>
     extra(call) ??
-    (call.path === '/admin/social/status'
-      ? json(status({ settingEnabled: false, active: false, ...over }))
-      : call.path === '/admin/settings'
-        ? json([business()])
-        : call.path === '/admin/social/connections'
-          ? json([
-              connection(),
-              connection({
-                channel: 'google',
-                status: 'not_connected',
-                managerAccount: null,
-                tokenExpiresAt: null,
-                connectedAt: null,
-                connectedBy: null,
-                childAccounts: 0,
-              }),
-            ])
-          : null);
+    (call.path === '/me'
+      ? json({ ...me('admin'), isSuperAdmin: true })
+      : call.path === '/admin/social/status'
+        ? json(status({ settingEnabled: false, active: false, ...over }))
+        : call.path === '/admin/settings'
+          ? json([business()])
+          : call.path === '/admin/social/connections'
+            ? json([
+                connection(),
+                connection({
+                  channel: 'google',
+                  status: 'not_connected',
+                  managerAccount: null,
+                  tokenExpiresAt: null,
+                  connectedAt: null,
+                  connectedBy: null,
+                  childAccounts: 0,
+                }),
+              ])
+            : null);
 
 describe('admin social channels (plan 17 S2, S4)', () => {
   it('shows the switches, the fee and each channel’s health', async () => {
@@ -851,6 +855,12 @@ describe('admin social channels (plan 17 S2, S4)', () => {
     await user.clear(fee);
     await user.type(fee, '12.5');
     await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText('Write why you are switching social ads on or off'),
+    ).toBeTruthy();
+    expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+    await user.type(screen.getByLabelText(/^Reason/), 'Meta and Google approved');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(
         calls.find((call) => call.method === 'PUT' && call.path === '/admin/settings/business')
@@ -858,8 +868,28 @@ describe('admin social channels (plan 17 S2, S4)', () => {
       ).toEqual({
         version: 7,
         values: { commissionBps: 3_000, socialAdsEnabled: true, socialServiceFeeBps: 1_250 },
+        note: 'Meta and Google approved',
       }),
     );
+  });
+
+  it('leaves the switch and the channel buttons to the super admin (L1)', async () => {
+    stubApi(
+      'admin',
+      adminSocial({}, (call) => (call.path === '/me' ? json(me('admin')) : null)),
+    );
+    renderAt('/admin/social');
+    const meta = (await screen.findByRole('heading', { name: /Meta/ })).closest(
+      '[data-slot="card"]',
+    ) as HTMLElement;
+    expect(
+      within(meta).getByText('Only the super admin can connect, renew or disconnect a channel.'),
+    ).toBeTruthy();
+    expect(within(meta).queryByRole('button', { name: 'Disconnect' })).toBeNull();
+    const toggle = await screen.findByRole('switch', {
+      name: 'Instagram, Facebook and Google ads for advertisers',
+    });
+    expect(toggle.hasAttribute('disabled')).toBe(true);
   });
 
   it('starts the sign-in with the channel and leaves for its page', async () => {
@@ -972,6 +1002,72 @@ describe('admin social channels (plan 17 S2, S4)', () => {
         { decision: 'approve' },
       ),
     );
+  });
+
+  it('reviews keywords changed on a running search campaign (L4)', async () => {
+    const user = userEvent.setup();
+    const running = campaign({
+      channel: 'google',
+      social: searchSocial({
+        launched: true,
+        textReviewPending: true,
+        approvedKeywords: [{ text: 'diwali sweets', matchType: 'phrase' }],
+        google: {
+          ...searchSocial().google!,
+          keywords: [{ text: 'kaju katli', matchType: 'exact' }],
+        },
+      }),
+      status: 'active',
+      ads: { total: 0, approved: 0, pendingReview: 0, rejected: 0, draft: 0 },
+    });
+    const calls = stubApi('admin', (call) =>
+      call.path === '/admin/campaigns/c1'
+        ? json({
+            campaign: {
+              ...running,
+              advertiser: { id: 'u1', name: 'Riya', email: 'r@x.com', businessName: 'Shree' },
+            },
+            ads: [],
+          })
+        : call.path === '/admin/campaigns/c1/experiments'
+          ? json([])
+          : call.path === '/admin/social/campaigns/c1/review'
+            ? json(running)
+            : null,
+    );
+    renderAt('/admin/campaigns/c1');
+    expect(await screen.findByText('diwali sweets (phrase)')).toBeTruthy();
+    expect(screen.getByText('kaju katli (exact)')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Reject' }));
+    await user.type(
+      screen.getByLabelText('Reason (shown to the advertiser)'),
+      'Brand name not yours',
+    );
+    await user.click(screen.getByRole('button', { name: 'Reject' }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.path === '/admin/social/campaigns/c1/review')?.body).toEqual(
+        { decision: 'reject', reason: 'Brand name not yours' },
+      ),
+    );
+  });
+
+  it('tells the advertiser that new keywords wait for review (L4)', async () => {
+    stubApi(
+      'advertiser',
+      socialOn({}, (call) =>
+        call.path === '/advertiser/campaigns/c1'
+          ? json(
+              campaign({
+                channel: 'google',
+                status: 'active',
+                social: searchSocial({ launched: true, textReviewPending: true }),
+              }),
+            )
+          : null,
+      ),
+    );
+    renderAt('/advertiser/campaigns/c1');
+    expect(await screen.findByText('New keywords wait for our review')).toBeTruthy();
   });
 
   it('lists the social reconciliation differences in finance', async () => {
