@@ -439,9 +439,9 @@ Behind the feature flag `SOCIAL_ADS_ENABLED` until Meta and Google approve the a
 
 ### WEB-01 · Ship features on the public site · S (per feature)
 
-- [ ] Move each shipped feature from "Coming soon" to its page (formats, targeting, reports, publishers → apps, advertisers → AI and A/B). M10 done: reports page, conversions and email reports; M11 done: A/B testing on the advertisers page; M12 done: native, in-stream video and interests on the formats and targeting pages; M13 done: apps on the publishers and formats pages; M14 done: AI assistant on the advertisers page; M15: Instagram, Facebook and Google section on the advertisers page, marked coming soon until the switch is on; M13 done: apps on the publishers and formats pages; M14 done: AI assistant on the advertisers page
-- [ ] New help pages: conversion setup, VAST setup, Android and iOS install guides. M10 done: conversion setup (`/help/conversion-tracking`); M12 done: `/help/vast-setup`, `/help/native-ads`
-- [ ] Site facts updated (new floors, formats, SDK sizes); website quality checks stay green
+- [x] Move each shipped feature from "Coming soon" to its page (formats, targeting, reports, publishers → apps, advertisers → AI and A/B). M10: reports page, conversions and email reports; M11: A/B testing on the advertisers page; M12: native, in-stream video and interests on the formats and targeting pages; M13: apps on the publishers and formats pages; M14: AI assistant on the advertisers page; M15: Instagram, Facebook and Google section on the advertisers page, marked coming soon until the switch is on in production
+- [x] New help pages: conversion setup, VAST setup, Android and iOS install guides. `/help/conversion-tracking` (M10), `/help/vast-setup` and `/help/native-ads` (M12), `/help/android-sdk`, `/help/ios-sdk` and `/help/app-ads-txt` (M13)
+- [x] Site facts updated (new floors, formats, SDK sizes); website quality checks stay green. `content/site-facts.ts` has the native floors, the app formats and the SDK sizes; 127 website tests and 33 accessibility checks pass (2026-12-17)
 
 **Done when:** every shipped Phase 2 feature is described on the site and nothing unshipped is shown as available.
 
@@ -451,17 +451,17 @@ Behind the feature flag `SOCIAL_ADS_ENABLED` until Meta and Google approve the a
 
 ### QA2-01 · Tests per milestone · ongoing
 
-- [ ] API and web tests for every task; e2e specs for conversions, A/B tests, native and VAST
-- [ ] k6 load test with app traffic added (SDK request mix)
+- [x] API and web tests for every task; e2e specs for conversions, A/B tests, native and VAST. e2e: `conversions`, `report-emails`, `ab-testing`, `native`, `interests`, `vast`, `apps`; the M15 `social` spec waits for a run with `SOCIAL_ADS_ENABLED=true`
+- [x] k6 load test with app traffic added (SDK request mix). `load/ad-server.js` sends signed SDK calls next to website traffic; local run 2026-12-17: 200/s websites and 80/s app, p95 6.1 ms and 5.8 ms, no errors (`load/README.md`)
 
 ### QA2-02 · Security review per milestone · ongoing
 
-- [ ] `security-reviewer` agent on: the conversion endpoints (spoofing, replay), SDK request signing, OAuth token storage, AI prompt injection, scheduled email recipients
-- [ ] Privacy notice and data retention updated for conversions, app data and AI logs
+- [x] `security-reviewer` agent on: the conversion endpoints (spoofing, replay), SDK request signing, OAuth token storage, AI prompt injection, scheduled email recipients. Reviewed and fixed per milestone: M10 (conversions, email recipients), M13 (SDK signing), M14 (prompt injection, `aiSecurity.test.ts`), M15 (OAuth tokens encrypted, L1–L5 in plan 17)
+- [x] Privacy notice and data retention updated for conversions, app data and AI logs. Privacy version 2026-12-17 (apps section, AI usage log 180 days) in the website and `PRIVACY_VERSION`; `docs/data-retention.md` lists app and AI data
 
 ### QA2-03 · Phase 2 release · S
 
-- [ ] Migrations run on staging; feature flags per area; release notes for advertisers and publishers
+- [ ] Migrations run on staging; feature flags per area; release notes for advertisers and publishers. Done: a switch per area in Admin → Settings (native, interests, in-stream video, apps, AI, social ads), release notes in `docs/release-notes/phase-2.md`. Left: the staging run, after the cloud setup (5B)
 
 **Done when:** every Phase 2 milestone is live behind flags with green CI and the checklist ticked.
 

@@ -32,6 +32,14 @@ docker run --rm -i -e BASE_URL=http://host.docker.internal:4800 \
   grafana/k6 run - < load/ad-server.js
 ```
 
+**App (SDK) traffic.** Add `-e APP=<app id> -e APP_BUNDLE=<bundle> -e APP_UNITS=<unit>,<unit>
+-e APP_KEY=<app key>` to also send what the Android and iOS SDKs send: signed `/ad/v1/app/request`
+calls from new random installs, then the `rendered` and `viewable` events. `APP_RATE` sets its rate
+(default 40% of `RATE`); leave `SITE` and `UNITS` out to load the app side alone. Locally the SDK
+sample apps from `db:seed:apps` work (`demo-android-app`, bundle `com.adspherio.sample`, units
+`demo-and-banner` and `demo-and-native`; their key is the fixed local value in
+`apps/api/src/seeds/demo.ts`). Give the key only through the environment, never in a file.
+
 Options: `RATE` (requests per second, default 200) and `DURATION` (default `60s`). The run fails
 when a threshold is missed. Afterwards drop `adspherio_load` and empty Redis database 6.
 
@@ -48,6 +56,19 @@ Docker on the same MacBook), k6 in Docker. The demo data has 3 approved sites an
 \* For all requests together (ad requests and events).
 
 One instance meets the target with room to spare and handles about 990 requests per second before
-the 95th percentile reaches 50 ms (k6 could not start 1% of the 1,000/s requests on time). Repeat
+the 95th percentile reaches 50 ms (k6 could not start 1% of the 1,000/s requests on time).
+
+Local run on 17 December 2026 with app traffic added (QA2-01): the same set-up, websites at 200
+requests per second and the Android sample app at 80 per second (signed SDK calls, a new install
+each time), for 60 seconds.
+
+| Traffic         | Ad request p50 | Ad request p95 | Ad request p99 | Events p95 | Errors | Filled  |
+| --------------- | -------------- | -------------- | -------------- | ---------- | ------ | ------- |
+| Websites, 200/s | 2.1 ms         | 6.1 ms         | 22.2 ms        | 0.6 ms     | 0%     | 100%    |
+| App (SDK), 80/s | 2.1 ms         | 5.8 ms         | 19.9 ms        | 0.6 ms     | 0%     | 50.9%\* |
+
+\* Half of the app requests were for the native unit, and the demo data has no native campaign for
+apps; every banner request filled. Checking the signature and the install limits adds no
+measurable time. Repeat
 the 200/s run on staging after the cloud setup (5B): the network to the visitor adds to these
 numbers, the server's own time should not.
