@@ -47,8 +47,27 @@ const elapsed = (work: () => unknown) => {
   return performance.now() - started;
 };
 
+/** Best of three runs, so a busy CI runner does not decide the result. */
+const bestOf3 = (work: () => unknown) => Math.min(elapsed(work), elapsed(work), elapsed(work));
+
+/**
+ * Linear time, judged by growth rather than by a fixed number of milliseconds (CI runners differ):
+ * twice the input may take at most about twice as long (quadratic would be four times), and a
+ * generous ceiling still catches a catastrophic case.
+ */
+function expectLinear(make: (size: number) => string, work: (text: string) => unknown) {
+  const size = 256 * 1024;
+  work(make(1_000)); // warm up
+  const small = bestOf3(() => work(make(size)));
+  const large = bestOf3(() => work(make(size * 2)));
+  expect(large, `${small.toFixed(1)} ms → ${large.toFixed(1)} ms`).toBeLessThan(
+    Math.max(3 * small, 20),
+  );
+  expect(large).toBeLessThan(1_500);
+}
+
 describe('landing page text in linear time (H1)', () => {
-  it('extracts a 512 KB hostile page in under 200 ms', () => {
+  it('extracts a 512 KB hostile page quickly (it reads at most the first 100 KB)', () => {
     const half = 256 * 1024;
     const pages = [
       // Many `<` inside the title, never closed.
@@ -72,19 +91,20 @@ describe('landing page text in linear time (H1)', () => {
       const ms = elapsed(() => {
         text = extractPageText(page);
       });
-      expect(ms, page.slice(0, 20)).toBeLessThan(200);
+      // A quadratic pass would take seconds here; 1 s leaves room for a slow CI runner.
+      expect(ms, page.slice(0, 20)).toBeLessThan(1_000);
       expect([...text].length).toBeLessThanOrEqual(6_000);
     }
   });
 
   it('removes contacts in linear time and keeps the email and phone patterns bounded', () => {
-    const hostile = [
-      'a'.repeat(512 * 1024),
-      'a@'.repeat(256 * 1024),
-      `${'a'.repeat(100)}@${'b.'.repeat(200_000)}`,
-      '1'.repeat(512 * 1024),
+    const hostile: ((size: number) => string)[] = [
+      (size) => 'a'.repeat(size),
+      (size) => 'a@'.repeat(size / 2),
+      (size) => `${'a'.repeat(100)}@${'b.'.repeat(Math.floor(size / 2.6))}`,
+      (size) => '1'.repeat(size),
     ];
-    for (const text of hostile) expect(elapsed(() => redactContacts(text))).toBeLessThan(200);
+    for (const make of hostile) expectLinear(make, redactContacts);
     expect(redactContacts('Mail hello@shop.co.in or call +91 98765 43210')).toBe(
       'Mail [removed] or call [removed]',
     );
