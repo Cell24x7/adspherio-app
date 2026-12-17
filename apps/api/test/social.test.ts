@@ -1331,7 +1331,10 @@ describe('S11: "All channels" report and channel cards (SOC-05)', () => {
       'facebook',
       'google',
     ]);
-    expect(cards.total.spendPaise).toBeCloseTo(report.totals.spendPaise, 6);
+    // Cards show whole paise per channel (security fixes L5): at most a paisa per channel apart.
+    expect(Math.abs(cards.total.spendPaise - report.totals.spendPaise)).toBeLessThanOrEqual(
+      cards.channels.length,
+    );
     expect(cards.total.impressions).toBe(report.totals.impressions);
     expect(cards.total.clicks).toBe(cards.channels.reduce((total, card) => total + card.clicks, 0));
     // The wallet paid exactly the social spend + fees in the report (whole paise).
