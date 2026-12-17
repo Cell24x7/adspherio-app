@@ -46,11 +46,14 @@ export async function walletSummary(advertiserId: string): Promise<WalletSummary
     heldPaise: wallet?.heldPaise ?? 0,
   };
   const available = availableOf(balances);
+  const { socialRefundReservePaise } = await import('@/modules/social/social.wallet');
+  const socialReserve = await socialRefundReservePaise(advertiserId);
   const dailyTotal = campaigns.reduce((sum, campaign) => sum + (campaign.dailyBudgetPaise ?? 0), 0);
   return {
     availablePaise: available,
     ...balances,
-    refundablePaise: balances.paidPaise - balances.heldPaise,
+    // Less what social campaigns keep back (plan 17 security fixes M5), as the refund checks.
+    refundablePaise: Math.max(0, balances.paidPaise - balances.heldPaise - socialReserve),
     reservedTodayPaise: Math.min(dailyTotal, available),
     lowBalanceAlertPaise: wallet?.lowBalanceAlertPaise ?? null,
   };

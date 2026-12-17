@@ -129,7 +129,12 @@ const GENDER_CODE: Record<AudienceGender, number> = { male: 1, female: 2 };
 
 const uniq = <T>(list: T[]) => [...new Set(list)];
 
-function metaGeo(rules: GeoRule[], resolver: TargetResolver, unmapped: string[]): MetaGeoLocations {
+function metaGeo(
+  rules: GeoRule[],
+  resolver: TargetResolver,
+  unmapped: string[],
+  places: string[],
+): MetaGeoLocations {
   const geo: MetaGeoLocations = {};
   for (const rule of rules) {
     if (rule.level === GeoLevel.Radius) {
@@ -144,6 +149,7 @@ function metaGeo(rules: GeoRule[], resolver: TargetResolver, unmapped: string[])
     const key = resolver.location(rule);
     if (!key) {
       unmapped.push(`location:${rule.label}`);
+      places.push(rule.label);
       continue;
     }
     if (rule.level === GeoLevel.Country) (geo.countries ??= []).push(key);
@@ -161,14 +167,16 @@ export function toMetaTargeting(
   targeting: TargetingInput,
   audience: MetaAudience,
   resolver: TargetResolver = PASS_THROUGH_RESOLVER,
-): { spec: MetaTargetingSpec; unmapped: string[] } {
+): { spec: MetaTargetingSpec; unmapped: string[]; unmappedPlaces: string[] } {
   const unmapped: string[] = [];
-  const included = metaGeo(targeting.geoInclude, resolver, unmapped);
-  const excluded = metaGeo(targeting.geoExclude, resolver, unmapped);
+  const unmappedPlaces: string[] = [];
+  const included = metaGeo(targeting.geoInclude, resolver, unmapped, unmappedPlaces);
+  const excluded = metaGeo(targeting.geoExclude, resolver, unmapped, unmappedPlaces);
   const positions = audience.placements.map((placement) => META_POSITIONS[placement]);
   const spec: MetaTargetingSpec = {
-    // No location rule = all of India, as on Adspherio.
-    geo_locations: isEmptyGeo(included) ? { countries: ['IN'] } : included,
+    // No location rule = all of India, as on Adspherio. Never wider than the places the
+    // advertiser chose (security fixes M8): unmapped places are refused by the caller.
+    geo_locations: targeting.geoInclude.length === 0 ? { countries: ['IN'] } : included,
     age_min: audience.ageMin,
     age_max: audience.ageMax,
     publisher_platforms: uniq(positions.map((item) => item.platform)),
@@ -212,7 +220,7 @@ export function toMetaTargeting(
   if (targeting.dayParts.length) unmapped.push('dayParts');
   if (targeting.interests.length) unmapped.push('interests');
   if (targeting.frequencyCap) unmapped.push('frequencyCap');
-  return { spec, unmapped };
+  return { spec, unmapped, unmappedPlaces };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -272,14 +280,17 @@ export function toGoogleCriteria(
   targeting: TargetingInput,
   audience: { genders: AudienceGender[]; withAudience: boolean },
   resolver: TargetResolver = PASS_THROUGH_RESOLVER,
-): { criteria: GoogleCriterion[]; unmapped: string[] } {
+): { criteria: GoogleCriterion[]; unmapped: string[]; unmappedPlaces: string[] } {
   const unmapped: string[] = [];
+  const unmappedPlaces: string[] = [];
   const criteria: GoogleCriterion[] = [];
   const location = (rule: GeoRule, negative: boolean) => {
     if (rule.level === GeoLevel.Radius) {
       // Google cannot exclude a radius.
-      if (negative) unmapped.push(`exclude:${rule.label}`);
-      else
+      if (negative) {
+        unmapped.push(`exclude:${rule.label}`);
+        unmappedPlaces.push(rule.label);
+      } else
         criteria.push({
           type: 'PROXIMITY',
           latitudeMicroDegrees: microDegrees(rule.center.lat),
@@ -289,13 +300,18 @@ export function toGoogleCriteria(
       return;
     }
     const key = resolver.location(rule);
-    if (!key) unmapped.push(`location:${rule.label}`);
-    else criteria.push({ type: 'LOCATION', geoTargetConstant: key, negative });
+    if (!key) {
+      unmapped.push(`location:${rule.label}`);
+      unmappedPlaces.push(rule.label);
+    } else criteria.push({ type: 'LOCATION', geoTargetConstant: key, negative });
   };
   for (const rule of targeting.geoInclude) location(rule, false);
-  if (!criteria.some((item) => item.type !== 'LOCATION' || !item.negative)) {
+  // No location rule = all of India. Never as a stand-in for places that could not be mapped
+  // (security fixes M8): those are refused by the caller.
+  if (targeting.geoInclude.length === 0) {
     const india = resolver.location({ level: GeoLevel.Country, code: 'IN', label: 'India' });
     if (india) criteria.unshift({ type: 'LOCATION', geoTargetConstant: india, negative: false });
+    else unmappedPlaces.push('India');
   }
   for (const rule of targeting.geoExclude) location(rule, true);
 
@@ -334,7 +350,7 @@ export function toGoogleCriteria(
   if (targeting.os.length) unmapped.push('os');
   if (targeting.interests.length) unmapped.push('interests');
   if (targeting.frequencyCap) unmapped.push('frequencyCap');
-  return { criteria, unmapped };
+  return { criteria, unmapped, unmappedPlaces };
 }
 
 // ---------------------------------------------------------------------------------------------

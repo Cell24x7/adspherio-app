@@ -108,8 +108,10 @@ describe('plan 17 S2: SOCIAL_ADS_ENABLED off', () => {
     });
     expect(await moveCampaign(campaign, 'active', ctx)).toBe(true);
     const after = await CampaignModel.findById(campaign._id).lean();
+    // Nothing reaches the channel while the switch is off, but the change is remembered and sent
+    // once it is on again (security fixes H1, H2).
     expect(after!.social!.externalIds).toBeUndefined();
-    expect(after!.social!.pendingPush).toBe(false);
+    expect(after!.social!.pendingPush).toBe(true);
   });
 });
 

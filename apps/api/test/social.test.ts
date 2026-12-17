@@ -21,6 +21,7 @@ import mongoose, { Types, trusted } from 'mongoose';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { channelNameOf } from '@/modules/social/social.push';
 import { env } from '@/config/env';
 import { isEncrypted } from '@/lib/crypto';
 import { closeRedis } from '@/lib/redis';
@@ -350,14 +351,16 @@ describe('S6: Adspherio targeting → Meta targeting spec', () => {
     expect(unmapped).toEqual(['os:android,windows', 'interests', 'frequencyCap']);
   });
 
-  it('reports places the resolver does not know', () => {
-    const { spec, unmapped } = toMetaTargeting(
+  it('reports places the resolver does not know, and never widens to all of India', () => {
+    const { spec, unmapped, unmappedPlaces } = toMetaTargeting(
       targeting({ geoInclude: [{ level: 'city', code: 'gn-1', label: 'Nowhere' }] }),
       { placements: ['facebook_feed'], ageMin: 18, ageMax: 65, genders: [] },
       { location: () => null, language: () => null },
     );
     expect(unmapped).toEqual(['location:Nowhere']);
-    expect(spec.geo_locations).toEqual({ countries: ['IN'] });
+    expect(unmappedPlaces).toEqual(['Nowhere']);
+    // Security fixes M8: no fallback to the whole country; the push refuses the campaign instead.
+    expect(spec.geo_locations).toEqual({});
   });
 });
 
@@ -721,8 +724,9 @@ describe('S5–S8: social campaigns through the fake channel (SOC-01, SOC-02, SO
     expect(await auditCount('social.account_create')).toBe(1);
 
     const onChannel = await fake.fakeCampaign(campaign.social!.externalIds!.campaignId!);
+    // Security fixes M7: the channel name carries our reference, so a lost answer can be found.
     expect(onChannel).toMatchObject({
-      name: 'Diwali sweets',
+      name: channelNameOf(campaign),
       status: 'active',
       review: { status: 'pending' },
       dailyBudgetMicros: 1_00_000 * MICROS_PER_PAISE,
@@ -861,17 +865,32 @@ describe('S5–S8: social campaigns through the fake channel (SOC-01, SOC-02, SO
     expect(await auditCount('social.sync_conflict', id)).toBe(1);
     expect(await notifications('campaigns.social_paused')).toHaveLength(1);
 
-    // Resumed on Meta → running here.
+    // Resumed on Meta → never taken over (security fixes H1): paused again on Meta.
     await fake.setChannelStatus(external, 'active');
     await syncSocialCampaigns();
-    expect((await loadCampaign(id)).status).toBe('active');
+    expect((await loadCampaign(id)).status).toBe('paused');
+    expect((await fake.fakeCampaign(external))!.status).toBe('paused');
+    // The advertiser resumes it here.
+    const resumed = await request(app)
+      .post(`/api/v1/advertiser/campaigns/${id}/resume`)
+      .set(bearer(adv.token));
+    expect(resumed.status, JSON.stringify(resumed.body)).toBe(200);
+    expect((await fake.fakeCampaign(external))!.status).toBe('active');
 
-    // Budget changed on Meta → ours follows (grossed up with the fee).
-    await fake.setChannelBudget(external, 2_00_000 * MICROS_PER_PAISE);
+    // Budget lowered on Meta → ours follows (grossed up with the fee).
+    const ours = (await loadCampaign(id)).social!.channelDailyBudgetPaise!;
+    await fake.setChannelBudget(external, 50_000 * MICROS_PER_PAISE);
     await syncSocialCampaigns();
     campaign = await loadCampaign(id);
-    expect(campaign.dailyBudgetPaise).toBe(2_30_000);
-    expect(campaign.social!.channelDailyBudgetPaise).toBe(2_00_000);
+    expect(campaign.dailyBudgetPaise).toBe(57_500);
+    expect(campaign.social!.channelDailyBudgetPaise).toBe(50_000);
+    expect(ours).toBeGreaterThan(50_000);
+    // Raised on Meta → ours is pushed back (M2).
+    await fake.setChannelBudget(external, 5_00_000 * MICROS_PER_PAISE);
+    await syncSocialCampaigns();
+    campaign = await loadCampaign(id);
+    expect(campaign.dailyBudgetPaise).toBe(57_500);
+    expect((await fake.fakeCampaign(external))!.dailyBudgetMicros).toBe(50_000 * MICROS_PER_PAISE);
 
     // Rejected by Meta's review → stored and the advertiser told.
     await fake.review(external, 'rejected', 'Misleading claims');
@@ -1002,7 +1021,7 @@ describe('S5–S8: social campaigns through the fake channel (SOC-01, SOC-02, SO
     expect(row.social!.channelStatus).toBe('not_launched');
   });
 
-  it('changes made while the setting is off wait for it (S2)', async () => {
+  it('while the setting is off, pauses still reach the channel and spend is still pulled (S2, H2)', async () => {
     const id = await runningMeta(adv, admin);
     const external = await externalId(id);
     await enableSocial({ socialAdsEnabled: false });
@@ -1010,12 +1029,16 @@ describe('S5–S8: social campaigns through the fake channel (SOC-01, SOC-02, SO
       .post(`/api/v1/advertiser/campaigns/${id}/pause`)
       .set(bearer(adv.token));
     expect(res.status).toBe(200);
-    expect((await fake.fakeCampaign(external))!.status).toBe('active');
-    expect((await loadCampaign(id)).social!.pendingPush).toBe(true);
+    // Security fixes H2: a launched campaign is never left spending while the feature is off.
+    expect((await fake.fakeCampaign(external))!.status).toBe('paused');
+    expect((await loadCampaign(id)).social!.pendingPush).toBe(false);
+    // The sync stays off (nothing is resumed or changed), but spend is still pulled and charged.
     expect(await runSocialJob('sync')).toEqual({ skipped: true });
+    expect(await runSocialJob('spend')).not.toEqual({ skipped: true });
     await enableSocial();
     await runSocialJob('sync');
     expect((await fake.fakeCampaign(external))!.status).toBe('paused');
+    expect((await loadCampaign(id)).status).toBe('paused');
   });
 });
 
@@ -1353,5 +1376,111 @@ describe('S11: "All channels" report and channel cards (SOC-05)', () => {
     const external = campaign!.social!.externalIds!.campaignId!;
     await moveCampaign(campaign!, CampaignStatus.Paused, baseCtx, { fromChannel: true });
     expect((await fake.fakeCampaign(external))!.status).toBe('active');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Security review of M15 (2026-12-17): the reviewer's probes P1–P5 as regression tests
+// ---------------------------------------------------------------------------------------------
+
+describe('security fixes: the channel never undoes, inflates or escapes our wallet', () => {
+  let admin: Admin;
+  let adv: Advertiser;
+  beforeEach(async () => {
+    await resetTestDb();
+    await enableSocial();
+    admin = await makeAdmin();
+    await connect('meta', admin);
+    adv = await makeAdvertiser();
+    await fund(adv.id, 10_000_00);
+  });
+
+  const spendDebits = async () =>
+    -(
+      await LedgerEntryModel.find({
+        advertiserId: adv.oid,
+        type: LedgerEntryType.ChannelSpendDebit,
+      }).lean()
+    ).reduce((sum, row) => sum + row.amountPaise, 0);
+
+  it('P1 (H1): a pause that could not reach the channel is not undone by the sync', async () => {
+    const id = await runningMeta(adv, admin);
+    await syncSocialCampaigns();
+    const external = await externalId(id);
+    await fake.failNext({ operation: 'setStatus', code: 'unavailable', times: 6 });
+    const res = await request(app)
+      .post(`/api/v1/advertiser/campaigns/${id}/pause`)
+      .set(bearer(adv.token));
+    expect(res.status).toBe(200);
+    expect((await fake.fakeCampaign(external))!.status).toBe('active');
+    await syncSocialCampaigns();
+    // Still paused here, never "resumed by the channel".
+    expect((await loadCampaign(id)).status).toBe('paused');
+    // Once the channel answers again, the pause reaches it.
+    await syncSocialCampaigns();
+    await syncSocialCampaigns();
+    expect((await loadCampaign(id)).status).toBe('paused');
+    expect((await fake.fakeCampaign(external))!.status).toBe('paused');
+  });
+
+  it('P2 (M2): a budget raised on the channel does not raise ours', async () => {
+    const id = await runningMeta(adv, admin);
+    await syncSocialCampaigns();
+    const before = (await loadCampaign(id)).dailyBudgetPaise;
+    await fake.setChannelBudget(await externalId(id), 5_00_000_00 * MICROS_PER_PAISE);
+    await syncSocialCampaigns();
+    expect((await loadCampaign(id)).dailyBudgetPaise).toBe(before);
+  });
+
+  it('P3 (M2): a zero or missing budget from the channel is a read error, not a change', async () => {
+    const id = await runningMeta(adv, admin);
+    await syncSocialCampaigns();
+    const before = (await loadCampaign(id)).dailyBudgetPaise;
+    await fake.setChannelBudget(await externalId(id), 0);
+    await syncSocialCampaigns();
+    expect((await loadCampaign(id)).dailyBudgetPaise).toBe(before);
+  });
+
+  it('P4 (M1): two pulls running at once, either side of an hour, charge the day once', async () => {
+    await runningMeta(adv, admin);
+    await syncSocialCampaigns();
+    const now = new Date();
+    const later = new Date(now.getTime() + 3_600_000);
+    if (istDayKey(later) !== istDayKey(now)) return; // the hour crosses midnight IST
+    await fake.accrue({ at: now, hours: 5 });
+    await Promise.all([pullSocialSpend(now), pullSocialSpend(later)]);
+    // Five hours of a ₹1,000 channel budget: ₹208.30, charged once.
+    expect(await spendDebits()).toBe(20_830);
+  });
+
+  it('M6: an admin takedown of an ad stops the campaign on the channel; one ad cannot be paused alone', async () => {
+    const id = await runningMeta(adv, admin);
+    await syncSocialCampaigns();
+    const external = await externalId(id);
+    const ad = (await AdModel.findOne({ campaignId: id }).lean())!;
+    // The advertiser cannot pause one ad of a running social campaign: it would keep running there.
+    const own = await request(app)
+      .post(`/api/v1/advertiser/ads/${ad._id.toString()}/pause`)
+      .set(bearer(adv.token));
+    expect(own.status).toBe(409);
+    // An admin takedown holds the whole campaign, here and on Meta.
+    const held = await request(app)
+      .post(`/api/v1/admin/ads/${ad._id.toString()}/pause`)
+      .set(bearer(admin.token))
+      .send({ reason: 'Misleading health claim in the image' });
+    expect(held.status, JSON.stringify(held.body)).toBeLessThan(300);
+    expect((await loadCampaign(id)).status).toBe('paused_by_admin');
+    expect((await fake.fakeCampaign(external))!.status).toBe('paused');
+  });
+
+  it('P5 (H2): with the setting off, spend already made is still pulled and charged', async () => {
+    const id = await runningMeta(adv, admin);
+    await syncSocialCampaigns();
+    await fake.accrue({ at: new Date(), hours: 5 });
+    await enableSocial({ socialAdsEnabled: false });
+    const result = (await runSocialJob('spend')) as { chargedPaise?: number; skipped?: boolean };
+    expect(result.skipped).toBeUndefined();
+    expect(await spendDebits()).toBe(20_830);
+    expect((await loadCampaign(id)).spentPaise).toBeGreaterThan(0);
   });
 });

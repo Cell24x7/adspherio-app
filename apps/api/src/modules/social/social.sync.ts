@@ -1,10 +1,16 @@
 /**
  * The 15-minute sync (M15, plan 17 S8): first the changes that could not be pushed, then the
  * channel's state of every launched campaign: status, the channel's review and changes made on
- * the channel's own website (pause, resume, removal, budget, end date). On a conflict the
- * channel's actual state wins and is audited, with one exception: a campaign that Adspherio holds
- * (admin pause, low wallet, not started, ended) is paused or stopped on the channel again, since
- * nobody may spend through those holds.
+ * the channel's own website (pause, resume, removal, budget, end date).
+ *
+ * Security fixes H1, M2 (2026-12-17): advertisers cannot use the channel's website (agency
+ * model), so the channel may only make a campaign spend less, never more:
+ * - while one of our changes waits to be pushed (`pendingPush`), the channel's state is not taken
+ *   over (it would undo a pause that has not reached it yet);
+ * - a channel answer it could not read properly (`readError`) changes nothing here;
+ * - a lower budget, an earlier end date, a pause or a removal on the channel is taken over and
+ *   audited; a higher budget, a later or removed end date, or a resume is pushed back to ours;
+ * - a status counts as changed on the channel only when it differs from the last one we knew.
  */
 import {
   CampaignStatus,
@@ -22,15 +28,14 @@ import { SYSTEM_CONTEXT } from '@/lib/requestContext';
 import { audit } from '@/modules/audit/audit.service';
 import { CampaignModel } from '@/modules/campaigns/campaign.model';
 import { moveCampaign } from '@/modules/campaigns/campaign.service';
-import { FINAL_STATUSES, runningStatusFor } from '@/modules/campaigns/campaign.status';
+import { FINAL_STATUSES } from '@/modules/campaigns/campaign.status';
 import { notify } from '@/modules/notifications/notification.service';
 
 import { callChannel, markJobRun } from './connection.service';
 import { desiredChannelState } from './mapping';
 import type { ChannelCampaignState } from './providers';
-import { pushStatus, retryPendingPushes, type SocialCampaignDoc } from './social.push';
+import { pushStatus, pushUpdate, retryPendingPushes, type SocialCampaignDoc } from './social.push';
 import { socialActive } from './social.switch';
-import { pauseForFunds, walletCovers } from './social.wallet';
 
 export interface SyncResult {
   campaigns: number;
@@ -106,51 +111,82 @@ async function applyState(
       });
   }
 
-  // Budget and end date changed on the channel: the channel wins (S8).
+  // Budget and end date changed on the channel (S8, M2): only less spend is taken over.
+  const waiting = social.pendingPush === true;
+  const unreadable = Boolean(state.readError);
+  let pushOursBack = false;
   const channelDaily = Math.floor(state.dailyBudgetMicros / MICROS_PER_PAISE);
-  if (
-    social.channelDailyBudgetPaise !== undefined &&
-    social.channelDailyBudgetPaise !== null &&
-    channelDaily !== social.channelDailyBudgetPaise
-  ) {
-    const feeBps = social.feeBps ?? 0;
-    const daily = Math.round((channelDaily * (10_000 + feeBps)) / 10_000);
-    set['social.channelDailyBudgetPaise'] = channelDaily;
-    set.dailyBudgetPaise = daily;
-    changed = true;
-    await audit(SYSTEM_CONTEXT, {
-      action: 'social.sync_conflict',
-      targetType: 'campaign',
-      targetId: campaign._id,
-      before: { dailyBudgetPaise: campaign.dailyBudgetPaise },
-      after: { dailyBudgetPaise: daily, channelDailyBudgetPaise: channelDaily },
-      note: 'Daily budget changed on the channel; the channel wins',
-    });
+  const ourChannelDaily = social.channelDailyBudgetPaise ?? null;
+  if (!waiting && !unreadable && ourChannelDaily !== null && channelDaily !== ourChannelDaily) {
+    if (channelDaily > 0 && channelDaily < ourChannelDaily) {
+      const feeBps = social.feeBps ?? 0;
+      const daily = Math.round((channelDaily * (10_000 + feeBps)) / 10_000);
+      set['social.channelDailyBudgetPaise'] = channelDaily;
+      set.dailyBudgetPaise = daily;
+      changed = true;
+      await audit(SYSTEM_CONTEXT, {
+        action: 'social.sync_conflict',
+        targetType: 'campaign',
+        targetId: campaign._id,
+        before: { dailyBudgetPaise: campaign.dailyBudgetPaise },
+        after: { dailyBudgetPaise: daily, channelDailyBudgetPaise: channelDaily },
+        note: 'Daily budget lowered on the channel; taken over',
+      });
+    } else {
+      pushOursBack = true;
+      await audit(SYSTEM_CONTEXT, {
+        action: 'social.sync_conflict',
+        targetType: 'campaign',
+        targetId: campaign._id,
+        before: { channelDailyBudgetPaise: channelDaily },
+        after: { channelDailyBudgetPaise: ourChannelDaily },
+        note: 'Daily budget raised or missing on the channel; ours pushed back',
+      });
+    }
   }
+  const ourEnd = campaign.schedule.endAt ?? null;
   if (
-    !sameTime(state.endAt, campaign.schedule.endAt) &&
+    !waiting &&
+    !unreadable &&
+    !sameTime(state.endAt, ourEnd) &&
     !FINAL_STATUSES.includes(campaign.status)
   ) {
-    changed = true;
-    if (state.endAt) set['schedule.endAt'] = state.endAt;
-    await audit(SYSTEM_CONTEXT, {
-      action: 'social.sync_conflict',
-      targetType: 'campaign',
-      targetId: campaign._id,
-      before: { endAt: campaign.schedule.endAt?.toISOString() ?? null },
-      after: { endAt: state.endAt?.toISOString() ?? null },
-      note: 'End date changed on the channel; the channel wins',
-    });
+    if (state.endAt && (!ourEnd || state.endAt.getTime() < ourEnd.getTime())) {
+      set['schedule.endAt'] = state.endAt;
+      changed = true;
+      await audit(SYSTEM_CONTEXT, {
+        action: 'social.sync_conflict',
+        targetType: 'campaign',
+        targetId: campaign._id,
+        before: { endAt: ourEnd?.toISOString() ?? null },
+        after: { endAt: state.endAt.toISOString() },
+        note: 'End date brought forward on the channel; taken over',
+      });
+    } else {
+      pushOursBack = true;
+      await audit(SYSTEM_CONTEXT, {
+        action: 'social.sync_conflict',
+        targetType: 'campaign',
+        targetId: campaign._id,
+        before: { endAt: state.endAt?.toISOString() ?? null },
+        after: { endAt: ourEnd?.toISOString() ?? null },
+        note: 'End date removed or moved later on the channel; ours pushed back',
+      });
+    }
   }
-  await CampaignModel.updateOne(
-    { _id: campaign._id },
-    {
-      $set: set,
-      ...(!state.endAt && campaign.schedule.endAt && !FINAL_STATUSES.includes(campaign.status)
-        ? { $unset: { 'schedule.endAt': 1 } }
-        : {}),
-    },
-  );
+  await CampaignModel.updateOne({ _id: campaign._id }, { $set: set });
+  if (pushOursBack) {
+    await pushUpdate(campaign, SYSTEM_CONTEXT, now);
+    changed = true;
+  }
+  if (waiting || unreadable) {
+    if (unreadable)
+      logger.warn(
+        { campaignId: campaign._id.toString(), readError: state.readError },
+        'social sync: channel answer not understood, nothing taken over',
+      );
+    return { changed, review: reviewChanged };
+  }
 
   // Status (S8).
   const want = desiredChannelState(campaign.status);
@@ -192,22 +228,19 @@ async function applyState(
       note: 'Changed on the channel while Adspherio holds the campaign; held again',
     });
   };
+  // A status differs from ours either because the channel changed it (it differs from the last
+  // state we knew) or because our change has not reached it; only the first is taken over.
+  const movedOnChannel = state.status !== (social.channelStatus ?? null);
   if (state.status === ChannelCampaignStatus.Removed) {
     if (!FINAL_STATUSES.includes(campaign.status))
       await conflict(CampaignStatus.Stopped, 'channel_removed', 'removed');
   } else if (state.status === ChannelCampaignStatus.Paused && want === 'active') {
-    await conflict(CampaignStatus.Paused, 'channel_paused', 'channel');
+    // A pause on the channel only spends less: taken over when it really happened there.
+    if (movedOnChannel) await conflict(CampaignStatus.Paused, 'channel_paused', 'channel');
+    else await holdAgain();
   } else if (state.status === ChannelCampaignStatus.Active && want !== 'active') {
-    // Paused by the advertiser and resumed on the channel: the channel wins. Any other hold stays.
-    if (campaign.status === CampaignStatus.Paused) {
-      const to = runningStatusFor(campaign.schedule, now);
-      if (to === CampaignStatus.Active) {
-        await conflict(to, 'channel_resumed', null);
-        // S9 still applies: without the daily budget in the wallet it is paused again.
-        const resumed = { ...campaign, status: CampaignStatus.Active };
-        if (!(await walletCovers(resumed, now))) await pauseForFunds(resumed, now);
-      } else await holdAgain();
-    } else await holdAgain();
+    // Never resumed from the channel (H1): ours is pushed back.
+    await holdAgain();
   }
   return { changed, review: reviewChanged };
 }

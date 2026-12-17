@@ -45,6 +45,7 @@ import { AdUnitModel } from '@/modules/sites/adUnit.model';
 import { SiteModel } from '@/modules/sites/site.model';
 import { SocialFakeObjectModel } from '@/modules/social/providers/fakeChannel.model';
 import { SocialAccountModel } from '@/modules/social/socialAccount.model';
+import { SocialChargeHoldModel } from '@/modules/social/socialChargeHold.model';
 import { SocialConnectionModel } from '@/modules/social/socialConnection.model';
 import { SocialStatsDailyModel } from '@/modules/social/socialStatsDaily.model';
 import { StatsDailyModel } from '@/modules/stats/statsDaily.model';
@@ -119,5 +120,6 @@ export const ALL_MODELS: readonly Model<never>[] = [
   SocialConnectionModel,
   SocialAccountModel,
   SocialStatsDailyModel,
+  SocialChargeHoldModel,
   SocialFakeObjectModel,
 ] as unknown as readonly Model<never>[];

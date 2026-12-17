@@ -379,6 +379,7 @@
         "results": [
           {
             "campaign": { "resourceName": "customers/9876543210/campaigns/8002", "id": "8002" },
+            "customer": { "resourceName": "customers/9876543210", "currencyCode": "INR" },
             "metrics": {
               "costMicros": "312450000",
               "impressions": "15230",
@@ -388,7 +389,7 @@
             "segments": { "date": "2026-12-14" }
           }
         ],
-        "fieldMask": "campaign.id,segments.date,metrics.costMicros,metrics.impressions,metrics.clicks,metrics.conversions",
+        "fieldMask": "campaign.id,customer.currencyCode,segments.date,metrics.costMicros,metrics.impressions,metrics.clicks,metrics.conversions",
         "requestId": "fake-request-9"
       }
     ]

@@ -211,6 +211,11 @@ export async function spendFromWallet(
     description: string;
     reference?: LedgerLine['reference'];
     type?: LedgerEntryType;
+    /**
+     * False: paid credit only (Instagram, Facebook and Google spend, plan 17 security fixes L6:
+     * Adspherio pays the channels in cash, so promotional credit never covers it).
+     */
+    usePromo?: boolean;
   },
   options: { session?: ClientSession } = {},
 ): Promise<SpendResult> {
@@ -232,7 +237,7 @@ export async function spendFromWallet(
       };
     }
     const wallet = await loadWallet(id, session);
-    const fromPromo = Math.min(wallet.promoPaise, input.amountPaise);
+    const fromPromo = input.usePromo === false ? 0 : Math.min(wallet.promoPaise, input.amountPaise);
     const fromPaid = Math.min(wallet.paidPaise - wallet.heldPaise, input.amountPaise - fromPromo);
     const lines: LedgerLine[] = [];
     const base = {

@@ -15,6 +15,13 @@ export const LedgerEntryType = {
   ChannelSpendDebit: 'channel_spend_debit',
   /** Adspherio's service fee on that spend (`socialServiceFeeBps`, plan 17 S9). */
   ServiceFeeDebit: 'service_fee_debit',
+  /**
+   * Instagram, Facebook or Google spend given back when the channel's final number for a day is
+   * lower than what was charged (plan 17 security fixes M4). Credits the paid bucket.
+   */
+  ChannelSpendCorrection: 'channel_spend_correction',
+  /** The service fee on that difference, given back with it. */
+  ServiceFeeCorrection: 'service_fee_correction',
 } as const;
 export type LedgerEntryType = (typeof LedgerEntryType)[keyof typeof LedgerEntryType];
 export const LedgerEntryTypeSchema = z.enum(LedgerEntryType);

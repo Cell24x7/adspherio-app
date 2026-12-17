@@ -237,8 +237,43 @@ export interface SocialConnectionInfo {
     rateLimit: { usagePercent: number | null; hitsLast24h: number; lastLimitedAt: string | null };
     lastSyncAt: string | null;
     lastSpendPullAt: string | null;
+    /** Charges held for an admin's review (plan 17 security fixes M3, L6). */
+    heldCharges: number;
   };
 }
+
+/** Why a day's charge was held instead of taken from the wallet (security fixes M3, L6). */
+export const SOCIAL_HOLD_REASONS = [
+  /** The channel reported more than 2× the campaign's channel daily budget. */
+  'over_daily_cap',
+  /** The charge would take the campaign past its total budget. */
+  'over_total_budget',
+] as const;
+export type SocialHoldReason = (typeof SOCIAL_HOLD_REASONS)[number];
+
+/** A held charge on the admin social page. Money in paise. */
+export interface SocialChargeHoldInfo {
+  id: string;
+  date: string;
+  channel: SocialChannel;
+  campaignId: string;
+  campaignName: string;
+  advertiserId: string;
+  reason: SocialHoldReason;
+  /** Spend + fee the channel's numbers asked for beyond what was charged. */
+  heldPaise: number;
+  status: 'open' | 'approved' | 'dismissed';
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** An admin's decision on a held charge: charge it after all, or never charge it. */
+export const socialHoldDecisionRequestSchema = z.strictObject({
+  decision: z.enum(['approve', 'dismiss']),
+  reason: z.string().trim().min(5).max(500),
+});
+export type SocialHoldDecisionRequest = z.input<typeof socialHoldDecisionRequestSchema>;
 
 export interface SocialAccountInfo {
   id: string;
@@ -282,6 +317,16 @@ export interface SocialCampaignInfo {
   lastSyncAt: string | null;
   /** True while a change could not be sent to the channel yet (retried every 15 minutes). */
   syncPending: boolean;
+  /**
+   * Keywords changed after our review: they wait for an admin's approval; the channel keeps the
+   * approved ones meanwhile (security fixes L4).
+   */
+  textReviewPending: boolean;
+  /**
+   * Why the last change was refused by the channel or by our checks, when the advertiser can fix
+   * it (for example a place that cannot be targeted there). Null otherwise.
+   */
+  syncProblem: string | null;
 }
 
 /** One channel's numbers (S11). Money in paise; spend includes the service fee. */

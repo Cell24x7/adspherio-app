@@ -356,10 +356,12 @@ export async function resumeAfterTopup(advertiserId: string, now = new Date()): 
 export async function onWalletChanged(advertiserId: string, now = new Date()): Promise<void> {
   try {
     await resumeAfterTopup(advertiserId, now);
-    if (env.SOCIAL_ADS_ENABLED) {
-      const { resumeSocialAfterTopup } = await import('@/modules/social/social.wallet');
-      await resumeSocialAfterTopup(advertiserId, now);
-    }
+    // Plan 17 S9 and security fixes M5: social campaigns follow every balance change, both ways
+    // (a refund hold or an admin debit can leave too little for today's reservations).
+    const { checkSocialWallet, resumeSocialAfterTopup } =
+      await import('@/modules/social/social.wallet');
+    if (env.SOCIAL_ADS_ENABLED) await resumeSocialAfterTopup(advertiserId, now);
+    await checkSocialWallet(advertiserId, now);
     await afterSpend(advertiserId, now);
   } catch (error) {
     logger.error({ err: error, advertiserId }, 'wallet change follow-up failed');

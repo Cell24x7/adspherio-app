@@ -141,9 +141,78 @@ const socialSchema = new Schema(
     pendingPush: { type: Boolean, required: true, default: false },
     /** Short reason of the last failed push (never a token or a response body). */
     lastPushError: { type: String, maxlength: 300 },
+    /** The last refusal the advertiser can fix (code `invalid`, e.g. a place the channel cannot target). */
+    syncProblem: { type: String, maxlength: 300 },
     lastPushAt: { type: Date },
     lastSyncAt: { type: Date },
     launchedAt: { type: Date },
+    /**
+     * Set just before the channel is asked to create the campaign, cleared once its ids are
+     * saved: a launch that finds it set looks the campaign up first (security fixes M7).
+     */
+    createAttemptedAt: { type: Date },
+    /**
+     * The ad text our admins approved (security fixes M6, L4): Meta primary text, headline and
+     * call to action with the ad; Google text and keywords with the text review. Only this is
+     * sent to the channel; a change waits for review.
+     */
+    approvedText: {
+      type: new Schema(
+        {
+          meta: {
+            type: new Schema(
+              {
+                primaryText: { type: String, required: true, maxlength: 500 },
+                headline: { type: String, required: true, maxlength: 100 },
+                callToAction: {
+                  type: String,
+                  enum: Object.values(MetaCallToAction),
+                  required: true,
+                },
+              },
+              { _id: false },
+            ),
+          },
+          google: {
+            type: new Schema(
+              {
+                keywords: {
+                  type: [
+                    new Schema(
+                      {
+                        text: { type: String, required: true, maxlength: 80 },
+                        matchType: {
+                          type: String,
+                          enum: Object.values(KeywordMatchType),
+                          required: true,
+                        },
+                      },
+                      { _id: false },
+                    ),
+                  ],
+                  default: [],
+                },
+                headlines: { type: [{ type: String, maxlength: 30 }], default: [] },
+                descriptions: { type: [{ type: String, maxlength: 90 }], default: [] },
+                finalUrl: { type: String, maxlength: 2_048 },
+              },
+              { _id: false },
+            ),
+          },
+          at: { type: Date, required: true },
+        },
+        { _id: false },
+      ),
+    },
+    /** Keywords changed after approval and wait for our review (security fixes L4). */
+    textReviewPending: { type: Boolean, required: true, default: false },
+    /**
+     * The last IST day whose spend is final and charged (security fixes H2): the hourly pull
+     * reads every day after it (at most 35 days back), not only yesterday and today.
+     */
+    chargedThrough: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
+    /** Ended and every day of it charged: the pull no longer reads the campaign. */
+    spendSettled: { type: Boolean, required: true, default: false },
   },
   { _id: false },
 );

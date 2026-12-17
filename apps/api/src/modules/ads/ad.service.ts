@@ -52,6 +52,8 @@ import {
   type StoredBanner,
   type StoredNativeImage,
 } from './ad.creative';
+import { assertAdChangeAllowed } from '@/modules/social/social.takedown';
+
 import { AdModel, type Ad } from './ad.model';
 
 export type AdDoc = Ad & { createdAt: Date; updatedAt: Date };
@@ -639,6 +641,7 @@ export async function pauseAd(
 ) {
   const ad = await ownAd(advertiserId, adId);
   if (ad.status !== AdStatus.Approved) throw conflict('Only approved ads can be paused');
+  await assertAdChangeAllowed(ad.campaignId);
   await setAdStatus(ad, AdStatus.Paused, ctx, now, { set: { pausedBy: AdPausedBy.Advertiser } });
   await audit(ctx, { action: 'ad.pause', targetType: 'ad', targetId: ad._id });
   return toAdInfo((await AdModel.findById(ad._id).lean<AdDoc>())!);
@@ -669,6 +672,7 @@ export async function archiveAd(
 ) {
   const ad = await ownAd(advertiserId, adId);
   if (ad.status === AdStatus.Archived) throw conflict('This ad is already removed');
+  await assertAdChangeAllowed(ad.campaignId);
   await setAdStatus(ad, AdStatus.Archived, ctx, now, { unset: { pendingChange: 1, pausedBy: 1 } });
   await audit(ctx, {
     action: 'ad.archive',

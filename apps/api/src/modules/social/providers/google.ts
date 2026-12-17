@@ -35,6 +35,7 @@ import {
   stateByCode,
   toIST,
 } from '@adspherio/shared';
+import { z } from 'zod';
 
 import {
   geoRuleLookupKey,
@@ -77,6 +78,7 @@ export interface GoogleConfig {
 export const GOOGLE_ADS_SCOPE = 'https://www.googleapis.com/auth/adwords';
 const AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 
 type Json = Record<string, unknown>;
 type Operation = Record<string, unknown>;
@@ -208,6 +210,13 @@ export function parseGoogleDateTime(value: unknown): Date | null {
     `${match[1]}-${match[2]}-${match[3]}T${match[4] ?? '00'}:${match[5] ?? '00'}:${match[6] ?? '00'}+05:30`,
   );
   return Number.isNaN(time) ? null : new Date(time);
+}
+
+/** True for Google's "no end date" value (a day in 2037 or later), which parses to null on purpose. */
+export function isOpenEndedGoogleDateTime(value: unknown): boolean {
+  const text = asString(value);
+  const match = text ? /^(\d{4})-\d{2}-\d{2}(?: \d{2}:\d{2}:\d{2})?$/.exec(text) : null;
+  return Boolean(match && Number(match[1]) >= 2037);
 }
 
 /** GAQL string literal, or null for text that could break out of it. */
@@ -347,6 +356,11 @@ export function googleReview(ads: Json[]): ChannelCampaignState['review'] {
 // ---------------------------------------------------------------------------------------------
 // The provider
 // ---------------------------------------------------------------------------------------------
+
+/** A campaign budget's amount: positive whole micros (int64, sent as a string). */
+const GOOGLE_BUDGET_READ = z
+  .union([z.string(), z.number()])
+  .refine((value) => /^[1-9]\d*$/.test(String(value)));
 
 export function createGoogleAdsProvider(config: GoogleConfig, deps: LiveDeps): ChannelProvider {
   const base = `https://googleads.googleapis.com/${config.apiVersion}`;
@@ -615,17 +629,22 @@ export function createGoogleAdsProvider(config: GoogleConfig, deps: LiveDeps): C
   const keywordKey = (text: string, matchType: string) =>
     `KEYWORD:${text.trim().toLowerCase()}:${matchType.toUpperCase()}`;
 
-  /** Targeting and keyword changes for a running campaign: only the differences. */
+  /**
+   * Targeting and keyword changes for a running campaign: only the differences, split into what
+   * is added or changed and what is removed. Removals go out only after every addition worked
+   * (security fixes M8): a failed addition must never leave the campaign wider than asked.
+   */
   async function targetingDiff(
     ctx: CallContext,
     customerId: string,
     ids: ChannelCampaignIds,
     google: NonNullable<ChannelCampaignSpec['google']>,
-  ): Promise<Operation[]> {
+  ): Promise<{ adds: Operation[]; removes: Operation[] }> {
     const campaign = `customers/${customerId}/campaigns/${ids.campaignId}`;
     const adGroup = `customers/${customerId}/adGroups/${ids.adSetId}`;
     const search = google.campaignType === GoogleCampaignType.Search;
     const operations: Operation[] = [];
+    const removes: Operation[] = [];
 
     const existing = (
       await query(
@@ -649,8 +668,7 @@ export function createGoogleAdsProvider(config: GoogleConfig, deps: LiveDeps): C
       const resourceName = asString(row.resourceName);
       if (!key || !resourceName) continue;
       present.add(key);
-      if (!wanted.has(key))
-        operations.push({ campaignCriterionOperation: { remove: resourceName } });
+      if (!wanted.has(key)) removes.push({ campaignCriterionOperation: { remove: resourceName } });
     }
     for (const [key, criterion] of wanted)
       if (!present.has(key))
@@ -725,11 +743,11 @@ export function createGoogleAdsProvider(config: GoogleConfig, deps: LiveDeps): C
       if (!key || !resourceName) continue;
       presentGroup.add(key);
       if (!wantedGroup.has(key))
-        operations.push({ adGroupCriterionOperation: { remove: resourceName } });
+        removes.push({ adGroupCriterionOperation: { remove: resourceName } });
     }
     for (const [key, create] of wantedGroup)
       if (!presentGroup.has(key)) operations.push({ adGroupCriterionOperation: { create } });
-    return operations;
+    return { adds: operations, removes };
   }
 
   return {
@@ -814,6 +832,22 @@ export function createGoogleAdsProvider(config: GoogleConfig, deps: LiveDeps): C
       if (!id || !/^\d{10}$/.test(id))
         throw new ChannelError('unavailable', 'google did not return a customer id');
       return { externalId: id };
+    },
+
+    async findChildAccount(ctx, reference) {
+      assertCustomer(ctx.managerAccountId);
+      if (!/^adsp-[a-f0-9]{24}$/.test(reference))
+        throw new ChannelError('invalid', 'bad reference');
+      const rows = await query(
+        ctx.accessToken,
+        ctx.managerAccountId,
+        `SELECT customer_client.id, customer_client.descriptive_name FROM customer_client WHERE customer_client.level = 1 AND customer_client.descriptive_name LIKE '%${reference}%'`,
+      );
+      const client = rows
+        .map((row) => (isRecord(row.customerClient) ? row.customerClient : {}))
+        .find((row) => asString(row.descriptiveName)?.includes(reference));
+      const id = client ? asString(client.id) : null;
+      return id && /^\d{10}$/.test(id) ? { externalId: id } : null;
     },
 
     async uploadCreative(ctx, accountId, input) {
@@ -932,6 +966,44 @@ export function createGoogleAdsProvider(config: GoogleConfig, deps: LiveDeps): C
       return { campaignId, adSetId, adIds };
     },
 
+    async findCampaign(ctx, accountId, reference) {
+      assertCustomer(accountId);
+      if (!/^adsp-[a-f0-9]{24}$/.test(reference))
+        throw new ChannelError('invalid', 'bad reference');
+      const [row] = await query(
+        ctx.accessToken,
+        accountId,
+        `SELECT campaign.id, campaign.name FROM campaign WHERE campaign.name LIKE '%${reference}%' AND campaign.status != 'REMOVED'`,
+      );
+      const campaignId = row && isRecord(row.campaign) ? asString(row.campaign.id) : null;
+      if (!campaignId || !/^\d+$/.test(campaignId)) return null;
+      const groups = await query(
+        ctx.accessToken,
+        accountId,
+        `SELECT ad_group.id FROM ad_group WHERE campaign.id = ${campaignId} AND ad_group.status != 'REMOVED'`,
+      );
+      const ads = await query(
+        ctx.accessToken,
+        accountId,
+        `SELECT ad_group_ad.ad.id FROM ad_group_ad WHERE campaign.id = ${campaignId} AND ad_group_ad.status != 'REMOVED'`,
+      );
+      const adSetId =
+        groups
+          .map((item) => (isRecord(item.adGroup) ? asString(item.adGroup.id) : null))
+          .find(Boolean) ?? '';
+      const adIds = ads
+        .map((item) =>
+          isRecord(item.adGroupAd) && isRecord(item.adGroupAd.ad)
+            ? asString(item.adGroupAd.ad.id)
+            : null,
+        )
+        .filter((id): id is string => Boolean(id));
+      return {
+        ids: { campaignId, adSetId, adIds },
+        complete: Boolean(adSetId) && adIds.length > 0,
+      };
+    },
+
     async updateCampaign(ctx, accountId, ids: ChannelCampaignIds, patch: ChannelCampaignPatch) {
       assertCustomer(accountId);
       assertNumeric(ids.campaignId);
@@ -968,8 +1040,12 @@ export function createGoogleAdsProvider(config: GoogleConfig, deps: LiveDeps): C
       await mutate(ctx, accountId, operations);
       // Targeting and keywords: each change on its own (partial failure), so one bad keyword
       // does not hold back the rest. Ad text stays as approved: a new ad would be reviewed again.
-      if (patch.google)
-        await mutate(ctx, accountId, await targetingDiff(ctx, accountId, ids, patch.google), true);
+      if (patch.google) {
+        const { adds, removes } = await targetingDiff(ctx, accountId, ids, patch.google);
+        // A partial failure of the additions throws here, so nothing is removed after it.
+        await mutate(ctx, accountId, adds, true);
+        await mutate(ctx, accountId, removes, true);
+      }
     },
 
     async setStatus(ctx, accountId, ids, status) {
@@ -1020,13 +1096,24 @@ export function createGoogleAdsProvider(config: GoogleConfig, deps: LiveDeps): C
         const own = ads
           .filter((ad) => isRecord(ad.campaign) && asString(ad.campaign.id) === campaignId)
           .map((ad) => (isRecord(ad.adGroupAd) ? ad.adGroupAd : {}));
+        // Security fixes M2: a missing budget or an unreadable end date is a read error.
+        const amount = GOOGLE_BUDGET_READ.safeParse(budget.amountMicros);
+        const endAt = parseGoogleDateTime(campaign.endDateTime);
+        const readError = !status
+          ? 'campaign status missing'
+          : !amount.success
+            ? 'campaign budget missing'
+            : campaign.endDateTime && !endAt && !isOpenEndedGoogleDateTime(campaign.endDateTime)
+              ? 'end date not understood'
+              : null;
         return [
           {
             campaignId,
             status: status === 'REMOVED' ? 'removed' : status === 'ENABLED' ? 'active' : 'paused',
             review: googleReview(own),
-            dailyBudgetMicros: toCount(budget.amountMicros),
-            endAt: parseGoogleDateTime(campaign.endDateTime),
+            dailyBudgetMicros: amount.success ? Number(amount.data) : 0,
+            endAt,
+            ...(readError ? { readError } : {}),
           },
         ];
       });
@@ -1040,13 +1127,14 @@ export function createGoogleAdsProvider(config: GoogleConfig, deps: LiveDeps): C
       const rows = await query(
         ctx.accessToken,
         accountId,
-        `SELECT campaign.id, segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign WHERE segments.date = '${date}' AND campaign.id IN (${campaignIds.join(', ')})`,
+        `SELECT campaign.id, customer.currency_code, segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign WHERE segments.date = '${date}' AND campaign.id IN (${campaignIds.join(', ')})`,
       );
       const merged = new Map<string, ChannelInsightRow>();
       for (const row of rows) {
         const campaignId = isRecord(row.campaign) ? asString(row.campaign.id) : null;
         const metrics = isRecord(row.metrics) ? row.metrics : {};
         if (!campaignId) continue;
+        const currency = isRecord(row.customer) ? asString(row.customer.currencyCode) : null;
         const current = merged.get(campaignId) ?? {
           campaignId,
           date,
@@ -1055,7 +1143,9 @@ export function createGoogleAdsProvider(config: GoogleConfig, deps: LiveDeps): C
           clicks: 0,
           spendMicros: 0,
           conversions: 0,
+          currency,
         };
+        if (current.currency !== currency) current.currency = 'MIXED';
         current.impressions += toCount(metrics.impressions);
         current.clicks += toCount(metrics.clicks);
         current.spendMicros += toCount(metrics.costMicros);
@@ -1078,6 +1168,16 @@ export function createGoogleAdsProvider(config: GoogleConfig, deps: LiveDeps): C
         (sum, row) => sum + toCount(isRecord(row.metrics) ? row.metrics.costMicros : 0),
         0,
       );
+    },
+
+    async revokeToken(tokens) {
+      // Revoking the refresh token ends its access tokens too (OAuth 2.0 for web server apps).
+      const response = await channelRequest(SocialChannel.Google, deps.fetch, REVOKE_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ token: tokens.refreshToken ?? tokens.accessToken }).toString(),
+      });
+      if (response.status >= 400) throw tokenError(response.status, response.body);
     },
 
     async resolveTargets(ctx, accountId, input) {

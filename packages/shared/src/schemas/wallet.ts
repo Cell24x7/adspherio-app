@@ -17,6 +17,8 @@ export const LEDGER_ENTRY_LABELS = {
   adjustment_debit: 'Adjustment (debit)',
   channel_spend_debit: 'Instagram, Facebook or Google ad spend',
   service_fee_debit: 'Service fee',
+  channel_spend_correction: 'Instagram, Facebook or Google spend corrected',
+  service_fee_correction: 'Service fee corrected',
 } as const;
 
 export const walletSummarySchema = z.object({

@@ -31,6 +31,9 @@ import {
 import { notify } from '@/modules/notifications/notification.service';
 import { UserModel } from '@/modules/users/user.model';
 
+import { toSocialCampaignInfo } from '@/modules/social/social.info';
+import { holdSocialCampaignForAd } from '@/modules/social/social.takedown';
+
 import { AdModel } from './ad.model';
 import { toAdInfo, type AdDoc } from './ad.service';
 
@@ -153,8 +156,12 @@ export async function adDetailForAdmin(adId: string) {
   })
     .select('name sensitive')
     .lean();
+  // M15 security fixes M6: approving the ad launches a social campaign with its own text, so the
+  // reviewer sees that text here too.
+  const campaign = await CampaignModel.findById(ad.campaignId).select('channel social').lean();
   return {
     ad: item!,
+    social: campaign ? toSocialCampaignInfo(campaign) : null,
     category: category ? { name: category.name, sensitive: category.sensitive } : null,
     statusHistory: ad.statusHistory.map((entry) => ({
       status: entry.status,
@@ -459,6 +466,8 @@ export async function holdAd(
   if (action === 'archive')
     await stopExperimentsOfAd(ad._id, ExperimentStopReason.VariantArchived, ctx, now);
   await syncCampaignWithAds(ad.campaignId, ctx, now);
+  // Instagram, Facebook and Google (M15 security fixes M6): the takedown reaches the channel.
+  await holdSocialCampaignForAd(ad.campaignId, ctx, now);
 }
 
 /** Lifts an admin pause: the ad runs again. Removed ads stay removed. */

@@ -71,5 +71,7 @@ export function toSocialCampaignInfo(
     },
     lastSyncAt: social.lastSyncAt?.toISOString() ?? null,
     syncPending: social.pendingPush ?? false,
+    textReviewPending: social.textReviewPending ?? false,
+    syncProblem: social.syncProblem ?? null,
   };
 }

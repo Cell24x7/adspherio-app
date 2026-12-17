@@ -22,5 +22,5 @@ export function providerFor(channel: SocialChannel): ChannelProvider {
   return provider;
 }
 
-export { ChannelError } from './types';
+export { ChannelError, channelInsightRowSchema } from './types';
 export type * from './types';

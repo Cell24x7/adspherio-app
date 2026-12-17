@@ -32,6 +32,7 @@ import { UserModel } from '@/modules/users/user.model';
 
 import { ChannelError, providerFor, type CallContext, type ChannelProvider } from './providers';
 import { SocialAccountModel, type SocialAccount } from './socialAccount.model';
+import { SocialChargeHoldModel } from './socialChargeHold.model';
 import { SocialConnectionModel, type SocialConnection } from './socialConnection.model';
 
 const STATE_TTL_MS = 10 * 60_000;
@@ -94,7 +95,7 @@ async function recordRateLimit(channel: SocialChannel) {
 }
 
 /** Tells the admins about a connection problem, at most once a day per channel. */
-async function alertAdmins(channel: SocialChannel, problem: string, now = new Date()) {
+export async function alertAdmins(channel: SocialChannel, problem: string, now = new Date()) {
   const claimed = await SocialConnectionModel.updateOne(
     {
       channel,
@@ -148,6 +149,7 @@ async function toInfo(
       },
       lastSyncAt: iso(row?.health.lastSyncAt),
       lastSpendPullAt: iso(row?.health.lastSpendPullAt),
+      heldCharges: await SocialChargeHoldModel.countDocuments({ channel, status: 'open' }),
     },
   };
 }
@@ -296,11 +298,37 @@ export async function finishConnection(
   );
 }
 
+/**
+ * Disconnects a channel (super admin, L1). First every running campaign on it is paused there
+ * (security fixes H2); if any is still running on the channel afterwards (the pause could not be
+ * sent), nothing is disconnected. The token is given back to the channel where it allows that.
+ */
 export async function disconnect(
   channel: SocialChannel,
   ctx: RequestContext,
   now = new Date(),
 ): Promise<SocialConnectionInfo> {
+  const { pauseSocialCampaigns, stillRunningOn } = await import('./social.switchoff');
+  await pauseSocialCampaigns({ channel, why: 'channel_disconnected' }, ctx, now);
+  const running = await stillRunningOn(channel);
+  if (running > 0)
+    throw conflict(
+      `${String(running)} ${SOCIAL_CHANNEL_LABELS[channel]} campaign${running === 1 ? ' is' : 's are'} still running there and could not be paused. Nothing was disconnected; try again in a few minutes.`,
+    );
+  const current = await SocialConnectionModel.findOne({ channel }).lean<ConnectionDoc>();
+  if (current?.accessTokenEnc) {
+    const provider = providerFor(channel);
+    try {
+      await provider.revokeToken?.({
+        accessToken: decryptField(current.accessTokenEnc),
+        ...(current.refreshTokenEnc ? { refreshToken: decryptField(current.refreshTokenEnc) } : {}),
+        scopes: current.scopes,
+      });
+    } catch (error) {
+      // Best effort: the token is deleted here either way.
+      logger.warn({ channel, code: toChannelError(error).code }, 'social token revoke failed');
+    }
+  }
   const row = await SocialConnectionModel.findOneAndUpdate(
     { channel },
     {
@@ -454,6 +482,13 @@ export async function callChannel<T>(
   channel: SocialChannel,
   operation: string,
   run: (provider: ChannelProvider, ctx: CallContext) => Promise<T>,
+  options: {
+    /**
+     * False for calls that create something (campaign, child account, security fixes M7): a
+     * timeout may hide a success, so it is never simply sent again.
+     */
+    retry?: boolean;
+  } = {},
 ): Promise<T> {
   const provider = providerFor(channel);
   for (let attempt = 0; ; attempt++) {
@@ -469,7 +504,7 @@ export async function callChannel<T>(
     } catch (error) {
       const channelError = toChannelError(error);
       if (channelError.code === 'rate_limited') await recordRateLimit(channel);
-      if (channelError.retryable && attempt < MAX_ATTEMPTS - 1) {
+      if (channelError.retryable && options.retry !== false && attempt < MAX_ATTEMPTS - 1) {
         const wait =
           channelError.retryAfterMs ?? backoffBaseMs * 2 ** attempt + Math.random() * backoffBaseMs;
         await sleep(Math.min(wait, 60_000));
@@ -504,19 +539,32 @@ export async function ensureChildAccount(
     channel,
   }).lean<SocialAccount>();
   if (existing) return existing;
-  const [profile, user] = await Promise.all([
-    AdvertiserProfileModel.findOne({ userId: id }).select('businessName').lean(),
-    UserModel.findById(id).select('name').lean(),
-  ]);
-  const name = (profile?.businessName ?? user?.name ?? 'Adspherio advertiser').slice(0, 200);
-  const { externalId } = await callChannel(channel, 'createChildAccount', (provider, call) =>
-    provider.createChildAccount(call, {
-      name,
-      currency: 'INR',
-      timeZone: 'Asia/Kolkata',
-      reference: id.toString(),
-    }),
+  const profile = await AdvertiserProfileModel.findOne({ userId: id })
+    .select('businessName')
+    .lean();
+  // Security fixes L7: the business name, never a person's name.
+  const name = (
+    profile?.businessName?.trim() || `Adspherio advertiser ${id.toString().slice(-6)}`
+  ).slice(0, 60);
+  const reference = `adsp-${id.toString()}`;
+  // Security fixes M7: an earlier create whose answer was lost made the account already.
+  const found = await callChannel(channel, 'findChildAccount', (provider, call) =>
+    provider.findChildAccount(call, reference),
   );
+  const { externalId } =
+    found ??
+    (await callChannel(
+      channel,
+      'createChildAccount',
+      (provider, call) =>
+        provider.createChildAccount(call, {
+          name: `${name} · ${reference}`,
+          currency: 'INR',
+          timeZone: 'Asia/Kolkata',
+          reference,
+        }),
+      { retry: false },
+    ));
   try {
     const account = await SocialAccountModel.create({
       advertiserId: id,
@@ -528,7 +576,7 @@ export async function ensureChildAccount(
       action: 'social.account_create',
       targetType: 'social_account',
       targetId: account._id,
-      after: { advertiserId: id.toString(), channel, externalId, name },
+      after: { advertiserId: id.toString(), channel, externalId, name, found: Boolean(found) },
     });
     return account.toObject();
   } catch (error) {

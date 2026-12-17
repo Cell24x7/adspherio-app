@@ -73,6 +73,11 @@ function assertMayRaise(before: unknown, after: unknown, ctx: RequestContext): v
   if (ctx.actorRole === 'system' || ctx.isSuperAdmin) return;
   const old = SETTINGS_SCHEMAS.business.parse(before ?? {});
   const next = after as SettingValues<'business'>;
+  // Plan 17 security fixes L1: Instagram, Facebook and Google ads are switched by the super admin.
+  if (old.socialAdsEnabled !== next.socialAdsEnabled)
+    throw forbidden(
+      'Only the super admin can switch Instagram, Facebook and Google ads on or off.',
+    );
   if (SUPER_ADMIN_RAISES.some((field) => next[field] > old[field]))
     throw forbidden(
       'Only the super admin can raise the AI monthly budget or the share one account may use.',
@@ -130,6 +135,15 @@ export async function updateSettings<K extends SettingKey>(
     after: { [key]: values },
     ...(input.note ? { note: input.note } : {}),
   });
+  if (key === 'business') {
+    // Plan 17 security fixes H2: switched off → every running social campaign is paused first.
+    const wasOn = SETTINGS_SCHEMAS.business.parse(before ?? {}).socialAdsEnabled;
+    const isOn = (values as SettingValues<'business'>).socialAdsEnabled;
+    if (wasOn && !isOn) {
+      const { onSocialSettingChanged } = await import('@/modules/social/social.switchoff');
+      await onSocialSettingChanged(wasOn, isOn, ctx);
+    }
+  }
   return getSettingsGroup(key);
 }
 

@@ -89,7 +89,7 @@ export async function channelStats(
       label: LABELS[key],
       impressions: row.impressions,
       clicks: row.clicks,
-      spendPaise: row.spendMicros / MICROS_PER_PAISE,
+      spendPaise: Math.round(row.spendMicros / MICROS_PER_PAISE),
       conversions: row.conversions,
       ctr: ctrOf(row.clicks, row.impressions),
     };

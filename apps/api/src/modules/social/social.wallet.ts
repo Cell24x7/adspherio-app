@@ -7,9 +7,13 @@
  * - after each hourly spend pull: available < all reservations → every running social campaign of
  *   the advertiser is paused on the channel (`paused_insufficient_funds`)
  * - after a top-up: paused social campaigns run again, oldest first, while the wallet covers them
+ * - after any other balance change (refund hold, admin debit): the same check as after spend
+ *
+ * Only paid credit counts (security fixes L6): promotional credit is for Adspherio campaigns.
  */
 import {
   CampaignStatus,
+  ChannelCampaignStatus,
   SOCIAL_CHANNEL_LABELS,
   SOCIAL_CHANNELS,
   istDayKey,
@@ -22,7 +26,6 @@ import { CampaignModel, type Campaign } from '@/modules/campaigns/campaign.model
 import { moveCampaign } from '@/modules/campaigns/campaign.service';
 import { runningStatusFor } from '@/modules/campaigns/campaign.status';
 import { notify } from '@/modules/notifications/notification.service';
-import { availableOf } from '@/modules/wallet/ledger.service';
 import { LedgerEntryModel } from '@/modules/wallet/ledgerEntry.model';
 import { WalletModel } from '@/modules/wallet/wallet.model';
 
@@ -77,9 +80,36 @@ async function runningSocial(advertiserId: Types.ObjectId | string) {
     .lean();
 }
 
+/**
+ * What social spend may use: paid credit that is not held. Promotional credit never pays for
+ * Instagram, Facebook or Google (plan 17 security fixes L6): Adspherio pays the channels in cash.
+ */
 async function availableFor(advertiserId: Types.ObjectId | string): Promise<number> {
   const wallet = await WalletModel.findOne({ advertiserId: oid(advertiserId) }).lean();
-  return wallet ? availableOf(wallet) : 0;
+  return wallet ? Math.max(0, wallet.paidPaise - wallet.heldPaise) : 0;
+}
+
+/**
+ * Paid credit that must stay in the wallet for social campaigns, so a refund cannot take it
+ * (security fixes M5): today's reservations plus what the channels may have spent and we have
+ * not pulled yet, estimated as one daily budget of every campaign running on its channel.
+ */
+export async function socialRefundReservePaise(
+  advertiserId: Types.ObjectId | string,
+  now = new Date(),
+): Promise<number> {
+  const [reserved, exposed] = await Promise.all([
+    socialReservedPaise(advertiserId, now),
+    CampaignModel.find({
+      advertiserId: oid(advertiserId),
+      channel: trusted({ $in: SOCIAL_CHANNELS }),
+      'social.externalIds.campaignId': trusted({ $exists: true }),
+      'social.channelStatus': ChannelCampaignStatus.Active,
+    })
+      .select('dailyBudgetPaise')
+      .lean(),
+  ]);
+  return reserved + exposed.reduce((sum, campaign) => sum + (campaign.dailyBudgetPaise ?? 0), 0);
 }
 
 /** Today's reservations of the advertiser's running social campaigns (one may be left out). */

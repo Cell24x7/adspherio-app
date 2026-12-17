@@ -37,6 +37,7 @@ import {
   stateByCode,
   type SocialPlacementChannel,
 } from '@adspherio/shared';
+import { z } from 'zod';
 
 import {
   geoRuleLookupKey,
@@ -288,6 +289,22 @@ export function metaReview(
 // The provider
 // ---------------------------------------------------------------------------------------------
 
+/** What `readCampaigns` needs from a campaign (security fixes M2). */
+const META_CAMPAIGN_READ = z.object({
+  id: z.string().regex(/^\d+$/),
+  status: z.string().min(1),
+  effective_status: z.string().optional(),
+});
+
+/** An ad set's daily budget (a positive whole number of paise, sent as a string) and end. */
+const META_AD_SET_READ = z.object({
+  id: z.string().regex(/^\d+$/),
+  daily_budget: z
+    .union([z.string(), z.number()])
+    .refine((value) => /^[1-9]\d*$/.test(String(value))),
+  end_time: z.string().optional(),
+});
+
 export function createMetaAdsProvider(config: MetaConfig, deps: LiveDeps): ChannelProvider {
   const base = `https://graph.facebook.com/${config.apiVersion}`;
   const appToken = () => `${config.appId}|${config.appSecret}`;
@@ -304,26 +321,41 @@ export function createMetaAdsProvider(config: MetaConfig, deps: LiveDeps): Chann
     return form;
   };
 
-  /** One Graph API call. `token: null` = an OAuth call that carries its own credentials. */
+  /**
+   * One Graph API call. `token: null` = an OAuth call that carries its own credentials.
+   * GET and DELETE send the token in the `Authorization` header, never in the URL (security
+   * fixes L2: URLs end up in traces); only `appsecret_proof` (an HMAC of the token, useless
+   * without it) stays in the query. POST sends both in the form body.
+   */
   async function graph(
     token: string | null,
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'DELETE',
     path: string,
     params: Params,
     reportUsage?: (percent: number) => void,
   ): Promise<Json> {
+    const inBody = method === 'POST';
     const form = encode(
-      token ? { ...params, access_token: token, appsecret_proof: proofOf(token) } : params,
+      token
+        ? {
+            ...params,
+            ...(inBody ? { access_token: token } : {}),
+            appsecret_proof: proofOf(token),
+          }
+        : params,
     );
-    const url = method === 'GET' ? `${base}/${path}?${form.toString()}` : `${base}/${path}`;
+    const query = form.toString();
+    const url = inBody || !query ? `${base}/${path}` : `${base}/${path}?${query}`;
     const response = await channelRequest(SocialChannel.Meta, deps.fetch, url, {
       method,
-      ...(method === 'POST'
+      ...(inBody
         ? {
             headers: { 'content-type': 'application/x-www-form-urlencoded' },
-            body: form.toString(),
+            body: query,
           }
-        : {}),
+        : token
+          ? { headers: { authorization: `Bearer ${token}` } }
+          : {}),
     });
     const usage = metaUsage(response.headers);
     if (usage.percent !== null) reportUsage?.(usage.percent);
@@ -599,6 +631,19 @@ export function createMetaAdsProvider(config: MetaConfig, deps: LiveDeps): Chann
       return { externalId: id };
     },
 
+    async findChildAccount(ctx, reference) {
+      assertId(ctx.managerAccountId);
+      if (!/^adsp-[a-f0-9]{24}$/.test(reference))
+        throw new ChannelError('invalid', 'bad reference');
+      const rows = await all(ctx, `${ctx.managerAccountId}/owned_ad_accounts`, {
+        fields: 'id,name',
+        limit: 200,
+      });
+      const found = rows.find((row) => asString(row.name)?.includes(reference));
+      const id = found ? asString(found.id) : null;
+      return id && /^act_\d+$/.test(id) ? { externalId: id } : null;
+    },
+
     async uploadCreative(ctx, accountId, input) {
       assertAccount(accountId);
       if (input.kind === 'video') {
@@ -672,6 +717,33 @@ export function createMetaAdsProvider(config: MetaConfig, deps: LiveDeps): Chann
       }
     },
 
+    async findCampaign(ctx, accountId, reference) {
+      assertAccount(accountId);
+      if (!/^adsp-[a-f0-9]{24}$/.test(reference))
+        throw new ChannelError('invalid', 'bad reference');
+      const campaigns = await all(ctx, `${accountId}/campaigns`, {
+        fields: 'id,name,status',
+        filtering: [{ field: 'name', operator: 'CONTAIN', value: reference }],
+        limit: 25,
+      });
+      const campaign = campaigns.find(
+        (row) =>
+          asString(row.name)?.includes(reference) &&
+          !['ARCHIVED', 'DELETED'].includes(asString(row.status) ?? ''),
+      );
+      const campaignId = campaign ? asString(campaign.id) : null;
+      if (!campaignId) return null;
+      assertId(campaignId);
+      const adSets = await all(ctx, `${campaignId}/adsets`, { fields: 'id', limit: 25 });
+      const ads = await all(ctx, `${campaignId}/ads`, { fields: 'id', limit: 100 });
+      const adSetId = adSets.map((row) => asString(row.id)).find(Boolean) ?? '';
+      const adIds = ads.map((row) => asString(row.id)).filter((id): id is string => Boolean(id));
+      return {
+        ids: { campaignId, adSetId, adIds },
+        complete: Boolean(adSetId) && adIds.length > 0,
+      };
+    },
+
     async updateCampaign(ctx, accountId, ids: ChannelCampaignIds, patch: ChannelCampaignPatch) {
       assertAccount(accountId);
       assertId(ids.campaignId);
@@ -722,20 +794,32 @@ export function createMetaAdsProvider(config: MetaConfig, deps: LiveDeps): Chann
           fields: 'id,effective_status,ad_review_feedback',
           limit: 100,
         });
-        const configured = asString(campaign.status);
-        const effective = asString(campaign.effective_status);
+        const read = META_CAMPAIGN_READ.safeParse(campaign);
+        const configured = read.success ? read.data.status : null;
+        const effective = read.success ? (read.data.effective_status ?? null) : null;
         const removed =
           configured === 'ARCHIVED' ||
           configured === 'DELETED' ||
           effective === 'ARCHIVED' ||
           effective === 'DELETED';
-        const adSet = adSets[0] ?? {};
+        // Security fixes M2: no ad set, no budget or an end date we cannot read is a read error,
+        // never "the budget is now 0" or "the end date was removed".
+        const adSet = META_AD_SET_READ.safeParse(adSets[0]);
+        const endAt = adSet.success ? parseMetaTime(adSet.data.end_time) : null;
+        const readError = !read.success
+          ? 'campaign answer not understood'
+          : !adSet.success
+            ? 'ad set or its daily budget missing'
+            : adSet.data.end_time && !endAt
+              ? 'end date not understood'
+              : null;
         states.push({
           campaignId,
           status: removed ? 'removed' : configured === 'ACTIVE' ? 'active' : 'paused',
           review: metaReview(ads),
-          dailyBudgetMicros: toCount(adSet.daily_budget) * MICROS_PER_PAISE,
-          endAt: parseMetaTime(adSet.end_time),
+          dailyBudgetMicros: adSet.success ? Number(adSet.data.daily_budget) * MICROS_PER_PAISE : 0,
+          endAt,
+          ...(readError ? { readError } : {}),
         });
       }
       return states;
@@ -748,7 +832,8 @@ export function createMetaAdsProvider(config: MetaConfig, deps: LiveDeps): Chann
       campaignIds.forEach(assertId);
       const rows = await all(ctx, `${accountId}/insights`, {
         level: 'campaign',
-        fields: 'campaign_id,spend,impressions,clicks,inline_link_clicks,conversions',
+        fields:
+          'campaign_id,account_currency,spend,impressions,clicks,inline_link_clicks,conversions',
         breakdowns: 'publisher_platform',
         time_range: { since: date, until: date },
         filtering: [{ field: 'campaign.id', operator: 'IN', value: campaignIds }],
@@ -768,7 +853,10 @@ export function createMetaAdsProvider(config: MetaConfig, deps: LiveDeps): Chann
           clicks: 0,
           spendMicros: 0,
           conversions: 0,
+          currency: asString(row.account_currency),
         };
+        // Rows of one key in two currencies cannot be added up: refused by the spend pull.
+        if (current.currency !== asString(row.account_currency)) current.currency = 'MIXED';
         current.impressions += toCount(row.impressions);
         // Link clicks are the clicks that reach the landing page, as on Adspherio.
         current.clicks += toCount(row.inline_link_clicks ?? row.clicks);
@@ -791,6 +879,11 @@ export function createMetaAdsProvider(config: MetaConfig, deps: LiveDeps): Chann
         time_range: { since: date, until: date },
       });
       return rows.reduce((sum, row) => sum + decimalToMicros(row.spend ?? '0'), 0);
+    },
+
+    async revokeToken(tokens: TokenSet) {
+      // Removes the app's permissions for the user, which ends every token of the login.
+      await graph(tokens.accessToken, 'DELETE', 'me/permissions', {});
     },
 
     async resolveTargets(ctx, accountId, input) {

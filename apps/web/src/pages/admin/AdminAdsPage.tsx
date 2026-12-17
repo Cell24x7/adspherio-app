@@ -3,6 +3,7 @@ import {
   type AdInfo,
   type AdRejectionReason,
   type AiReviewInfo,
+  type SocialCampaignInfo,
 } from '@adspherio/shared';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCheck, ExternalLink, Link2 } from 'lucide-react';
@@ -43,6 +44,8 @@ export interface AdminAdItem extends AdInfo {
 
 interface AdminAdDetail {
   ad: AdminAdItem;
+  /** Instagram/Facebook or Google text of the campaign (M15 security fixes M6). */
+  social?: SocialCampaignInfo | null;
   category: { name: string; sensitive: boolean } | null;
   statusHistory: { status: string; at: string; reason: string | null; note: string | null }[];
 }
@@ -464,6 +467,42 @@ export function AdminAdDetailPage() {
               </Link>
             </CardContent>
           </Card>
+          {detail.data.social?.meta || detail.data.social?.google ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>
+                  {detail.data.social.meta ? 'Text on Instagram and Facebook' : 'Text on Google'}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm">
+                <p className="text-muted-foreground">
+                  Approving this ad sends this text with it. Check it like the ad.
+                </p>
+                {detail.data.social.meta ? (
+                  <dl className="space-y-1">
+                    <dt className="font-medium">Headline</dt>
+                    <dd>{detail.data.social.meta.headline}</dd>
+                    <dt className="font-medium">Text</dt>
+                    <dd className="whitespace-pre-line">{detail.data.social.meta.primaryText}</dd>
+                    <dt className="font-medium">Button</dt>
+                    <dd>{detail.data.social.meta.callToAction.replace(/_/g, ' ')}</dd>
+                  </dl>
+                ) : null}
+                {detail.data.social.google ? (
+                  <dl className="space-y-1">
+                    <dt className="font-medium">Headlines</dt>
+                    <dd>{detail.data.social.google.headlines.join(' · ') || '—'}</dd>
+                    <dt className="font-medium">Descriptions</dt>
+                    <dd>{detail.data.social.google.descriptions.join(' · ') || '—'}</dd>
+                    <dt className="font-medium">Keywords</dt>
+                    <dd>
+                      {detail.data.social.google.keywords.map((k) => k.text).join(', ') || '—'}
+                    </dd>
+                  </dl>
+                ) : null}
+              </CardContent>
+            </Card>
+          ) : null}
           <Card>
             <CardHeader>
               <CardTitle>History</CardTitle>

@@ -10,6 +10,7 @@ import {
   DEFAULT_CHANNELS,
   DEFAULT_VIDEO_PLACEMENTS,
   LEGACY_CHANNELS,
+  SOCIAL_CHANNELS,
   ExperimentStopReason,
   GeoLevel,
   PlacementType,
@@ -577,8 +578,21 @@ export async function moveCampaign(
       ctx,
       now,
     );
-  // Instagram, Facebook and Google (plan 17 S8): every status change is pushed at once.
-  if (moved && env.SOCIAL_ADS_ENABLED && !options.fromChannel) {
+  // Instagram, Facebook and Google (plan 17 S8): every status change is pushed at once, with
+  // either switch on or off (security fixes H1, H2): a pause is sent even while the feature is
+  // off, anything else is kept as `pendingPush` until it is on again.
+  const social =
+    moved &&
+    !options.fromChannel &&
+    ('channel' in campaign && typeof campaign.channel === 'string'
+      ? isSocialCampaign(campaign as Pick<CampaignDoc, 'channel'>)
+      : Boolean(
+          await CampaignModel.exists({
+            _id: campaign._id,
+            channel: trusted({ $in: SOCIAL_CHANNELS }),
+          }),
+        ));
+  if (social) {
     const { onCampaignMoved } = await import('@/modules/social/social.push');
     await onCampaignMoved(campaign._id, to, ctx, now);
   }
@@ -961,6 +975,16 @@ export async function resumeCampaign(
   if (campaign.status === CampaignStatus.PausedByAdmin)
     throw conflict('Adspherio paused this campaign. Contact support to resume it.');
   if (campaign.status !== CampaignStatus.Paused) throw conflict('This campaign is not paused');
+  if (isSocialCampaign(campaign)) {
+    // Plan 17 security fixes H2: while the channel is switched off or disconnected, a social
+    // campaign cannot start spending again.
+    const { socialActive } = await import('@/modules/social/social.switch');
+    const { connectedChannels } = await import('@/modules/social/connection.service');
+    if (!(await socialActive()) || !(await connectedChannels()).includes(campaign.channel))
+      throw conflict(
+        'Instagram, Facebook and Google ads are paused on Adspherio for now. Try again later.',
+      );
+  }
   const next = runningStatusFor(campaign.schedule, now);
   if (!(await moveCampaign(campaign, next, ctx, { now })))
     throw conflict('The campaign changed meanwhile. Reload and try again.');

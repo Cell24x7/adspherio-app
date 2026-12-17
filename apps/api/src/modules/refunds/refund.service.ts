@@ -67,7 +67,12 @@ export async function requestRefund(
   if (await RefundModel.exists({ advertiserId: id, status: trusted({ $in: OPEN }) }))
     throw conflict('You already have a refund in progress');
   const wallet = await WalletModel.findOne({ advertiserId: id }).lean();
-  const refundable = wallet ? wallet.paidPaise - wallet.heldPaise : 0;
+  // Plan 17 security fixes M5: paid credit kept for Instagram, Facebook and Google spend that is
+  // reserved for today or not pulled yet cannot be refunded.
+  const { socialRefundReservePaise } = await import('@/modules/social/social.wallet');
+  const refundable = wallet
+    ? wallet.paidPaise - wallet.heldPaise - (await socialRefundReservePaise(id))
+    : 0;
   if (input.amountPaise > refundable)
     throw badRequest(`You can get back at most ${rupees(Math.max(0, refundable))}`, [
       { path: 'amountPaise', message: 'More than your refundable balance' },

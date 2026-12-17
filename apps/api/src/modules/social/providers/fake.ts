@@ -11,7 +11,9 @@
  *   budget ÷ 24 in whole paise, never past the day's budget. Impressions = spend ÷ ₹0.002,
  *   clicks = impressions ÷ 50, conversions = clicks ÷ 10. Meta spend is split 60/40 between
  *   Instagram and Facebook when both are chosen.
- * - `failNext()` makes the next calls fail with a channel error (rate limits, auth, outages).
+ * - `failNext()` makes the next calls fail with a channel error (rate limits, auth, outages);
+ *   with `lost: true` the call is carried out first and only its answer is lost (a timeout after
+ *   the channel made the object, security fixes M7).
  */
 import {
   ChannelReviewStatus,
@@ -87,6 +89,8 @@ interface Failure {
   operation?: string;
   code: ChannelErrorCode;
   times: number;
+  /** The call is carried out, then fails as if its answer was lost on the way back. */
+  lost?: boolean;
 }
 
 const CONTROL = { channel: 'any', kind: 'control', externalId: 'failures' } as const;
@@ -100,12 +104,13 @@ export async function failNext(failure: Failure): Promise<void> {
   );
 }
 
-async function maybeFail(channel: Channel, operation: string): Promise<void> {
+async function maybeFail(channel: Channel, operation: string, lost = false): Promise<void> {
   const control = await SocialFakeObjectModel.findOne(CONTROL).lean();
   const queue = ((control?.data as { queue?: Failure[] } | undefined)?.queue ?? []).slice();
   const index = queue.findIndex(
     (item) =>
       item.times > 0 &&
+      Boolean(item.lost) === lost &&
       (!item.channel || item.channel === channel) &&
       (!item.operation || item.operation === operation),
   );
@@ -146,6 +151,56 @@ async function campaignDoc(campaignId: string) {
 }
 
 const dataOf = (doc: { data: unknown }) => doc.data as FakeCampaignData;
+
+/** What the channel reports as a campaign's spend for one day and placement (tests). */
+export async function setDaySpend(
+  campaignId: string,
+  date: string,
+  spendMicros: number,
+  placement: SocialPlacementChannel = 'instagram',
+): Promise<void> {
+  await campaignDoc(campaignId);
+  await SocialFakeObjectModel.updateOne(
+    { kind: 'campaign', externalId: campaignId },
+    {
+      $set: {
+        [`data.insights.${date}.${placement}`]: {
+          impressions: Math.max(0, Math.floor(spendMicros / 2_000)),
+          clicks: 0,
+          spendMicros,
+          conversions: 0,
+        },
+      },
+    },
+  );
+}
+
+/** The currency the channel reports for an account (tests: anything but INR is refused). */
+export async function setAccountCurrency(
+  channel: Channel,
+  accountId: string,
+  currency: string,
+): Promise<void> {
+  await SocialFakeObjectModel.updateOne(
+    { channel, kind: 'account', externalId: accountId },
+    { $set: { 'data.currency': currency } },
+  );
+}
+
+/** Fake objects of one kind on a channel (tests count duplicates). */
+export async function fakeObjects(channel: Channel, kind: 'account' | 'campaign') {
+  return SocialFakeObjectModel.find({ channel, kind }).lean();
+}
+
+/** How many tokens were given back to the fake channel (disconnect, L1). */
+export async function revokedTokens(channel: Channel): Promise<number> {
+  const row = await SocialFakeObjectModel.findOne({
+    channel,
+    kind: 'control',
+    externalId: 'revoked',
+  }).lean();
+  return (row?.data as { n?: number } | undefined)?.n ?? 0;
+}
 
 /** A fake campaign as stored (assertions). */
 export async function fakeCampaign(campaignId: string): Promise<FakeCampaignData | null> {
@@ -324,7 +379,18 @@ export function createFakeProvider(channel: Channel): ChannelProvider {
         externalId,
         data: { ...input, manager: ctx.managerAccountId, spendAdjust: {} },
       });
+      await maybeFail(channel, 'createChildAccount', true);
       return { externalId };
+    },
+
+    async findChildAccount(ctx, reference) {
+      await call(ctx, 'findChildAccount');
+      const rows = await SocialFakeObjectModel.find({ channel, kind: 'account' }).lean();
+      const found = rows.find((row) => {
+        const data = row.data as { name?: string; manager?: string };
+        return data.manager === ctx.managerAccountId && data.name?.includes(reference);
+      });
+      return found ? { externalId: found.externalId } : null;
     },
 
     async uploadCreative(ctx, accountId, input) {
@@ -386,7 +452,27 @@ export function createFakeProvider(channel: Channel): ChannelProvider {
         accountId,
         data,
       });
+      await maybeFail(channel, 'createCampaign', true);
       return { campaignId, adSetId: data.adSetId, adIds: data.adIds };
+    },
+
+    async findCampaign(ctx, accountId, reference) {
+      await call(ctx, 'findCampaign');
+      const docs = await SocialFakeObjectModel.find({
+        channel,
+        kind: 'campaign',
+        accountId,
+      }).lean();
+      const found = docs.find((doc) => {
+        const data = doc.data as FakeCampaignData;
+        return data.status !== 'removed' && data.name.includes(reference);
+      });
+      if (!found) return null;
+      const data = found.data as FakeCampaignData;
+      return {
+        ids: { campaignId: found.externalId, adSetId: data.adSetId, adIds: [...data.adIds] },
+        complete: Boolean(data.adSetId) && data.adIds.length > 0,
+      };
     },
 
     async updateCampaign(ctx, accountId, ids: ChannelCampaignIds, patch: ChannelCampaignPatch) {
@@ -459,6 +545,12 @@ export function createFakeProvider(channel: Channel): ChannelProvider {
         accountId,
         externalId: trusted({ $in: campaignIds }),
       }).lean();
+      const account = await SocialFakeObjectModel.findOne({
+        channel,
+        kind: 'account',
+        externalId: accountId,
+      }).lean();
+      const currency = (account?.data as { currency?: string } | undefined)?.currency ?? 'INR';
       const rows: ChannelInsightRow[] = [];
       for (const doc of docs) {
         const day = (doc.data as FakeCampaignData).insights[date] ?? {};
@@ -468,6 +560,7 @@ export function createFakeProvider(channel: Channel): ChannelProvider {
             date,
             placement: placement as SocialPlacementChannel,
             ...stats,
+            currency,
           });
       }
       return rows;
@@ -499,6 +592,16 @@ export function createFakeProvider(channel: Channel): ChannelProvider {
           date
         ] ?? 0;
       return spend + adjust;
+    },
+
+    async revokeToken(current) {
+      await maybeFail(channel, 'revokeToken');
+      if (!current.accessToken.startsWith(`fake-${channel}-access-`)) return;
+      await SocialFakeObjectModel.updateOne(
+        { channel, kind: 'control', externalId: 'revoked' },
+        { $inc: { 'data.n': 1 } },
+        { upsert: true },
+      );
     },
   };
 }

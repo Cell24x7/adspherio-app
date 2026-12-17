@@ -73,6 +73,8 @@ const metaSocial = (over: Partial<SocialCampaignInfo> = {}): SocialCampaignInfo 
   review: { status: 'not_submitted', reason: null, at: null },
   lastSyncAt: null,
   syncPending: false,
+  textReviewPending: false,
+  syncProblem: null,
   ...over,
 });
 
@@ -759,6 +761,7 @@ const connection = (over: Partial<SocialConnectionInfo> = {}): SocialConnectionI
     rateLimit: { usagePercent: 42, hitsLast24h: 1, lastLimitedAt: '2026-12-11T04:30:00Z' },
     lastSyncAt: '2026-12-11T06:30:00Z',
     lastSpendPullAt: '2026-12-11T06:00:00Z',
+    heldCharges: 0,
   },
   ...over,
 });

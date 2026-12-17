@@ -1074,7 +1074,11 @@ export const NOTIFICATION_TYPES = {
     campaignName: string;
     campaignId: string;
     channel: string;
-    why: 'wallet' | 'channel' | 'removed';
+    /**
+     * `wallet`: low balance; `channel`: paused on the channel itself; `removed`: removed there;
+     * `switched_off`: Adspherio switched the channel off or disconnected it (security fixes H2).
+     */
+    why: 'wallet' | 'channel' | 'removed' | 'switched_off';
   }>({
     label: 'Instagram, Facebook or Google campaign paused',
     category: 'campaigns',
@@ -1085,6 +1089,7 @@ export const NOTIFICATION_TYPES = {
         wallet: `Your wallet does not cover today's budget, so ${data.campaignName} is paused on ${data.channel}. Add funds to restart it.`,
         channel: `${data.campaignName} was paused on ${data.channel} itself, so it is paused here too.`,
         removed: `${data.campaignName} was removed on ${data.channel}, so it is stopped here too.`,
+        switched_off: `${data.channel} ads are paused on Adspherio for now, so ${data.campaignName} is paused. You can restart it when they are back.`,
       }[data.why];
       return {
         title:
@@ -1118,6 +1123,31 @@ export const NOTIFICATION_TYPES = {
           'Until it is fixed, social campaigns cannot be changed or charged on that channel.',
         ],
         ctaLabel: 'Open the connection page',
+      },
+    }),
+  }),
+  'admin.social_charge_held': define<{
+    channel: string;
+    campaignName: string;
+    date: string;
+    amount: string;
+    reason: string;
+  }>({
+    label: 'Instagram, Facebook or Google charge held for review',
+    category: 'account',
+    emailRequired: true,
+    audience: ['admin'],
+    build: (data) => ({
+      title: `${data.channel}: a charge is held for review`,
+      body: `${data.amount} for ${data.campaignName} on ${data.date} was not charged: ${data.reason}.`,
+      link: '/admin/social',
+      level: 'error',
+      email: {
+        paragraphs: [
+          `${data.amount} of ${data.channel} spend for "${data.campaignName}" on ${data.date} was not taken from the advertiser's wallet: ${data.reason}.`,
+          'Check the numbers on the channel, then charge it or dismiss it on the Instagram, Facebook and Google page.',
+        ],
+        ctaLabel: 'Open the page',
       },
     }),
   }),

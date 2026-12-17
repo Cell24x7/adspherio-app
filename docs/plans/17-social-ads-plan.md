@@ -36,6 +36,29 @@
 
 **Batch 4: website, legal, QA** — terms and ad policy, website "Instagram, Facebook and Google" section (marked "coming soon" until the switch is on in production), e2e against the fake provider, security review.
 
+## Security review fixes (2026-12-17)
+
+The review of commits 3672219, cd688fc and 7b583b1 found 2 High, 8 Medium and 7 Low issues. Fixed, each with tests in `apps/api/test/social*.test.ts`:
+
+- **H1** The sync never resumes a campaign from the channel and does not take over the channel's state while one of our changes waits to be pushed; a status counts as changed on the channel only when it differs from the last one we knew.
+- **H2** With either switch off, pauses and stops still reach the channel at once, and the spend of campaigns already launched is still pulled and charged (the sync stays off). The pull covers every day since the last fully charged day. Turning the setting off or disconnecting pauses launched campaigns first.
+- **M1** A day is charged inside one ledger transaction; only entries actually posted count as charged.
+- **M2** From the channel only less spend is taken over (lower budget, earlier end date, pause, removal); a higher budget, a later or removed end date or a resume is pushed back to ours; unreadable answers change nothing. Google's "no end date" (2037) is read as no end, not as an error.
+- **M3** Negative spend and non-INR accounts are refused; a day's charge above 2× the channel daily budget is held for an admin.
+- **M4** A lower final spend is given back as a correction.
+- **M5** A wallet change checks social campaigns; refunds keep the social reservation.
+- **M6** An admin takedown of an ad holds its launched social campaign (paused on the channel at once); an advertiser cannot pause or remove one ad of a running social campaign; the admin ad review shows the campaign's Instagram/Facebook or Google text.
+- **M7** Channel campaigns carry our reference in their name; creates are not retried blindly after a lost answer; external ids are saved at once.
+- **M8** Places that cannot be mapped stop the launch or update with a reason the advertiser sees (`syncProblem`); targeting is never widened; Google removals are sent only after the additions succeed.
+- **L2** Meta GET calls send the token in the `Authorization` header. **L3** Suspension and reactivation reach the channel at once. **L5** Paise in social stats are rounded. **L6** A day's charge is capped at the rest of the total budget (the rest is held; the campaign completes). **L7** The child ad account is never named after a person.
+- **Decision:** promo credit is not used for social spend: Adspherio pays Meta and Google in cash, so only the paid balance is charged.
+
+**Follow-ups (not done yet):**
+
+- **L1** Connect, disconnect, refresh and the feature toggle are open to any admin with 2FA; add a confirmation and an audit reason (or an owner-only role when one exists), and revoke the token with the channel on disconnect.
+- **L4** Google keywords changed after approval should go back to review before they are pushed (`social.textReviewPending` exists in the model but is not used yet).
+- The e2e spec `e2e/tests/social.spec.ts` needs the dev API started with `SOCIAL_ADS_ENABLED=true` and a full run before it is committed.
+
 ## Part C: Out of scope here
 
 - Advertisers connecting their own Meta/Google accounts (self-serve model); TikTok, LinkedIn and other channels; automated rules across channels; conversions API (CAPI) and offline conversions; webhooks.

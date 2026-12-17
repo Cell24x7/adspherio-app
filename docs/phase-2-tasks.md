@@ -389,47 +389,47 @@ Behind the feature flag `SOCIAL_ADS_ENABLED` until Meta and Google approve the a
 
 ### SOC-01 · Channel accounts and connection · M
 
-- [ ] Admin connects Adspherio's Meta Business and Google Ads manager accounts (OAuth); tokens encrypted with `DATA_ENCRYPTION_KEY`, refreshed by a job
-- [ ] One child ad account per advertiser created under Adspherio's manager accounts
-- [ ] Health page: token expiry, API errors, rate-limit use
+- [x] Admin connects Adspherio's Meta Business and Google Ads manager accounts (OAuth); tokens encrypted with `DATA_ENCRYPTION_KEY`, refreshed by a job
+- [x] One child ad account per advertiser created under Adspherio's manager accounts
+- [x] Health page: token expiry, API errors, rate-limit use
 
 **Done when:** in test/sandbox accounts, the connection works and child accounts are created.
 
 ### SOC-02 · Meta (Instagram and Facebook) campaigns · L · Needs: SOC-01
 
-- [ ] Create campaign → ad set → ad through the Marketing API from Adspherio's wizard: objective (traffic, awareness, leads), placements (Instagram feed/stories/reels, Facebook feed), location (country/state/city/pincode/radius), age, gender, budget and dates
-- [ ] Creative upload (image, video) reusing Adspherio creatives; Meta's own review status shown
-- [ ] Pause, resume, stop and budget edits sync both ways
+- [x] Create campaign → ad set → ad through the Marketing API from Adspherio's wizard: objective (traffic, awareness, leads), placements (Instagram feed/stories/reels, Facebook feed), location (country/state/city/pincode/radius), age, gender, budget and dates
+- [x] Creative upload (image, video) reusing Adspherio creatives; Meta's own review status shown
+- [x] Pause, resume, stop and budget edits sync both ways (security fixes H1/M2: from the channel only less spend is taken over; a resume or higher budget there is pushed back)
 
 **Done when:** a campaign created in Adspherio appears correctly in the Meta test account and status changes sync.
 
 ### SOC-03 · Google Ads campaigns · L · Needs: SOC-01
 
-- [ ] Search (keywords, text ads) and Display/YouTube (image, video) campaigns through the Google Ads API
-- [ ] Location, language, schedule, budget; Google's policy status shown
-- [ ] Same sync rules as Meta
+- [x] Search (keywords, text ads) and Display/YouTube (image, video) campaigns through the Google Ads API
+- [x] Location, language, schedule, budget; Google's policy status shown
+- [x] Same sync rules as Meta
 
 **Done when:** a campaign created in Adspherio appears correctly in a Google Ads test account.
 
 ### SOC-04 · One wallet for all channels · M · Needs: SOC-02, SOC-03
 
-- [ ] Daily budget for a social campaign is reserved from the wallet; spend is pulled hourly and charged from the wallet with the service fee from settings
-- [ ] Wallet runs low → social campaigns pause like Adspherio campaigns
-- [ ] Daily reconciliation of pulled spend vs Meta/Google invoices; differences go to the admin finance report
+- [x] Daily budget for a social campaign is reserved from the wallet; spend is pulled hourly and charged from the wallet with the service fee from settings
+- [x] Wallet runs low → social campaigns pause like Adspherio campaigns
+- [x] Daily reconciliation of pulled spend vs Meta/Google invoices; differences go to the admin finance report
 
 **Done when:** spend in the test accounts is charged to the wallet with the fee and reconciles.
 
 ### SOC-05 · Combined report · M · Needs: SOC-04
 
-- [ ] Report "All channels": Adspherio, Instagram, Facebook, Google side by side and in total (spend, impressions, clicks, CTR, conversions where available)
-- [ ] Dashboard card per channel
+- [x] Report "All channels": Adspherio, Instagram, Facebook, Google side by side and in total (spend, impressions, clicks, CTR, conversions where available)
+- [x] Dashboard card per channel
 
 **Done when:** combined totals equal the sum of the channel reports.
 
 ### SOC-06 · Invoices and terms for social ads · S · Needs: SOC-04
 
-- [ ] Service fee and spend shown separately on invoices (per CA advice, 0.3)
-- [ ] Terms and ad policy updated for social channels (Meta and Google policies apply too)
+- [x] Service fee and spend shown separately on invoices (per CA advice, 0.3) (tax wording of the spend line still waits for the CA: `socialSpendTaxMode`)
+- [ ] Terms and ad policy updated for social channels (Meta and Google policies apply too) (draft in `docs/legal-drafts/social-ads-terms.md`; published the day `socialAdsEnabled` is turned on in production)
 
 **Done when:** a test invoice shows spend and fee correctly and the legal pages are updated.
 
@@ -439,7 +439,7 @@ Behind the feature flag `SOCIAL_ADS_ENABLED` until Meta and Google approve the a
 
 ### WEB-01 · Ship features on the public site · S (per feature)
 
-- [ ] Move each shipped feature from "Coming soon" to its page (formats, targeting, reports, publishers → apps, advertisers → AI and A/B). M10 done: reports page, conversions and email reports; M11 done: A/B testing on the advertisers page; M12 done: native, in-stream video and interests on the formats and targeting pages; M13 done: apps on the publishers and formats pages; M14 done: AI assistant on the advertisers page
+- [ ] Move each shipped feature from "Coming soon" to its page (formats, targeting, reports, publishers → apps, advertisers → AI and A/B). M10 done: reports page, conversions and email reports; M11 done: A/B testing on the advertisers page; M12 done: native, in-stream video and interests on the formats and targeting pages; M13 done: apps on the publishers and formats pages; M14 done: AI assistant on the advertisers page; M15: Instagram, Facebook and Google section on the advertisers page, marked coming soon until the switch is on; M13 done: apps on the publishers and formats pages; M14 done: AI assistant on the advertisers page
 - [ ] New help pages: conversion setup, VAST setup, Android and iOS install guides. M10 done: conversion setup (`/help/conversion-tracking`); M12 done: `/help/vast-setup`, `/help/native-ads`
 - [ ] Site facts updated (new floors, formats, SDK sizes); website quality checks stay green
 

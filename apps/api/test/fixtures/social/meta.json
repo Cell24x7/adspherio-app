@@ -140,6 +140,7 @@
         {
           "campaign_id": "120200000000001",
           "publisher_platform": "instagram",
+          "account_currency": "INR",
           "spend": "5339.5",
           "impressions": "361324",
           "clicks": "4120",
@@ -162,6 +163,7 @@
         {
           "campaign_id": "120200000000001",
           "publisher_platform": "facebook",
+          "account_currency": "INR",
           "spend": "120.07",
           "impressions": "9001",
           "clicks": "88",
@@ -172,6 +174,7 @@
         {
           "campaign_id": "120200000000001",
           "publisher_platform": "audience_network",
+          "account_currency": "INR",
           "spend": "0.01",
           "impressions": "3",
           "clicks": "0",

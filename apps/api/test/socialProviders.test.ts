@@ -227,9 +227,12 @@ function metaProvider(...answers: (Fixture | Error)[]) {
 
 /** The signed token parameters every Graph API call carries. */
 const signed = { access_token: META_TOKEN, appsecret_proof: proof(META_TOKEN) };
+/** GET calls send the token in the Authorization header, never in the URL (security fixes L2). */
+const signedGet = { appsecret_proof: proof(META_TOKEN) };
 
 const META_SPEC: ChannelCampaignSpec = {
   name: 'Diwali sale',
+  reference: 'adsp-000000000000000000000001',
   status: 'paused',
   dailyBudgetMicros: 850_000_000,
   startAt: null,
@@ -320,7 +323,9 @@ describe('Meta adapter: login and tokens (S4)', () => {
       input_token: 'test-long-token',
       access_token: '100000000001|test-app-secret-value',
     });
-    expect(sent[3]!.form).toEqual({ fields: 'id,name', ...signed });
+    expect(sent[3]!.form).toEqual({ fields: 'id,name', ...signedGet });
+    expect(sent[3]!.headers.authorization).toBe(`Bearer ${META_TOKEN}`);
+    expect(sent[3]!.url.search).not.toContain('access_token');
     expect(tokens).toEqual({
       accessToken: 'test-long-token',
       scopes: ['ads_management', 'ads_read', 'business_management'],
@@ -662,12 +667,13 @@ describe('Meta adapter: accounts, creatives and campaigns (S5–S8)', () => {
     expect(sent[0]!.url.pathname).toBe('/v27.0/act_300000000003/insights');
     expect(sent[0]!.form).toEqual({
       level: 'campaign',
-      fields: 'campaign_id,spend,impressions,clicks,inline_link_clicks,conversions',
+      fields:
+        'campaign_id,account_currency,spend,impressions,clicks,inline_link_clicks,conversions',
       breakdowns: 'publisher_platform',
       time_range: '{"since":"2026-12-14","until":"2026-12-14"}',
       filtering: '[{"field":"campaign.id","operator":"IN","value":["120200000000001"]}]',
       limit: '500',
-      ...signed,
+      ...signedGet,
     });
     // Page 2 asks with the `after` cursor, never by following the `next` URL.
     expect(sent[1]!.form.after).toBe('MQZDZD');
@@ -680,6 +686,7 @@ describe('Meta adapter: accounts, creatives and campaigns (S5–S8)', () => {
         clicks: 3_801,
         spendMicros: 5_339_500_000,
         conversions: 12,
+        currency: 'INR',
       },
       {
         campaignId: '120200000000001',
@@ -689,6 +696,7 @@ describe('Meta adapter: accounts, creatives and campaigns (S5–S8)', () => {
         clicks: 80,
         spendMicros: 120_080_000,
         conversions: 0,
+        currency: 'INR',
       },
     ]);
     expect(ctx.reportUsage).toHaveBeenCalledWith(12);
@@ -728,7 +736,7 @@ describe('Meta adapter: accounts, creatives and campaigns (S5–S8)', () => {
       location_types: '["region"]',
       q: 'Maharashtra',
       country_code: 'IN',
-      ...signed,
+      ...signedGet,
     });
     expect(sent[1]!.form).toMatchObject({ location_types: '["city"]', q: 'Pune' });
     expect(sent[2]!.form).toMatchObject({ location_types: '["zip"]', q: '411001' });
@@ -890,6 +898,7 @@ const API_HEADERS = {
 
 const SEARCH_SPEC: ChannelCampaignSpec = {
   name: 'Shoes search',
+  reference: 'adsp-000000000000000000000002',
   status: 'active',
   dailyBudgetMicros: 850_000_000,
   startAt: null,
@@ -1272,6 +1281,7 @@ describe('Google adapter: accounts, assets and campaigns (S5–S8)', () => {
       GOOGLE.existingCampaignCriteria!,
       GOOGLE.existingAdGroupCriteria!,
       GOOGLE.mutateOk!,
+      GOOGLE.mutateOk!,
     );
     const ids = { campaignId: '8002', adSetId: '8003', adIds: ['8004'] };
     await provider.updateCampaign(googleCtx(), CID, ids, {
@@ -1322,10 +1332,11 @@ describe('Google adapter: accounts, assets and campaigns (S5–S8)', () => {
     expect((sent[3]!.json as { query: string }).query).toContain(
       'FROM ad_group_criterion WHERE ad_group.id = 8003',
     );
+    // Security fixes M8: the additions go first; removals are sent only once they succeeded,
+    // so a failed addition never leaves the campaign with wider (or no) targeting.
     expect(sent[4]!.json).toEqual({
       partialFailure: true,
       mutateOperations: [
-        { campaignCriterionOperation: { remove: `customers/${CID}/campaignCriteria/8002~2356` } },
         {
           campaignCriterionOperation: {
             create: {
@@ -1345,6 +1356,12 @@ describe('Google adapter: accounts, assets and campaigns (S5–S8)', () => {
             updateMask: 'bid_modifier',
           },
         },
+      ],
+    });
+    expect(sent[5]!.json).toEqual({
+      partialFailure: true,
+      mutateOperations: [
+        { campaignCriterionOperation: { remove: `customers/${CID}/campaignCriteria/8002~2356` } },
         { adGroupCriterionOperation: { remove: `customers/${CID}/adGroupCriteria/8003~2` } },
       ],
     });
@@ -1436,7 +1453,7 @@ describe('Google adapter: accounts, assets and campaigns (S5–S8)', () => {
     });
     expect(sent[0]!.url.href).toBe(`${ADS}/customers/${CID}/googleAds:searchStream`);
     expect((sent[0]!.json as { query: string }).query).toBe(
-      "SELECT campaign.id, segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign WHERE segments.date = '2026-12-14' AND campaign.id IN (8002)",
+      "SELECT campaign.id, customer.currency_code, segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign WHERE segments.date = '2026-12-14' AND campaign.id IN (8002)",
     );
     expect(rows).toEqual([
       {
@@ -1447,6 +1464,8 @@ describe('Google adapter: accounts, assets and campaigns (S5–S8)', () => {
         clicks: 412,
         spendMicros: 312_450_000,
         conversions: 8,
+        // Read so a non-INR account is refused before charging (security fixes M3).
+        currency: 'INR',
       },
     ]);
     expect(await provider.readAccountSpend(googleCtx(), CID, '2026-12-14')).toBe(512_450_000);

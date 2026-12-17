@@ -13,6 +13,7 @@ import {
   ChannelReviewStatus,
   GoogleCampaignType,
   MICROS_PER_PAISE,
+  SOCIAL_CHANNEL_LABELS,
   channelBudgetPaise,
   type SocialChannel,
 } from '@adspherio/shared';
@@ -51,6 +52,14 @@ import { pauseForFunds, walletCovers } from './social.wallet';
 export type SocialCampaignDoc = Campaign & { createdAt: Date; updatedAt: Date };
 
 const toMicros = (paise: number) => paise * MICROS_PER_PAISE;
+
+/** The tag that finds our campaign on the channel again (security fixes M7). */
+export const channelReferenceOf = (campaignId: Types.ObjectId | string) =>
+  `adsp-${campaignId.toString()}`;
+
+/** The campaign's name on the channel: ours with the reference tag. */
+export const channelNameOf = (campaign: Pick<Campaign, '_id' | 'name'>) =>
+  `${campaign.name} · ${channelReferenceOf(campaign._id)}`;
 
 export function targetingOf(campaign: Pick<Campaign, 'targeting'>): TargetingInput {
   const t = campaign.targeting;
@@ -93,7 +102,11 @@ async function resolverFor(
   );
 }
 
-/** The channel fields of a campaign as the provider wants them, and what could not be mapped. */
+/**
+ * The channel fields of a campaign as the provider wants them, and what could not be mapped.
+ * The ad text and keywords are the ones our admins approved (security fixes M6, L4); campaigns
+ * approved before that was stored use their current text (it cannot change after submit).
+ */
 export function channelPartsOf(
   campaign: SocialCampaignDoc,
   resolver: TargetResolver = PASS_THROUGH_RESOLVER,
@@ -101,11 +114,15 @@ export function channelPartsOf(
   meta?: ChannelCampaignSpec['meta'];
   google?: ChannelCampaignSpec['google'];
   unmapped: string[];
+  /** Places (included or excluded) the channel has no key for: the push is refused (M8). */
+  unmappedPlaces: string[];
 } {
   const social = campaign.social!;
+  const approved = social.approvedText;
   const targeting = targetingOf(campaign);
   if (campaign.channel === 'meta' && social.meta) {
-    const { spec, unmapped } = toMetaTargeting(
+    const text = approved?.meta ?? social.meta;
+    const { spec, unmapped, unmappedPlaces } = toMetaTargeting(
       targeting,
       {
         placements: [...social.meta.placements],
@@ -119,15 +136,17 @@ export function channelPartsOf(
       meta: {
         objective: social.meta.objective,
         targeting: spec,
-        primaryText: social.meta.primaryText,
-        headline: social.meta.headline,
-        callToAction: social.meta.callToAction,
+        primaryText: text.primaryText,
+        headline: text.headline,
+        callToAction: text.callToAction,
       },
       unmapped,
+      unmappedPlaces,
     };
   }
   const google = social.google!;
-  const { criteria, unmapped } = toGoogleCriteria(
+  const text = approved?.google ?? google;
+  const { criteria, unmapped, unmappedPlaces } = toGoogleCriteria(
     targeting,
     {
       genders: [...google.genders],
@@ -139,17 +158,31 @@ export function channelPartsOf(
     google: {
       campaignType: google.campaignType,
       criteria,
-      keywords: google.keywords.map((keyword) => ({
+      keywords: text.keywords.map((keyword) => ({
         text: keyword.text,
         matchType: keyword.matchType,
       })),
-      headlines: [...google.headlines],
-      descriptions: [...google.descriptions],
-      finalUrl: google.finalUrl ?? null,
+      headlines: [...text.headlines],
+      descriptions: [...text.descriptions],
+      finalUrl: text.finalUrl ?? null,
       genders: [...google.genders],
     },
     unmapped,
+    unmappedPlaces,
   };
+}
+
+/**
+ * Refuses a launch or update when a place the advertiser chose cannot be targeted on the channel
+ * (security fixes M8): never wider targeting than asked. The reason is shown to the advertiser.
+ */
+function assertPlacesMapped(campaign: Pick<Campaign, 'channel'>, places: string[]): void {
+  if (places.length === 0) return;
+  const label = SOCIAL_CHANNEL_LABELS[campaign.channel as SocialChannel];
+  throw new ChannelError(
+    'invalid',
+    `${label} cannot target ${[...new Set(places)].slice(0, 5).join(', ')}. Change the places of the campaign to send it.`,
+  );
 }
 
 const idsOf = (campaign: SocialCampaignDoc): ChannelCampaignIds => ({
@@ -206,7 +239,19 @@ async function markPushFailed(
   const reason = shortReason(channelError);
   await CampaignModel.updateOne(
     { _id: campaign._id },
-    { $set: { 'social.pendingPush': true, 'social.lastPushError': reason } },
+    // Only a refusal the advertiser can act on is shown to them (never codes like `auth`).
+    channelError.code === 'invalid'
+      ? {
+          $set: {
+            'social.pendingPush': true,
+            'social.lastPushError': reason,
+            'social.syncProblem': channelError.message.slice(0, 300),
+          },
+        }
+      : {
+          $set: { 'social.pendingPush': true, 'social.lastPushError': reason },
+          $unset: { 'social.syncProblem': 1 },
+        },
   );
   logger.warn(
     { campaignId: campaign._id.toString(), operation, code: channelError.code },
@@ -228,12 +273,21 @@ async function markPushed(
   operation: string,
   after: Record<string, unknown>,
   now: Date,
+  options: { keepPending?: boolean } = {},
 ): Promise<void> {
   await CampaignModel.updateOne(
     { _id: campaign._id },
     {
-      $set: { ...set, 'social.pendingPush': false, 'social.lastPushAt': now },
-      $unset: { 'social.lastPushError': 1 },
+      $set: {
+        ...set,
+        ...(options.keepPending ? {} : { 'social.pendingPush': false }),
+        'social.lastPushAt': now,
+      },
+      $unset: {
+        'social.lastPushError': 1,
+        'social.syncProblem': 1,
+        ...(operation === 'launch' ? { 'social.createAttemptedAt': 1 } : {}),
+      },
     },
   );
   await audit(ctx, {
@@ -247,6 +301,46 @@ async function markPushed(
 // ---------------------------------------------------------------------------------------------
 // Launch (S5, S6, S7)
 // ---------------------------------------------------------------------------------------------
+
+/**
+ * Creates the campaign on the channel once (security fixes M7). The create is never retried on
+ * a timeout (the channel may have made it); a launch after a failed or lost create first looks
+ * the campaign up by its reference tag: a whole one is used, a half-made one is removed.
+ */
+async function createOnce(
+  campaign: SocialCampaignDoc,
+  accountId: string,
+  spec: ChannelCampaignSpec,
+  now: Date,
+): Promise<ChannelCampaignIds> {
+  const channel = campaign.channel as SocialChannel;
+  if (campaign.social?.createAttemptedAt) {
+    const found = await callChannel(channel, 'findCampaign', (provider, call) =>
+      provider.findCampaign(call, accountId, spec.reference),
+    );
+    if (found?.complete) {
+      // The earlier answer was lost: use that campaign, in the state we want now.
+      await callChannel(channel, 'setStatus', (provider, call) =>
+        provider.setStatus(call, accountId, found.ids, spec.status),
+      );
+      return found.ids;
+    }
+    if (found)
+      await callChannel(channel, 'stopCampaign', (provider, call) =>
+        provider.stopCampaign(call, accountId, found.ids),
+      );
+  }
+  await CampaignModel.updateOne(
+    { _id: campaign._id },
+    { $set: { 'social.createAttemptedAt': now } },
+  );
+  return callChannel(
+    channel,
+    'createCampaign',
+    (provider, call) => provider.createCampaign(call, accountId, spec),
+    { retry: false },
+  );
+}
 
 /**
  * Creates the campaign on the channel: the child account (first social campaign), the creatives
@@ -290,9 +384,12 @@ export async function launchCampaign(
     }
     const channelDaily = channelDailyOf(claimed, feeBps);
     const resolver = await resolverFor(claimed, channel, account.externalId);
-    const { unmapped, ...parts } = channelPartsOf(claimed, resolver);
+    const { unmapped, unmappedPlaces, ...parts } = channelPartsOf(claimed, resolver);
+    assertPlacesMapped(claimed, unmappedPlaces);
+    const reference = channelReferenceOf(claimed._id);
     const spec: ChannelCampaignSpec = {
-      name: claimed.name,
+      name: channelNameOf(claimed),
+      reference,
       status,
       dailyBudgetMicros: toMicros(channelDaily),
       startAt: claimed.schedule.startAt ?? null,
@@ -300,9 +397,7 @@ export async function launchCampaign(
       creatives: uploaded,
       ...parts,
     };
-    const ids = await callChannel(channel, 'createCampaign', (provider, call) =>
-      provider.createCampaign(call, account.externalId, spec),
-    );
+    const ids = await createOnce(claimed, account.externalId, spec, now);
     await markPushed(
       claimed,
       {
@@ -349,6 +444,7 @@ export async function pushStatus(
   campaign: SocialCampaignDoc,
   ctx: RequestContext = SYSTEM_CONTEXT,
   now = new Date(),
+  options: { keepPending?: boolean } = {},
 ): Promise<void> {
   const channel = campaign.channel as SocialChannel;
   const want = desiredChannelState(campaign.status);
@@ -370,6 +466,7 @@ export async function pushStatus(
     'status',
     { status: campaign.status, channelStatus },
     now,
+    options,
   );
 }
 
@@ -384,10 +481,11 @@ export async function pushUpdate(
   const feeBps = campaign.social!.feeBps ?? 0;
   const channelDaily = dailyPaiseOverride ?? channelDailyOf(campaign, feeBps);
   const resolver = await resolverFor(campaign, channel, accountOf(campaign));
-  const { unmapped, ...parts } = channelPartsOf(campaign, resolver);
+  const { unmapped, unmappedPlaces, ...parts } = channelPartsOf(campaign, resolver);
+  assertPlacesMapped(campaign, unmappedPlaces);
   await callChannel(channel, 'updateCampaign', (provider, call) =>
     provider.updateCampaign(call, accountOf(campaign), idsOf(campaign), {
-      name: campaign.name,
+      name: channelNameOf(campaign),
       dailyBudgetMicros: toMicros(channelDaily),
       endAt: campaign.schedule.endAt ?? null,
       ...parts,
@@ -413,8 +511,10 @@ async function loadSocial(campaignId: Types.ObjectId | string): Promise<SocialCa
 }
 
 /**
- * Called by `moveCampaign` after a social campaign changed status. Never throws: a failed push is
- * kept for the sync. While the switches are off the change is only marked for later.
+ * Called by `moveCampaign` after a social campaign changed status (with either switch on or
+ * off). Never throws: a failed push is kept for the sync. While a switch is off, pauses and stops
+ * of a launched campaign still go to the channel at once (security fixes H2: nobody may keep
+ * spending because the feature is off); anything that would start spending waits.
  */
 export async function onCampaignMoved(
   campaignId: Types.ObjectId,
@@ -426,6 +526,12 @@ export async function onCampaignMoved(
   if (!campaign) return;
   try {
     if (!(await socialActive())) {
+      if (isLaunched(campaign.social) && desiredChannelState(to) !== 'active') {
+        await pushStatus(campaign, ctx, now, {
+          keepPending: campaign.social?.pendingPush === true,
+        });
+        return;
+      }
       await CampaignModel.updateOne(
         { _id: campaign._id },
         { $set: { 'social.pendingPush': true } },
@@ -483,7 +589,9 @@ export async function onCampaignEdited(
  */
 export async function retryPendingPushes(
   now = new Date(),
+  options: { active?: boolean } = {},
 ): Promise<{ retried: number; failed: number }> {
+  const active = options.active ?? true;
   const rows = await CampaignModel.find({ 'social.pendingPush': true })
     .select('_id')
     .limit(500)
@@ -493,8 +601,18 @@ export async function retryPendingPushes(
   for (const row of rows) {
     const campaign = await loadSocial(row._id);
     if (!campaign) continue;
+    // Switched off (H2): only pauses and stops of launched campaigns go out; the rest waits.
+    if (
+      !active &&
+      (!isLaunched(campaign.social) || desiredChannelState(campaign.status) === 'active')
+    )
+      continue;
     retried += 1;
     try {
+      if (!active) {
+        await pushStatus(campaign, SYSTEM_CONTEXT, now, { keepPending: true });
+        continue;
+      }
       if (!isLaunched(campaign.social)) {
         if (
           campaign.status === CampaignStatus.Active ||

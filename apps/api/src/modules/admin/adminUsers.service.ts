@@ -531,8 +531,10 @@ export async function suspendUser(
     })
       .select('status')
       .lean();
+    // M15 security fixes L3: Instagram, Facebook and Google campaigns follow at once.
+    const { onCampaignMoved } = await import('@/modules/social/social.push');
     for (const campaign of campaigns) {
-      await CampaignModel.updateOne(
+      const paused = await CampaignModel.updateOne(
         { _id: campaign._id, status: campaign.status },
         {
           $set: { status: CampaignStatus.PausedByAdmin },
@@ -547,6 +549,8 @@ export async function suspendUser(
           },
         },
       );
+      if (paused.modifiedCount === 1)
+        await onCampaignMoved(campaign._id, CampaignStatus.PausedByAdmin, ctx, now);
     }
     pausedCampaigns = campaigns.length;
   } else {
@@ -596,7 +600,7 @@ export async function reactivateUser(
         last?.reason === SUSPENSION_REASON ? last.note?.replace(/^was /, '') : undefined;
       if (!previous || !Object.values(CampaignStatus).includes(previous as CampaignStatus))
         continue;
-      await CampaignModel.updateOne(
+      const restored = await CampaignModel.updateOne(
         { _id: campaign._id, status: CampaignStatus.PausedByAdmin },
         {
           $set: { status: previous },
@@ -610,6 +614,11 @@ export async function reactivateUser(
           },
         },
       );
+      // M15 security fixes L3: the channel follows (a resume waits for the wallet check there).
+      if (restored.modifiedCount === 1) {
+        const { onCampaignMoved } = await import('@/modules/social/social.push');
+        await onCampaignMoved(campaign._id, previous as CampaignStatus, ctx, now);
+      }
       restoredCampaigns++;
     }
   } else {
