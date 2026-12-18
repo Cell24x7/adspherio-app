@@ -8,10 +8,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/layouts/PanelLayout';
 
 const SITE_SCRIPT =
-  '<script async src="https://cdn.adspherio.com/tag.js" data-site="YOUR_SITE_ID"></script>';
+  '<script async src="https://ads.adspherio.com/tag.js" data-site="YOUR_SITE_ID"></script>';
 const UNIT_DIV = '<div class="adspherio-unit" data-unit="YOUR_UNIT_ID"></div>';
 
-const CSP = `script-src  ... https://cdn.adspherio.com;
+const CSP = `script-src  ... https://ads.adspherio.com;
 connect-src ... https://ads.adspherio.com;
 frame-src   ... https://ads.adspherio.com;
 img-src     ... https://ads.adspherio.com https://cdn.adspherio.com;

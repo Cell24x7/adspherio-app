@@ -174,6 +174,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@adspherio/ad-tag':
+        specifier: workspace:*
+        version: link:../../packages/ad-tag
       '@react-email/ui':
         specifier: ^6.11.19
         version: 6.11.19(@babel/core@7.29.17(supports-color@11.0.0))(@opentelemetry/api@1.10.0)(@playwright/test@1.65.2)(@types/node@24.19.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

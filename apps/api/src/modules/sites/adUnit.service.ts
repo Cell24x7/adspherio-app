@@ -22,12 +22,11 @@ import {
 import { Types, trusted } from 'mongoose';
 import type { z } from 'zod';
 
-import { env } from '@/config/env';
 import { badRequest, notFound } from '@/lib/errors';
 import { newPublicId } from '@/lib/ids';
 import type { RequestContext } from '@/lib/requestContext';
 import { audit } from '@/modules/audit/audit.service';
-import { vastTagUrl } from '@/modules/serving/urls';
+import { adTagUrl, vastTagUrl } from '@/modules/serving/urls';
 import { getSettings } from '@/modules/settings/settings.service';
 
 import { AdUnitModel, type AdUnit } from './adUnit.model';
@@ -52,7 +51,7 @@ export function tagCode(
 ): AdUnitInfo['code'] {
   return {
     kind: 'web',
-    siteScript: `<script async src="${env.AD_TAG_URL}" data-site="${sitePublicId}"></script>`,
+    siteScript: `<script async src="${adTagUrl()}" data-site="${sitePublicId}"></script>`,
     unitDiv: `<div class="adspherio-unit" data-unit="${unit.publicId}"></div>`,
     testUrl: `https://${domain}/?adspherio_test=1`,
     vastUrl: isInstream(unit) ? vastTagUrl(unit.publicId) : null,

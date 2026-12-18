@@ -160,3 +160,37 @@ describe('ready when mongo is down', () => {
     await connectDb(mongo.getUri(), 1);
   });
 });
+
+describe('ad tag files (served by the ad server, no CDN upload)', () => {
+  it('serves tag.js in production with a short cache and cross-origin headers', async () => {
+    const res = await request(productionApp).get('/tag.js');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/javascript/);
+    expect(res.headers['cache-control']).toBe('public, max-age=300');
+    expect(res.headers['access-control-allow-origin']).toBe('*');
+    expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    expect(res.text.length).toBeGreaterThan(1000);
+  });
+
+  it('serves the versioned tag for a year and conv.js for 5 minutes', async () => {
+    const versioned = await request(productionApp).get('/tag.1.0.0.js');
+    expect(versioned.status).toBe(200);
+    expect(versioned.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    const conv = await request(productionApp).get('/conv.js');
+    expect(conv.status).toBe(200);
+    expect(conv.headers['cache-control']).toBe('public, max-age=300');
+  });
+
+  it('does not cache locally, and serves nothing else', async () => {
+    expect((await request(app).get('/tag.js')).headers['cache-control']).toBe('no-cache');
+    for (const path of ['/tag.9.9.9.js', '/other.js', '/tag.js.map', '/..%2Fpackage.json']) {
+      const res = await request(productionApp).get(path);
+      expect(res.status, path).toBe(404);
+    }
+  });
+
+  it('is not served by an API-only service', async () => {
+    const apiOnly = createApp({ appEnv: 'production', role: 'app', corsOrigins: [] });
+    expect((await request(apiOnly).get('/tag.js')).status).toBe(404);
+  });
+});

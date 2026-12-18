@@ -23,7 +23,6 @@ import {
 import express, { Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 
-import { env } from '@/config/env';
 import { enqueueConversion } from '@/jobs/queues';
 import { blindIndex, decryptField } from '@/lib/crypto';
 import { created, ok } from '@/lib/http';
@@ -35,6 +34,7 @@ import { authOf, authorize } from '@/middleware/auth';
 import { valid, validate } from '@/middleware/validate';
 import { AdvertiserProfileModel } from '@/modules/accounts/advertiserProfile.model';
 import { PIXEL } from '@/modules/serving/pixel';
+import { adServerUrl, convScriptUrl } from '@/modules/serving/urls';
 import { getSettings } from '@/modules/settings/settings.service';
 
 import * as goals from './conversion.service';
@@ -259,8 +259,8 @@ advertiserConversionsRouter.use(authorize({ roles: [Role.Advertiser] }));
 advertiserConversionsRouter.get('/install', (async (_req, res) => {
   const business = await getSettings('business');
   const install: ConversionInstallDto = {
-    scriptUrl: env.AD_TAG_URL.replace(/tag\.js(\?.*)?$/, 'conv.js'),
-    adServerOrigin: (env.AD_SERVER_URL ?? env.API_PUBLIC_URL).replace(/\/+$/, ''),
+    scriptUrl: convScriptUrl(),
+    adServerOrigin: adServerUrl(),
     clickWindowDays: business.conversionClickWindowDays,
   };
   ok(res, install);

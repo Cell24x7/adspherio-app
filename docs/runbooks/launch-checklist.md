@@ -46,7 +46,7 @@ Details live in the other runbooks: [deploy and rollback](deploy-and-rollback.md
 - [ ] R2 buckets `public` and `private` with the CORS rules of `infra/s3/cors.json` and the
       lifecycle rules of `infra/s3/lifecycle-tmp.json` (`tmp/` 1 day, `exports/` 2 days,
       `scheduled-reports/` 8 days)
-- [ ] Email logo uploaded (`pnpm --filter @adspherio/api brand:upload`); ad tag on the CDN
+- [ ] Email logo uploaded (`pnpm --filter @adspherio/api brand:upload`). The ad tag needs no upload: the ad server serves `/tag.js` and `/conv.js` from the API build; check `https://ads.adspherio.com/tag.js` opens
 - [ ] Atlas backups as in the backup runbook; backup compliance policy on
 - [ ] GitHub: branch protection, environments and deploy secrets (GitHub setup runbook)
 - [ ] Website: Cloudflare Pages project for `adspherio-website` (`out/`), headers and

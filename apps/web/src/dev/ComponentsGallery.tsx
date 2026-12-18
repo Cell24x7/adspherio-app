@@ -375,7 +375,7 @@ export function ComponentsGallery() {
           <CodeBlock
             label="Ad tag"
             code={
-              '<script async src="https://cdn.adspherio.com/tag.js"></script>\n<div data-adspherio-unit="AbC123xyZ"></div>'
+              '<script async src="https://ads.adspherio.com/tag.js"></script>\n<div data-adspherio-unit="AbC123xyZ"></div>'
             }
           />
         </div>

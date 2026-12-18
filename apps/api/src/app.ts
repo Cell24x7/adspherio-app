@@ -20,7 +20,7 @@ import {
 } from '@/modules/admin/bullBoard';
 import { healthRouter } from '@/modules/health/health.routes';
 import { paymentWebhookRouter } from '@/modules/payments/webhook.routes';
-import { serveLocalConv, serveLocalTag } from '@/modules/serving/localTag';
+import { serveTagFiles, TAG_FILE_PATH } from '@/modules/serving/localTag';
 import { appAdRouter } from '@/modules/serving/app.routes';
 import { adServerRouter } from '@/modules/serving/serving.routes';
 import { conversionPostbackRouter } from '@/modules/conversions/conversion.routes';
@@ -157,11 +157,8 @@ export function createApp(options: AppOptions = {}): Express {
   app.use(healthRouter);
   if (servesAds) {
     app.use(AD_SERVER_PATH, adServerRouter);
-    // The built ad tag, for local development only (the CDN serves it elsewhere).
-    if (appEnv === 'local' || appEnv === 'test') {
-      app.get('/tag.js', serveLocalTag);
-      app.get('/conv.js', serveLocalConv);
-    }
+    // The built ad tag and conversion script, shipped with the API build (no CDN upload needed).
+    app.get(TAG_FILE_PATH, serveTagFiles({ cache: appEnv !== 'local' && appEnv !== 'test' }));
   }
   if (servesApp) app.use('/api/v1', createApiRouter({ appEnv, metricsToken, allowedOrigins }));
   options.configure?.(app);
