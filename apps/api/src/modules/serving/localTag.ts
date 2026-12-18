@@ -56,7 +56,11 @@ export function serveTagFiles({ cache }: { cache: boolean }): RequestHandler {
     const versioned = /^tag\.\d/.test(name);
     res.setHeader(
       'Cache-Control',
-      !cache ? 'no-cache' : versioned ? 'public, max-age=31536000, immutable' : 'public, max-age=300',
+      !cache
+        ? 'no-cache'
+        : versioned
+          ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=300',
     );
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Access-Control-Allow-Origin', '*');

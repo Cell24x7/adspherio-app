@@ -7,7 +7,9 @@ const tagDist = new URL('../../packages/ad-tag/dist/', import.meta.url);
 const tagFile = /^(?:tag(?:\.\d+\.\d+\.\d+)?|conv)\.js$/;
 
 function copyTag(): Promise<void> {
-  const files = existsSync(tagDist) ? readdirSync(tagDist).filter((name) => tagFile.test(name)) : [];
+  const files = existsSync(tagDist)
+    ? readdirSync(tagDist).filter((name) => tagFile.test(name))
+    : [];
   if (!files.includes('tag.js') || !files.includes('conv.js')) {
     throw new Error(
       'The ad tag is not built: run `pnpm --filter @adspherio/ad-tag build` (turbo builds it first).',
