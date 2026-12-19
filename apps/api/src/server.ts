@@ -5,6 +5,8 @@ import type { Server } from 'node:http';
 
 import { createApp } from '@/app';
 import { env } from '@/config/env';
+import { MigrationLockedError } from '@/db/migrator';
+import { migrateUp } from '@/db/runMigrations';
 import { QUEUE, closeQueues, getQueue } from '@/jobs/queues';
 import { connectDb, disconnectDb } from '@/lib/db';
 import { logger } from '@/lib/logger';
@@ -55,8 +57,26 @@ async function shutdown(signal: string): Promise<void> {
   }
 }
 
+/**
+ * Brings the database up to date before serving, so a deploy needs no separate migrate step
+ * (Render's pre-deploy `migrate.js` then finds nothing to do). The migrator's lock keeps two
+ * processes from running the same migration; a failure is logged and the API still starts.
+ */
+async function migrateOnStart(): Promise<void> {
+  try {
+    await migrateUp();
+  } catch (error) {
+    if (error instanceof MigrationLockedError) {
+      logger.warn({ err: error }, 'another process is migrating; starting without waiting');
+      return;
+    }
+    logger.error({ err: error }, 'migrations on start failed; run `node dist/migrate.js`');
+  }
+}
+
 async function start(): Promise<void> {
   await connectDb();
+  if (env.API_ROLE !== 'ads') await migrateOnStart();
   registerReadinessCheck('redis', () => pingRedis());
   void checkEvictionPolicy(getRedis());
   stopQueueMetrics = startQueueMetrics(Object.values(QUEUE).map((name) => getQueue(name)));

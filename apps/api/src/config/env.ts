@@ -106,11 +106,6 @@ const baseSchema = z.object({
   RAZORPAY_WEBHOOK_SECRET: z.string().min(10).optional(),
 
   // PUB-02/PUB-04: publisher tag and ads.txt
-  /**
-   * Script URL in the tag code publishers copy. Empty = /tag.js on the ad server, which serves
-   * the tag itself (TAG-01). Set it only to serve the tag from somewhere else, such as a CDN.
-   */
-  AD_TAG_URL: z.url().optional(),
   /** Ad system domain in the ads.txt line publishers add. */
   ADS_TXT_DOMAIN: z
     .string()

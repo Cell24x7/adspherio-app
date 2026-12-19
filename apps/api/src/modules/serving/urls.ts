@@ -3,8 +3,11 @@ import { env } from '@/config/env';
 
 export const adServerUrl = () => (env.AD_SERVER_URL ?? env.API_PUBLIC_URL).replace(/\/+$/, '');
 
-/** The ad tag in the code publishers copy: AD_TAG_URL, else the ad server's own /tag.js. */
-export const adTagUrl = () => env.AD_TAG_URL ?? `${adServerUrl()}/tag.js`;
+/**
+ * The ad tag in the code publishers copy: the ad server serves it itself (TAG-01), so it needs
+ * no setting of its own. An old AD_TAG_URL left in a server's settings is ignored.
+ */
+export const adTagUrl = () => `${adServerUrl()}/tag.js`;
 
 /** The advertisers' conversion script (CNV-04), next to the ad tag. */
 export const convScriptUrl = () => adTagUrl().replace(/tag\.js(\?.*)?$/, 'conv.js');
