@@ -105,6 +105,9 @@ jobs:
       - name: Lint, typecheck, test, build
         run: pnpm turbo run lint typecheck test build
 
+      - name: Committed ad tag matches the build
+        run: git diff --exit-code -- packages/ad-tag/dist || (echo "::error::Run pnpm --filter @adspherio/ad-tag build and commit packages/ad-tag/dist" && exit 1)
+
       - name: Ad tag size (max 15 KB gzip)
         run: node scripts/check-size.mjs packages/ad-tag/dist/tag.js 15360
 

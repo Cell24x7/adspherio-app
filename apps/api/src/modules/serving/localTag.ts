@@ -19,6 +19,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const candidates = (name: string) => [
   // Built API: dist/server.js sits next to dist/tag/
   resolve(here, 'tag', name),
+  // Built API run from another folder: apps/api/dist -> packages/ad-tag/dist
+  resolve(here, '../../../packages/ad-tag/dist', name),
   // Source run (tsx) from apps/api or from the repo root
   resolve(process.cwd(), `../../packages/ad-tag/dist/${name}`),
   resolve(process.cwd(), `packages/ad-tag/dist/${name}`),

@@ -118,7 +118,7 @@ export interface PostbackSecretStatusDto {
 
 /** Where the install code points (CNV-04): set by the API from its own settings. */
 export interface ConversionInstallDto {
-  /** conv.js, next to the ad tag (`AD_TAG_URL` with conv.js). */
+  /** conv.js, next to the ad tag (the ad server's /conv.js). */
   scriptUrl: string;
   /** Ad server origin without a path; the endpoints are under /ad/v1. */
   adServerOrigin: string;

@@ -293,9 +293,7 @@ describe('goals API (CNV-01)', () => {
       .set(await bearer(advertiser));
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual({
-      scriptUrl: (
-        env.AD_TAG_URL ?? `${(env.AD_SERVER_URL ?? env.API_PUBLIC_URL).replace(/\/+$/, '')}/tag.js`
-      ).replace(/tag\.js$/, 'conv.js'),
+      scriptUrl: `${(env.AD_SERVER_URL ?? env.API_PUBLIC_URL).replace(/\/+$/, '')}/conv.js`,
       adServerOrigin: (env.AD_SERVER_URL ?? env.API_PUBLIC_URL).replace(/\/+$/, ''),
       clickWindowDays: 7,
     });

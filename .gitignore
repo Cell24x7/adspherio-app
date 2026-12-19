@@ -3,6 +3,8 @@ node_modules/
 
 # builds
 dist/
+# The built ad tag is committed: a server running from a git checkout serves it after a pull
+!packages/ad-tag/dist/
 build/
 .turbo/
 coverage/
