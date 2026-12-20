@@ -147,6 +147,12 @@ const FIELDS: Record<SettingKey, { title: string; groups: { title: string; field
           title: 'New features',
           fields: [
             {
+              key: 'emailVerificationRequired',
+              label: 'Email verification at signup',
+              kind: 'boolean',
+              hint: 'On: new advertisers and publishers must open the link we email before they fill in their profile. Off: they go straight to the profile; you still approve every account. Turn it on once emails reach the inbox.',
+            },
+            {
               key: 'nativeAdsEnabled',
               label: 'Native ads',
               kind: 'boolean',

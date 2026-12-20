@@ -5,6 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { SessionModel } from '@/modules/auth/session.model';
 import { AuditLogModel } from '@/modules/audit/auditLog.model';
 import { NotificationModel } from '@/modules/notifications/notification.model';
+import { SettingModel } from '@/modules/settings/setting.model';
+import { clearSettingsCache } from '@/modules/settings/settings.service';
 import { UserModel } from '@/modules/users/user.model';
 
 import {
@@ -39,7 +41,54 @@ beforeAll(startTestDb, 120_000);
 afterAll(stopTestDb);
 beforeEach(resetTestDb);
 
+async function requireEmailVerification(): Promise<void> {
+  await SettingModel.create({
+    _id: 'business',
+    values: { emailVerificationRequired: true },
+    version: 1,
+  });
+  clearSettingsCache();
+}
+
+describe('email verification switched off (the default)', () => {
+  beforeEach(() => clearSettingsCache());
+
+  it('signup goes straight to the profile step and sends no link', async () => {
+    const res = await request(app).post('/api/v1/auth/signup').send(signupBody);
+    expect(res.status).toBe(202);
+    const user = await UserModel.findOne({ email: 'riya@example.com' }).lean();
+    expect(user?.status).toBe(AccountStatus.PendingProfile);
+    expect(user?.emailVerifiedAt).toBeUndefined();
+    expect(await lastEmail('riya@example.com', 'verify_email')).toBeUndefined();
+  });
+
+  it('moves a publisher still waiting for the link on, but not an invited admin', async () => {
+    const publisher = await createUser({
+      role: Role.Publisher,
+      status: AccountStatus.PendingEmail,
+    });
+    const login = await loginAs(app, publisher.email);
+    const me = await request(app)
+      .get('/api/v1/me')
+      .set('Authorization', `Bearer ${login.accessToken}`);
+    expect(me.status).toBe(200);
+    expect(me.body.data.status).toBe(AccountStatus.PendingProfile);
+    expect((await UserModel.findById(publisher._id).lean())?.status).toBe(
+      AccountStatus.PendingProfile,
+    );
+
+    const admin = await createUser({ role: Role.Admin, status: AccountStatus.PendingEmail });
+    const adminLogin = await loginAs(app, admin.email);
+    const adminMe = await request(app)
+      .get('/api/v1/me')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`);
+    expect(adminMe.body.data.status).toBe(AccountStatus.PendingEmail);
+  });
+});
+
 describe('signup and email verification (AUTH-01)', () => {
+  beforeEach(requireEmailVerification);
+
   it('creates a pending account, stores the terms version and emails a link', async () => {
     const res = await request(app).post('/api/v1/auth/signup').send(signupBody);
     expect(res.status).toBe(202);

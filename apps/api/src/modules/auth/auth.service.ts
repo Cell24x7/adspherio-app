@@ -8,7 +8,7 @@ import {
   AccountStatus,
   PRIVACY_VERSION,
   TERMS_VERSION,
-  type Role,
+  Role,
   type AccessTokenResponse,
   type SignupAttribution,
   type Me,
@@ -28,6 +28,7 @@ import {
   signChallengeToken,
 } from '@/lib/tokens';
 import { audit } from '@/modules/audit/audit.service';
+import { getSettings } from '@/modules/settings/settings.service';
 import { sendEmail } from '@/modules/email/email.service';
 import { notificationTime, notify } from '@/modules/notifications/notification.service';
 import { UserModel, type User } from '@/modules/users/user.model';
@@ -143,8 +144,14 @@ function attributionToStore(input: SignupAttribution | undefined): SignupAttribu
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
+/** Whether new advertisers and publishers must confirm their email (business setting). */
+async function emailVerificationRequired(): Promise<boolean> {
+  return (await getSettings('business')).emailVerificationRequired;
+}
+
 /**
- * Creates the account (`pending_email`) and emails the verification link. If the email is already
+ * Creates the account (`pending_email`) and emails the verification link; with email verification
+ * switched off it starts at `pending_profile` and no link is sent. If the email is already
  * registered, the owner gets an "account exists" email instead and the answer is the same, so the
  * signup form cannot be used to find out who has an account.
  */
@@ -171,6 +178,7 @@ export async function signup(
   }
 
   const accepted = { at: now, ipHash: ctx.ipHash };
+  const verify = await emailVerificationRequired();
   const signupAttribution = attributionToStore(input.attribution);
   let user;
   try {
@@ -179,7 +187,7 @@ export async function signup(
       passwordHash: await hashPassword(input.password),
       passwordChangedAt: now,
       role: input.role,
-      status: AccountStatus.PendingEmail,
+      status: verify ? AccountStatus.PendingEmail : AccountStatus.PendingProfile,
       name: input.name,
       phone: input.phone,
       termsAccepted: { version: TERMS_VERSION, ...accepted },
@@ -200,7 +208,7 @@ export async function signup(
       after: { email: user.email, role: user.role, termsVersion: TERMS_VERSION },
     },
   );
-  await sendVerificationEmail(user);
+  if (verify) await sendVerificationEmail(user);
 }
 
 /** Confirms the email: `pending_email` → `pending_profile`. Returns the user's email. */
@@ -408,6 +416,19 @@ export async function login(
 export async function getMe(userId: Types.ObjectId | string): Promise<Me> {
   const user = await UserModel.findById(userId).select('+twoFactor').lean();
   if (!user) throw unauthorized();
+  // Email verification switched off: an advertiser or publisher still waiting for the link moves
+  // on to the profile step (admin invites keep waiting for their invite link).
+  if (
+    user.status === AccountStatus.PendingEmail &&
+    (user.role === Role.Advertiser || user.role === Role.Publisher) &&
+    !(await emailVerificationRequired())
+  ) {
+    await UserModel.updateOne(
+      { _id: user._id, status: AccountStatus.PendingEmail },
+      { $set: { status: AccountStatus.PendingProfile } },
+    );
+    return toMe({ ...user, status: AccountStatus.PendingProfile });
+  }
   return toMe(user);
 }
 
