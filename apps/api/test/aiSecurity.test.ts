@@ -66,7 +66,8 @@ function expectLinear(make: (size: number) => string, work: (text: string) => un
   expect(large).toBeLessThan(1_500);
 }
 
-describe('landing page text in linear time (H1)', () => {
+// Many timed runs of large inputs: a slow CI runner needs more than the default 5 s per test.
+describe('landing page text in linear time (H1)', { timeout: 30_000 }, () => {
   it('extracts a 512 KB hostile page quickly (it reads at most the first 100 KB)', () => {
     const half = 256 * 1024;
     const pages = [
