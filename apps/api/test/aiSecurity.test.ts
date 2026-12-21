@@ -47,23 +47,25 @@ const elapsed = (work: () => unknown) => {
   return performance.now() - started;
 };
 
-/** Best of three runs, so a busy CI runner does not decide the result. */
-const bestOf3 = (work: () => unknown) => Math.min(elapsed(work), elapsed(work), elapsed(work));
+/** Best of five runs, so a busy CI runner does not decide the result. */
+const bestOf5 = (work: () => unknown) =>
+  Math.min(...Array.from({ length: 5 }, () => elapsed(work)));
 
 /**
  * Linear time, judged by growth rather than by a fixed number of milliseconds (CI runners differ):
- * twice the input may take at most about twice as long (quadratic would be four times), and a
- * generous ceiling still catches a catastrophic case.
+ * four times the input may take at most eight times as long. Linear work takes about four times,
+ * quadratic sixteen, so a noisy runner cannot blur the two; a generous ceiling still catches a
+ * catastrophic case.
  */
 function expectLinear(make: (size: number) => string, work: (text: string) => unknown) {
-  const size = 256 * 1024;
+  const size = 128 * 1024;
   work(make(1_000)); // warm up
-  const small = bestOf3(() => work(make(size)));
-  const large = bestOf3(() => work(make(size * 2)));
+  const small = bestOf5(() => work(make(size)));
+  const large = bestOf5(() => work(make(size * 4)));
   expect(large, `${small.toFixed(1)} ms → ${large.toFixed(1)} ms`).toBeLessThan(
-    Math.max(3 * small, 20),
+    Math.max(8 * small, 40),
   );
-  expect(large).toBeLessThan(1_500);
+  expect(large).toBeLessThan(2_000);
 }
 
 // Many timed runs of large inputs: a slow CI runner needs more than the default 5 s per test.
