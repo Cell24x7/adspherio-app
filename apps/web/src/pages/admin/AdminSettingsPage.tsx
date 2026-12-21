@@ -25,6 +25,8 @@ import { ApiError, apiRequest } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
 import { formatDateTime } from '@/lib/format';
 
+import { EmailSendingCard } from './EmailSendingCard';
+
 type Values = Record<string, unknown>;
 type Kind =
   | 'paise'
@@ -146,6 +148,12 @@ const FIELDS: Record<SettingKey, { title: string; groups: { title: string; field
         {
           title: 'New features',
           fields: [
+            {
+              key: 'emailVerificationRequired',
+              label: 'Email verification at signup',
+              kind: 'boolean',
+              hint: 'On: new advertisers and publishers must open the link we email before they fill in their profile. Off: they go straight to the profile; you still approve every account. Keep it on while emails reach the inbox (check with the test email under Email sending).',
+            },
             {
               key: 'nativeAdsEnabled',
               label: 'Native ads',
@@ -735,6 +743,7 @@ export function AdminSettingsPage() {
         title="Platform settings"
         description="Business rules, company details and fraud rules. Changes apply within a minute."
       />
+      <EmailSendingCard />
       <Tabs defaultValue="business">
         <TabsList>
           {groups.data.map((group) => (

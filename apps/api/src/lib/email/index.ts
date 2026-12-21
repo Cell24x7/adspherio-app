@@ -2,6 +2,7 @@ import { env } from '@/config/env';
 import { EMAIL_LOGO_KEY, type Brand, COMPANY_ADDRESS_PLACEHOLDER } from '@/emails/brand';
 import { publicUrl } from '@/lib/storage';
 
+import { createMailflowProvider } from './mailflow';
 import { createResendProvider } from './resend';
 import { createSmtpProvider } from './smtp';
 import type { EmailProvider } from './types';
@@ -21,15 +22,29 @@ export function createEmailProvider(): EmailProvider {
 }
 
 let provider: EmailProvider | undefined;
+let envProvider: EmailProvider | undefined;
 
-/** The shared provider (created on first use). */
+/**
+ * The shared provider: MailFlow when the super admin saved its API key in Platform settings
+ * (checked on every email, cached 30 s), otherwise the one chosen by EMAIL_PROVIDER.
+ */
 export function getEmailProvider(): EmailProvider {
-  provider ??= createEmailProvider();
+  provider ??= {
+    name: 'auto',
+    async send(message) {
+      const { loadMailflowConfig } = await import('@/modules/email/emailSending.service');
+      const mailflow = await loadMailflowConfig();
+      if (mailflow) return createMailflowProvider(mailflow).send(message);
+      envProvider ??= createEmailProvider();
+      return envProvider.send(message);
+    },
+  };
   return provider;
 }
 
 export async function closeEmailProvider(): Promise<void> {
-  await provider?.close?.();
+  await envProvider?.close?.();
+  envProvider = undefined;
   provider = undefined;
 }
 

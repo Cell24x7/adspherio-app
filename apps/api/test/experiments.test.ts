@@ -640,13 +640,22 @@ describe.skipIf(!redisUp)('the even split in the ad server (ABT-02, D6)', () => 
     });
     await redis.del(dayKey);
 
-    // Even pacing: spent more than the allowance so far today.
+    // Even pacing: spent more than the allowance so far today. At noon IST the allowance is 60%
+    // of the day (half the day plus 10%); late in the evening it reaches 100%, so fix the clock.
     await CampaignModel.updateOne({ _id: setup.campaign._id }, { $set: { pacing: 'even' } });
     await refreshSnapshot();
-    await redis.set(dayKey, Math.round(100_00 * MICROS_PER_PAISE * 0.999));
-    expect((await serve(setup, 'pacing-person')).answer.fill).toBe(false);
-    await redis.del(dayKey);
-    expect((await serve(setup, 'pacing-person')).answer.fill).toBe(true);
+    const IST_MS = 5.5 * 3_600_000;
+    const istMidnight = Math.floor((Date.now() + IST_MS) / 86_400_000) * 86_400_000 - IST_MS;
+    vi.useFakeTimers({ toFake: ['Date'], now: istMidnight + 12 * 3_600_000 });
+    try {
+      const noonKey = counterKeys.day(setup.campaign._id.toString(), new Date());
+      await redis.set(noonKey, Math.round(100_00 * MICROS_PER_PAISE * 0.7));
+      expect((await serve(setup, 'pacing-person')).answer.fill).toBe(false);
+      await redis.del(noonKey);
+      expect((await serve(setup, 'pacing-person')).answer.fill).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
 
     // Targeting: mobile only, and the visitor is on a desktop.
     await CampaignModel.updateOne(

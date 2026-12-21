@@ -134,6 +134,12 @@ export const businessSettingsSchema = z
      */
     socialAdsEnabled: z.boolean().default(false),
     /**
+     * New advertisers and publishers must open the link we email before they fill in their
+     * profile (the default). Off: they go straight to the profile step; admins still approve
+     * every account, and the email shows as not verified.
+     */
+    emailVerificationRequired: z.boolean().default(true),
+    /**
      * Adspherio's service fee on Instagram, Facebook and Google spend (plan 17 S9), charged from
      * the wallet with the spend: 1,500 = 15%. A campaign keeps the fee it was launched with.
      */

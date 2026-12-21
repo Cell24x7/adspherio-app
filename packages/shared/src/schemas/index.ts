@@ -24,3 +24,4 @@ export * from './app';
 export * from './sdk';
 export * from './ai';
 export * from './social';
+export * from './emailSending';
