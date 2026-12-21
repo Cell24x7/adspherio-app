@@ -1,5 +1,6 @@
 import {
   anonymiseUserRequestSchema,
+  emailSendingRequestSchema,
   Role,
   addAdminNoteRequestSchema,
   adminUserListQuerySchema,
@@ -20,6 +21,12 @@ import { authOf, authorize } from '@/middleware/auth';
 import { valid, validate } from '@/middleware/validate';
 import { listAuditLogs } from '@/modules/audit/auditLog.service';
 import { downloadUrl, listInvoices } from '@/modules/billing/billing.service';
+import {
+  getEmailSending,
+  removeEmailSending,
+  saveEmailSending,
+  sendEmailSendingTest,
+} from '@/modules/email/emailSending.service';
 import { adjustWallet } from '@/modules/wallet/wallet.service';
 
 import * as users from './adminUsers.service';
@@ -185,6 +192,38 @@ adminRouter.post(
   handler(async (req, res, next) => {
     await users.enableAdmin(valid(req, idParams).params.id, requestContext(req));
     done()(req, res, next);
+  }),
+);
+
+// --- Email sending through MailFlow (read: admins; change and test: super admin only) ---
+adminRouter.get(
+  '/email-sending',
+  handler(async (_req, res) => {
+    ok(res, await getEmailSending());
+  }),
+);
+adminRouter.put(
+  '/email-sending',
+  superAdmin,
+  validate({ body: emailSendingRequestSchema }),
+  handler(async (req, res) => {
+    const { body } = valid(req, { body: emailSendingRequestSchema });
+    ok(res, await saveEmailSending(body, requestContext(req)));
+  }),
+);
+adminRouter.delete(
+  '/email-sending',
+  superAdmin,
+  handler(async (req, res, next) => {
+    await removeEmailSending(requestContext(req));
+    done()(req, res, next);
+  }),
+);
+adminRouter.post(
+  '/email-sending/test',
+  superAdmin,
+  handler(async (req, res) => {
+    ok(res, await sendEmailSendingTest(requestContext(req)));
   }),
 );
 

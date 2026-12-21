@@ -41,17 +41,17 @@ beforeAll(startTestDb, 120_000);
 afterAll(stopTestDb);
 beforeEach(resetTestDb);
 
-async function requireEmailVerification(): Promise<void> {
+async function setEmailVerification(required: boolean): Promise<void> {
   await SettingModel.create({
     _id: 'business',
-    values: { emailVerificationRequired: true },
+    values: { emailVerificationRequired: required },
     version: 1,
   });
   clearSettingsCache();
 }
 
-describe('email verification switched off (the default)', () => {
-  beforeEach(() => clearSettingsCache());
+describe('email verification switched off', () => {
+  beforeEach(() => setEmailVerification(false));
 
   it('signup goes straight to the profile step and sends no link', async () => {
     const res = await request(app).post('/api/v1/auth/signup').send(signupBody);
@@ -87,7 +87,7 @@ describe('email verification switched off (the default)', () => {
 });
 
 describe('signup and email verification (AUTH-01)', () => {
-  beforeEach(requireEmailVerification);
+  beforeEach(() => clearSettingsCache()); // on by default
 
   it('creates a pending account, stores the terms version and emails a link', async () => {
     const res = await request(app).post('/api/v1/auth/signup').send(signupBody);

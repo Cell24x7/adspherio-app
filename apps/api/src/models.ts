@@ -23,6 +23,7 @@ import { ConversionHitModel } from '@/modules/conversions/conversionHit.model';
 import { ContactMessageModel } from '@/modules/contact/contactMessage.model';
 import { PublisherEarningModel } from '@/modules/earnings/publisherEarning.model';
 import { EmailLogModel } from '@/modules/email/emailLog.model';
+import { EmailSendingModel } from '@/modules/email/emailSending.model';
 import { ExperimentModel } from '@/modules/experiments/experiment.model';
 import { EventModel } from '@/modules/events/event.model';
 import { SpendBatchModel } from '@/modules/events/spendBatch.model';
@@ -110,6 +111,7 @@ export const ALL_MODELS: readonly Model<never>[] = [
   PayoutBatchModel,
   NotificationModel,
   EmailLogModel,
+  EmailSendingModel,
   AuditLogModel,
   AdminNoteModel,
   BlocklistModel,
