@@ -16,6 +16,7 @@ import {
   Landmark,
   Megaphone,
   ReceiptText,
+  Rocket,
   SlidersHorizontal,
   Wallet as WalletIcon,
   Menu,
@@ -53,6 +54,7 @@ import { useAppsVisible } from '@/lib/apps';
 import { cn } from '@/lib/utils';
 
 import { Footer } from './Footer';
+import { HouseAccountBanner } from './HouseAccountBanner';
 import { NotificationBell } from './NotificationBell';
 
 interface NavItem {
@@ -63,6 +65,8 @@ interface NavItem {
   end?: boolean;
   /** Publisher apps (plan 15 P15): shown only while apps are on, or the publisher has apps. */
   apps?: boolean;
+  /** Only for the super admin. */
+  superAdmin?: boolean;
 }
 
 /** Sidebar menu by role (UI-03). Later milestones add campaigns, wallet, sites and so on. */
@@ -94,6 +98,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { to: '/admin/sites', label: 'Websites and apps', icon: Globe },
     { to: '/admin/ads', label: 'Ad review', icon: ShieldCheck },
     { to: '/admin/campaigns', label: 'Campaigns', icon: Target },
+    { to: '/admin/house-ads', label: 'House ads', icon: Rocket, superAdmin: true },
     { to: '/admin/categories', label: 'Categories', icon: Tags },
     { to: '/admin/fraud', label: 'Fraud', icon: ShieldAlert },
     { to: '/admin/ai', label: 'AI assistant', icon: Sparkles },
@@ -125,6 +130,7 @@ function Sidebar({ me, onNavigate }: { me: Me; onNavigate?: () => void }) {
       <nav className="flex-1 space-y-1 px-3 py-2" aria-label="Main">
         {NAV[me.role]
           .filter((item) => !item.apps || appsVisible)
+          .filter((item) => !item.superAdmin || me.isSuperAdmin)
           .map((item) => (
             <NavLink
               key={item.to}
@@ -282,6 +288,7 @@ export function PanelLayout() {
           <NotificationBell />
           <ProfileMenu me={me} />
         </header>
+        {me.houseAccount ? <HouseAccountBanner /> : null}
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
           <Outlet />
         </main>

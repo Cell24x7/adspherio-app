@@ -35,6 +35,12 @@ const sessionSchema = new Schema(
     expiresAt: { type: Date, required: true },
     revokedAt: { type: Date },
     revokedReason: { type: String, enum: SESSION_REVOKE_REASONS },
+    /**
+     * House ads: the super admin who opened this house-account session, and the family of their
+     * own login, which "Back to Super Admin" continues without a new password and 2FA step.
+     */
+    actingAdminId: { type: Schema.Types.ObjectId, ref: 'User' },
+    returnFamilyId: { type: String },
   },
   { collection: 'sessions', timestamps: { createdAt: true, updatedAt: false } },
 );

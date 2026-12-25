@@ -28,7 +28,7 @@ import { Types, trusted } from 'mongoose';
 
 import { enqueueMedia } from '@/jobs/queues';
 import { badRequest, conflict, notFound } from '@/lib/errors';
-import type { RequestContext } from '@/lib/requestContext';
+import { SYSTEM_CONTEXT, type RequestContext } from '@/lib/requestContext';
 import { queueAiReviews } from '@/modules/ai/reviewQueue';
 import { audit } from '@/modules/audit/audit.service';
 import { CampaignModel } from '@/modules/campaigns/campaign.model';
@@ -410,7 +410,13 @@ const hasApproval = (status: AdStatus) =>
   status === AdStatus.Approved || status === AdStatus.Paused;
 
 async function adReviewNeeded(advertiserId: string | Types.ObjectId, count = 1): Promise<void> {
-  const advertiser = await UserModel.findById(advertiserId).select('name').lean();
+  const advertiser = await UserModel.findById(advertiserId).select('name isHouse').lean();
+  if (advertiser?.isHouse) {
+    // House ads need no review (house ads): approved at once, no admin alert.
+    const { approveHouseAds } = await import('@/modules/house/house.service');
+    await approveHouseAds(advertiserId, SYSTEM_CONTEXT);
+    return;
+  }
   await notifyAdmins('admin.ad_review_needed', {
     count,
     advertiser: advertiser?.name ?? 'An advertiser',

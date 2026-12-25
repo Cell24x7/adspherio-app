@@ -25,3 +25,4 @@ export * from './sdk';
 export * from './ai';
 export * from './social';
 export * from './emailSending';
+export * from './houseAds';

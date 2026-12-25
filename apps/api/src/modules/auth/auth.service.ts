@@ -308,6 +308,8 @@ async function createSessionRow(
     deviceLabel?: string;
     ipHash?: string;
     location?: string;
+    actingAdminId?: Types.ObjectId;
+    returnFamilyId?: string;
   },
   now: Date,
 ): Promise<SessionTokens> {
@@ -322,6 +324,8 @@ async function createSessionRow(
     ...(input.deviceLabel ? { deviceLabel: input.deviceLabel } : {}),
     ...(input.ipHash ? { ipHash: input.ipHash } : {}),
     ...(input.location ? { location: input.location } : {}),
+    ...(input.actingAdminId ? { actingAdminId: input.actingAdminId } : {}),
+    ...(input.returnFamilyId ? { returnFamilyId: input.returnFamilyId } : {}),
     lastUsedAt: now,
     expiresAt: refreshExpiresAt,
   });
@@ -335,6 +339,95 @@ async function createSessionRow(
     refreshToken,
     refreshExpiresAt,
   };
+}
+
+/**
+ * House ads: a session on the house account for the super admin, linked to the family of their
+ * own login so they can come back without logging in again. Their own session stays valid.
+ */
+export async function startHouseSession(
+  houseId: Types.ObjectId,
+  admin: { userId: string; sessionId: string },
+  ctx: RequestContext,
+  now = new Date(),
+): Promise<SessionTokens> {
+  const adminSession = await SessionModel.findOne({
+    _id: admin.sessionId,
+    userId: admin.userId,
+    revokedAt: null,
+    expiresAt: trusted({ $gt: now }),
+  })
+    .select('familyId')
+    .lean();
+  if (!adminSession) throw unauthorized('Your session has ended. Please log in again');
+  return createSessionRow(
+    {
+      userId: houseId,
+      role: Role.Advertiser,
+      familyId: randomUUID(),
+      familyStartedAt: now,
+      userAgent: ctx.userAgent,
+      deviceLabel: deviceLabel(ctx.userAgent),
+      ipHash: ctx.ipHash,
+      actingAdminId: new Types.ObjectId(admin.userId),
+      returnFamilyId: adminSession.familyId,
+    },
+    now,
+  );
+}
+
+/**
+ * "Back to Super Admin": ends the house session and continues the admin's own login (same
+ * family, so their 2FA step still counts). Refused if that login has ended meanwhile.
+ */
+export async function returnToAdmin(
+  sessionId: string,
+  ctx: RequestContext,
+  now = new Date(),
+): Promise<SessionTokens> {
+  const house = Types.ObjectId.isValid(sessionId)
+    ? await SessionModel.findById(sessionId).select('familyId actingAdminId returnFamilyId').lean()
+    : null;
+  if (!house?.returnFamilyId || !house.actingAdminId)
+    throw badRequest('This session did not come from the Super Admin panel');
+  await revokeFamily(house.familyId, 'logout', now);
+
+  const admin = await UserModel.findById(house.actingAdminId)
+    .select('role isSuperAdmin status')
+    .lean();
+  const live = await SessionModel.findOne({
+    familyId: house.returnFamilyId,
+    userId: house.actingAdminId,
+    revokedAt: null,
+    expiresAt: trusted({ $gt: now }),
+  })
+    .sort({ createdAt: -1 })
+    .lean();
+  if (!admin?.isSuperAdmin || admin.status !== AccountStatus.Active || !live)
+    throw unauthorized('Your Super Admin session has ended. Please log in again');
+  const rotated = await SessionModel.updateOne(
+    { _id: live._id, revokedAt: null },
+    { $set: { revokedAt: now, revokedReason: 'rotated' } },
+  );
+  if (!rotated.modifiedCount)
+    throw unauthorized('Your Super Admin session has ended. Please log in again');
+  await audit(
+    { ...ctx, actorId: house.actingAdminId.toString(), actorRole: Role.Admin, isSuperAdmin: true },
+    { action: 'house.session_end', targetType: 'user', targetId: house.actingAdminId },
+  );
+  return createSessionRow(
+    {
+      userId: house.actingAdminId,
+      role: admin.role,
+      familyId: live.familyId,
+      familyStartedAt: live.familyStartedAt,
+      ...(live.userAgent ? { userAgent: live.userAgent } : {}),
+      ...(live.deviceLabel ? { deviceLabel: live.deviceLabel } : {}),
+      ipHash: ctx.ipHash,
+      ...(live.location ? { location: live.location } : {}),
+    },
+    now,
+  );
 }
 
 export type LoginResult =
@@ -358,7 +451,8 @@ export async function login(
   );
 
   const user = await UserModel.findOne({ email: input.email }).select('+passwordHash +twoFactor');
-  if (!user) {
+  // The house account is opened only from the super admin's panel, never with a password.
+  if (!user || user.isHouse) {
     await verifyPassword(await dummyPasswordHash(), input.password);
     throw unauthorized(GENERIC_LOGIN_ERROR);
   }
@@ -488,6 +582,8 @@ export async function refresh(
       ...(session.deviceLabel ? { deviceLabel: session.deviceLabel } : {}),
       ipHash: ctx.ipHash,
       ...(session.location ? { location: session.location } : {}),
+      ...(session.actingAdminId ? { actingAdminId: session.actingAdminId } : {}),
+      ...(session.returnFamilyId ? { returnFamilyId: session.returnFamilyId } : {}),
     },
     now,
   );
@@ -553,8 +649,8 @@ export async function revokeAllSessions(
 /** Emails a reset link if the account exists. Same answer either way. */
 export async function forgotPassword(email: string, ctx: RequestContext): Promise<void> {
   await limitLinkEmails(email, ctx);
-  const user = await UserModel.findOne({ email }).select('name email').lean();
-  if (!user) return;
+  const user = await UserModel.findOne({ email }).select('name email isHouse').lean();
+  if (!user || user.isHouse) return;
   const token = await createLinkToken(user._id, 'password_reset');
   await sendEmail({
     template: 'password_reset',

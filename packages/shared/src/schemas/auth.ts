@@ -93,6 +93,8 @@ export const meSchema = z.object({
   role: RoleSchema,
   status: AccountStatusSchema,
   isSuperAdmin: z.boolean(),
+  /** The built-in house advertiser, opened by the super admin (house ads). */
+  houseAccount: z.boolean().optional(),
   emailVerified: z.boolean(),
   pendingEmail: z.string().nullable(),
   twoFactorEnabled: z.boolean(),

@@ -106,6 +106,18 @@ export const changePassword: RequestHandler = async (req, res) => {
   ok(res, sendTokens(res, tokens));
 };
 
+/** House ads: the super admin opens the house account (its tokens replace theirs here). */
+export const openHouseAds: RequestHandler = async (req, res) => {
+  const { openHouseAds: open } = await import('@/modules/house/house.service');
+  ok(res, sendTokens(res, await open(authOf(req), requestContext(req))));
+};
+
+/** House ads: back from the house account to the super admin's own login. */
+export const backToAdmin: RequestHandler = async (req, res) => {
+  const tokens = await authService.returnToAdmin(authOf(req).sessionId, requestContext(req));
+  ok(res, sendTokens(res, tokens));
+};
+
 export const confirmEmail: RequestHandler = async (req, res) => {
   const { body } = valid(req, schemas.confirmEmailChangeSchemas);
   ok(res, await confirmEmailChange(body.token, requestContext(req)));

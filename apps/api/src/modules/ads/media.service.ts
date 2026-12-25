@@ -167,12 +167,19 @@ async function markFailed(
 async function afterReady(adId: string, target: 'live' | 'pending', now: Date): Promise<void> {
   const ad = await AdModel.findById(adId).lean();
   if (!ad) return;
-  const advertiser = await UserModel.findById(ad.advertiserId).select('name').lean();
-  const notifyReview = () =>
-    notifyAdmins('admin.ad_review_needed', {
+  const advertiser = await UserModel.findById(ad.advertiserId).select('name isHouse').lean();
+  const notifyReview = async () => {
+    if (advertiser?.isHouse) {
+      // House ads need no review (house ads): approved at once.
+      const { approveHouseAds } = await import('@/modules/house/house.service');
+      await approveHouseAds(ad.advertiserId, SYSTEM_CONTEXT, now);
+      return;
+    }
+    await notifyAdmins('admin.ad_review_needed', {
       count: 1,
       advertiser: advertiser?.name ?? 'An advertiser',
     });
+  };
 
   if (target === 'pending') {
     await notifyReview();

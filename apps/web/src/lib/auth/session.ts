@@ -43,6 +43,16 @@ export function signIn(token: AccessTokenResponse, me?: Me): void {
   setStatus('authenticated');
 }
 
+/**
+ * House ads: the super admin moves to the house account or back. Every cached query belonged to
+ * the other account, so the cache is emptied before the new token is used.
+ */
+export function switchSession(token: AccessTokenResponse): void {
+  queryClient.clear();
+  tokenStore.set(token);
+  setStatus('authenticated');
+}
+
 /** Session ended (logout, or the refresh failed): forget every cached query. */
 tokenStore.onLogout(() => {
   queryClient.clear();
