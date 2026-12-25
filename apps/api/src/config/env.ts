@@ -23,6 +23,12 @@ const baseSchema = z.object({
    * webhooks) or `ads` (only the ad server /ad/v1). Lets the ad server scale on its own later.
    */
   API_ROLE: z.enum(['all', 'app', 'ads']).default('all'),
+  /**
+   * Also run the background worker (queued emails, spend batch, schedules) inside this API
+   * process. Unset = on when API_ROLE is `all`, so a server that only runs `pnpm start` still
+   * sends emails. Running a separate `start:worker` as well is safe (BullMQ locks each job).
+   */
+  RUN_WORKERS_IN_API: booleanString.optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   API_PUBLIC_URL: z.url(),
   /** Public origin of the ad server (`ads.` domain, SRV-01). Empty = API_PUBLIC_URL. */

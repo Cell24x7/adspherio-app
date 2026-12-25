@@ -11,3 +11,11 @@ allowBuilds:
 # SEC-08: exceljs pins an unzipper with a Zip Slip bug (GHSA-2756-j7rr-9464); 0.12.4 fixes it.
 overrides:
   unzipper: ^0.12.4
+
+# domutils 3.2.2 (via @react-email/render > html-to-text > htmlparser2): both advisories are in
+# getFeed(), which only RSS/Atom feed parsing calls; html-to-text never parses feeds. The fix is
+# domutils 4 (ESM, domhandler 6), which htmlparser2 8/10 do not support. Drop when they update.
+auditConfig:
+  ignoreGhsas:
+    - GHSA-42h4-gpjh-8xhf
+    - GHSA-67qx-9g9r-35qr
