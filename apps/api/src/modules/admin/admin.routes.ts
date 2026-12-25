@@ -11,6 +11,7 @@ import {
   objectIdSchema,
   rejectUserRequestSchema,
   suspendUserRequestSchema,
+  houseAdsCreditRequestSchema,
 } from '@adspherio/shared';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
@@ -27,6 +28,8 @@ import {
   saveEmailSending,
   sendEmailSendingTest,
 } from '@/modules/email/emailSending.service';
+import { openHouseAds } from '@/modules/auth/auth.controller';
+import { addHouseCredit, getHouseAdsInfo } from '@/modules/house/house.service';
 import { adjustWallet } from '@/modules/wallet/wallet.service';
 
 import * as users from './adminUsers.service';
@@ -224,6 +227,34 @@ adminRouter.post(
   superAdmin,
   handler(async (req, res) => {
     ok(res, await sendEmailSendingTest(requestContext(req)));
+  }),
+);
+
+// --- House ads: the super admin's own campaigns, run from the built-in house account ---
+const houseCreditSchemas = { body: houseAdsCreditRequestSchema };
+adminRouter.get(
+  '/house-ads',
+  superAdmin,
+  handler(async (_req, res) => {
+    ok(res, await getHouseAdsInfo());
+  }),
+);
+adminRouter.post('/house-ads/open', superAdmin, openHouseAds);
+adminRouter.post(
+  '/house-ads/credit',
+  superAdmin,
+  validate(houseCreditSchemas),
+  handler(async (req, res) => {
+    const { body } = valid(req, houseCreditSchemas);
+    const key = req.get('Idempotency-Key');
+    ok(
+      res,
+      await addHouseCredit(
+        body,
+        requestContext(req),
+        key && /^[\w-]{8,64}$/.test(key) ? key : undefined,
+      ),
+    );
   }),
 );
 

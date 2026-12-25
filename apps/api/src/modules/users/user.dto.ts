@@ -18,6 +18,7 @@ export function toMe(user: UserRow): Me {
     role: user.role,
     status: user.status,
     isSuperAdmin: user.isSuperAdmin === true,
+    ...(user.isHouse ? { houseAccount: true } : {}),
     emailVerified: Boolean(user.emailVerifiedAt),
     pendingEmail: user.pendingEmail ?? null,
     twoFactorEnabled,

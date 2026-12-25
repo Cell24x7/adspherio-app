@@ -510,6 +510,11 @@ export const routes: RouteObject[] = [
                         ...title('Invoices'),
                       },
                       {
+                        path: 'house-ads',
+                        ...page(() => import('./pages/admin/HouseAdsPage'), 'HouseAdsPage'),
+                        ...title('House ads'),
+                      },
+                      {
                         path: 'settings',
                         ...page(
                           () => import('./pages/admin/AdminSettingsPage'),

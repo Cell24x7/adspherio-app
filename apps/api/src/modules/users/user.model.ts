@@ -57,6 +57,11 @@ const userSchema = new Schema(
     role: { type: String, enum: Object.values(Role), required: true },
     /** Only for admins: the first admin, who can invite and disable other admins (AUTH-06). */
     isSuperAdmin: { type: Boolean, default: undefined },
+    /**
+     * The built-in house advertiser (house ads): the super admin runs Adspherio's own campaigns
+     * from it. Nobody can log in to it with a password.
+     */
+    isHouse: { type: Boolean, default: undefined },
     status: {
       type: String,
       enum: Object.values(AccountStatus),
@@ -121,6 +126,9 @@ userSchema.index(
   { isSuperAdmin: 1 },
   { unique: true, partialFilterExpression: { isSuperAdmin: true } },
 );
+
+// At most one house account.
+userSchema.index({ isHouse: 1 }, { unique: true, partialFilterExpression: { isHouse: true } });
 
 export type User = InferSchemaType<typeof userSchema> & { _id: Types.ObjectId };
 // Serving snapshot rebuilds on every write (SRV-03).

@@ -51,7 +51,7 @@ export async function notify<T extends NotificationType>(
     const built = (
       definition.build as (input: NotificationData<T>) => ReturnType<typeof definition.build>
     )(data);
-    const user = await UserModel.findById(userId).select('email name emailOptOuts').lean();
+    const user = await UserModel.findById(userId).select('email name emailOptOuts isHouse').lean();
     if (!user) return;
 
     if (!options.emailOnly) {
@@ -68,8 +68,11 @@ export async function notify<T extends NotificationType>(
       });
     }
 
+    // The house account has no mailbox (house ads): its notifications stay in the app.
     const emailOn =
-      !options.inAppOnly && (definition.emailRequired || !user.emailOptOuts?.includes(type));
+      !options.inAppOnly &&
+      !user.isHouse &&
+      (definition.emailRequired || !user.emailOptOuts?.includes(type));
     if (!emailOn) return;
     await sendEmail({
       template: 'notification',

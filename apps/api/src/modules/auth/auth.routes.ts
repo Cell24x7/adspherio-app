@@ -28,6 +28,7 @@ export function createAuthRouter(allowedOrigins: ReadonlySet<string>): Router {
   router.post('/refresh', csrf, controller.refresh);
   router.post('/logout', csrf, controller.logout);
   router.post('/logout-all', loggedIn, controller.logoutAll);
+  router.post('/back-to-admin', loggedIn, controller.backToAdmin);
   router.post(
     '/forgot-password',
     validate(schemas.forgotPasswordSchemas),
