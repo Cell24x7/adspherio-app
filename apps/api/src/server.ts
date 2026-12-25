@@ -3,15 +3,27 @@ import './instrument';
 
 import type { Server } from 'node:http';
 
+import type { Worker } from 'bullmq';
+
 import { createApp } from '@/app';
 import { env } from '@/config/env';
 import { MigrationLockedError } from '@/db/migrator';
 import { migrateUp } from '@/db/runMigrations';
+import { processors } from '@/jobs/processors';
 import { QUEUE, closeQueues, getQueue } from '@/jobs/queues';
+import { registerSchedules } from '@/jobs/scheduler';
+import { closeWorkers, startWorkers } from '@/jobs/workers';
 import { connectDb, disconnectDb } from '@/lib/db';
+import { closeEmailProvider } from '@/lib/email';
 import { logger } from '@/lib/logger';
 import { startQueueMetrics } from '@/lib/metrics';
-import { checkEvictionPolicy, closeRedis, getRedis, pingRedis } from '@/lib/redis';
+import {
+  checkEvictionPolicy,
+  closeRedis,
+  getBullConnection,
+  getRedis,
+  pingRedis,
+} from '@/lib/redis';
 import { flushSentry, setSentryService } from '@/lib/sentry';
 import { registerReadinessCheck } from '@/modules/health/health.service';
 import { closeServingSubscriber, subscribeServingChanges } from '@/modules/serving/changes';
@@ -22,6 +34,7 @@ setSentryService('api');
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 let stopQueueMetrics: (() => void) | undefined;
 let server: Server | undefined;
+let workers: Worker[] = [];
 let shuttingDown = false;
 
 async function shutdown(signal: string): Promise<void> {
@@ -44,9 +57,11 @@ async function shutdown(signal: string): Promise<void> {
       logger.info('http server closed');
     }
     stopQueueMetrics?.();
+    await closeWorkers(workers);
     await closeServingSubscriber();
     await closeQueues();
     await closeRedis();
+    await closeEmailProvider();
     await disconnectDb();
     await flushSentry();
     logger.info('shutdown complete');
@@ -74,6 +89,20 @@ async function migrateOnStart(): Promise<void> {
   }
 }
 
+/**
+ * Runs the background jobs (queued emails, spend batch, schedules) in this process, so a server
+ * that only starts the API still sends emails. A failure is logged and the API still starts.
+ */
+async function startWorkersInApi(): Promise<void> {
+  try {
+    workers = startWorkers({ connection: getBullConnection(), definitions: processors });
+    await registerSchedules();
+    logger.info({ queues: processors.map((p) => p.queue) }, 'workers started inside the api');
+  } catch (error) {
+    logger.error({ err: error }, 'workers inside the api failed to start');
+  }
+}
+
 async function start(): Promise<void> {
   await connectDb();
   if (env.API_ROLE !== 'ads') await migrateOnStart();
@@ -87,6 +116,7 @@ async function start(): Promise<void> {
       logger.error({ err: error }, 'serving snapshot failed'),
     );
   }
+  if (env.RUN_WORKERS_IN_API ?? env.API_ROLE === 'all') await startWorkersInApi();
   const app = createApp();
   server = app.listen(env.PORT, () => {
     logger.info(

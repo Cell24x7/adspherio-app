@@ -11,6 +11,8 @@
 | Database    | Atlas staging cluster       | Atlas production cluster (M10+) | MongoDB Atlas, AWS Mumbai         |
 | Redis       | Render Key Value (staging)  | Render Key Value (production)   | Render, same region as the API    |
 
+With `API_ROLE=all` (the default) the API process also runs the background jobs, so a server that only runs the API still sends emails and bills spend (`RUN_WORKERS_IN_API=false` turns this off). A separate worker can run as well; BullMQ gives each job to one worker.
+
 API and worker are the **same Docker image** (`apps/api/Dockerfile`) with different commands:
 
 | Service            | Command                                                                                  |
