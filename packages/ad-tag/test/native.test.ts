@@ -70,7 +70,16 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', undefined);
   vi.stubGlobal(
     'fetch',
-    vi.fn(() => Promise.resolve(new Response(JSON.stringify(answers.shift() ?? { fill: false })))),
+    vi.fn((url: string) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify(
+            // Auto ads (plan 19) are tested in auto.test.ts: no auto spaces here.
+            url.includes('/ad/v1/auto') ? { slots: [] } : (answers.shift() ?? { fill: false }),
+          ),
+        ),
+      ),
+    ),
   );
   vi.stubGlobal('navigator', {
     ...navigator,

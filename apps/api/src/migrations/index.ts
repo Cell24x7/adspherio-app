@@ -15,6 +15,7 @@ import { interests } from './20261213-001-interests';
 import { nativeCssRecheck } from './20261213-002-native-css-recheck';
 import { apps } from './20261214-001-apps';
 import { socialAds } from './20261215-001-social-ads';
+import { autoAds } from './20261226-001-auto-ads';
 
 export const MIGRATIONS: readonly Migration[] = [
   seedCategories,
@@ -28,4 +29,5 @@ export const MIGRATIONS: readonly Migration[] = [
   nativeCssRecheck,
   apps,
   socialAds,
+  autoAds,
 ];

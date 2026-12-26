@@ -71,6 +71,13 @@ const siteSchema = new Schema(
   {
     publisherId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     publicId: { type: String, required: true, match: /^[A-Za-z0-9_-]{8,24}$/ },
+    /**
+     * Auto ads (plan 19): `disabled` switches the site script's own ad spaces off; `setupAt` is
+     * when the default spaces were made (so removing them all does not bring them back).
+     */
+    autoAds: {
+      type: new Schema({ disabled: { type: Boolean }, setupAt: { type: Date } }, { _id: false }),
+    },
     /** Missing on sites saved before M13 = `web` (migration 20261214-001 sets it). */
     kind: { type: String, enum: Object.values(SiteKind), required: true, default: SiteKind.Web },
     domain: {

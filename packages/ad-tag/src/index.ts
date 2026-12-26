@@ -1,11 +1,14 @@
 /**
  * Adspherio publisher ad tag (TAG-01..07). One script per page:
  *   <script async src="https://cdn.adspherio.com/tag.js" data-site="SITE_ID"></script>
+ * With auto ads (plan 19) that is all: the script places the site's ad spaces itself (auto.ts).
+ * Units placed by hand still work:
  *   <div class="adspherio-unit" data-unit="UNIT_ID"></div>
  * It finds the units (and new ones added later), asks the ad server for an ad when a unit comes
  * near the screen, shows it and reports events. Everything runs inside try/catch: the tag never
  * breaks the page. No dependencies; under 15 KB gzipped (CI checks).
  */
+import { startAuto } from './auto';
 import { showNative } from './native';
 import { showBanner, showNoFill, showVideo, type Answer } from './render';
 import { flushOnHide, setEventsEndpoint } from './track';
@@ -181,6 +184,8 @@ export const boot = safe((): void => {
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
   else run();
+  // Auto ads (plan 19): the spaces the super admin set for this site.
+  startAuto(origin, siteId);
 });
 
 boot();

@@ -20,6 +20,7 @@ import { created, ok } from '@/lib/http';
 import { requestContext } from '@/lib/requestContext';
 import { authOf, authorize } from '@/middleware/auth';
 import { valid, validate } from '@/middleware/validate';
+import { addAdminAutoAdsRoutes, addPublisherAutoAdsRoutes } from '@/modules/autoAds/autoAds.routes';
 import { addSitePlacementRoutes } from '@/modules/placements/placement.routes';
 
 import * as admin from './adminSites.service';
@@ -130,6 +131,8 @@ publisherSitesRouter.post(
     );
   }),
 );
+// The ad spaces the site script places by itself (plan 19), read only.
+addPublisherAutoAdsRoutes(publisherSitesRouter);
 
 /** /api/v1/publisher/units/:unitId */
 export const publisherUnitsRouter: Router = Router();
@@ -240,3 +243,5 @@ adminSitesRouter.put(
 );
 // The fixed shares on a site (plan 18).
 addSitePlacementRoutes(adminSitesRouter);
+// Auto ads (plan 19): which spaces the site script places.
+addAdminAutoAdsRoutes(adminSitesRouter);

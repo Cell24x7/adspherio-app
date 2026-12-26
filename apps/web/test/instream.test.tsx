@@ -296,7 +296,7 @@ describe('publisher: in-stream video unit (VST-01, VST-02)', () => {
     });
     const user = userEvent.setup();
     renderAt('/publisher/sites/s1');
-    await user.click(await screen.findByRole('tab', { name: 'Ad units' }));
+    await user.click(await screen.findByRole('tab', { name: 'Ads' }));
     expect(await screen.findByText('Video in the player (in-stream) · mid-roll')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Get VAST tag' })).toBeTruthy();
   });

@@ -65,6 +65,7 @@ import { APP_PLACEMENT_LABELS, appKeys } from '@/lib/apps';
 import { cn } from '@/lib/utils';
 
 import { AdUnitFormDialog, UnitCodeDialog } from './AdUnitDialogs';
+import { AutoAdsPanel } from './AutoAdsPanel';
 
 /** PUB-01..05: one website. */
 export function SitePage() {
@@ -92,7 +93,7 @@ export function SitePage() {
         <TabsList className="h-auto flex-wrap justify-start">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="verify">Verification and ads.txt</TabsTrigger>
-          <TabsTrigger value="units">Ad units</TabsTrigger>
+          <TabsTrigger value="units">Ads</TabsTrigger>
           <TabsTrigger value="safety">Brand safety</TabsTrigger>
         </TabsList>
         <TabsContent value="overview">
@@ -102,8 +103,10 @@ export function SitePage() {
           <Verification site={data} />
           <AdsTxt site={data} />
         </TabsContent>
-        <TabsContent value="units">
-          <AdUnits site={data} />
+        <TabsContent value="units" className="space-y-4">
+          {/* Auto ads (plan 19): one line, placed once; units made by hand before still work. */}
+          <AutoAdsPanel site={data} />
+          <AdUnits site={data} manualOnly />
         </TabsContent>
         <TabsContent value="safety">
           <BrandSafety site={data} />
@@ -225,7 +228,7 @@ function Overview({ site }: { site: SiteInfo }) {
           <p className="text-muted-foreground">
             {site.lastImpressionAt
               ? `Last ad view: ${formatDateTime(site.lastImpressionAt)}`
-              : 'Add the code from the Ad units tab. It shows here after the first ad view.'}
+              : 'Add the site script from the Ads tab. It shows here after the first ad view.'}
           </p>
           <p className="text-muted-foreground">
             {site.adUnitCount} ad unit{site.adUnitCount === 1 ? '' : 's'}
@@ -653,7 +656,12 @@ function AdsTxt({ site }: { site: SiteInfo }) {
   );
 }
 
-export function AdUnits({ site }: { site: SiteInfo }) {
+/**
+ * The ad units of a site. Apps create theirs here. Websites get their spaces from auto ads
+ * (plan 19): with `manualOnly` this lists only units made by hand before, if any, and offers no
+ * new ones.
+ */
+export function AdUnits({ site, manualOnly = false }: { site: SiteInfo; manualOnly?: boolean }) {
   const client = useQueryClient();
   const noun = siteNoun(site);
   const isApp = site.kind === 'app';
@@ -722,16 +730,19 @@ export function AdUnits({ site }: { site: SiteInfo }) {
         ),
     },
   ];
-  const allowed = canAddUnits(site);
+  const allowed = canAddUnits(site) && !manualOnly;
+  if (manualOnly && !archived && units.data?.length === 0) return null;
   return (
     <Card>
       <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0">
         <div className="space-y-1.5">
-          <CardTitle>Ad units</CardTitle>
+          <CardTitle>{manualOnly ? 'Ad units you placed yourself' : 'Ad units'}</CardTitle>
           <CardDescription>
-            {allowed
-              ? `Each unit is one ad space${isApp ? ' in your app' : ''}. Paused units show nothing; archived units are gone for good.`
-              : `You can create ad units once you have verified this ${noun}.`}
+            {manualOnly
+              ? 'These still work. New ad spaces come from the site script, so there is nothing new to add.'
+              : allowed
+                ? `Each unit is one ad space${isApp ? ' in your app' : ''}. Paused units show nothing; archived units are gone for good.`
+                : `You can create ad units once you have verified this ${noun}.`}
           </CardDescription>
         </div>
         <div className="flex items-center gap-3">
@@ -741,9 +752,11 @@ export function AdUnits({ site }: { site: SiteInfo }) {
               Show archived
             </Label>
           </div>
-          <Button disabled={!allowed} onClick={() => setEditing('new')}>
-            <Plus /> New ad unit
-          </Button>
+          {manualOnly ? null : (
+            <Button disabled={!allowed} onClick={() => setEditing('new')}>
+              <Plus /> New ad unit
+            </Button>
+          )}
         </div>
       </CardHeader>
       <CardContent>

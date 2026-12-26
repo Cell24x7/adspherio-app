@@ -51,6 +51,7 @@ import {
   useCategories,
 } from '@/lib/sites';
 
+import { AutoAdsCard } from './AutoAdsCard';
 import { SitePlacementsCard } from './PlacementEditor';
 
 interface AdminSiteItem extends SiteInfo {
@@ -669,6 +670,7 @@ export function AdminSiteDetailPage() {
             />
           </CardContent>
         </Card>
+        {store ? null : <AutoAdsCard siteId={site.id} />}
         <SitePlacementsCard siteId={site.id} />
       </div>
 

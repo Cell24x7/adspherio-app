@@ -21,6 +21,9 @@ function mockFetch(): void {
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init: RequestInit) => {
+      // Auto ads (plan 19) are tested in auto.test.ts: no auto spaces here.
+      if (url.includes('/ad/v1/auto'))
+        return Promise.resolve(new Response(JSON.stringify({ slots: [] })));
       requests.push({
         url,
         body: JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Record<
@@ -94,7 +97,7 @@ describe('ad tag', () => {
     const info = unit.querySelector<HTMLAnchorElement>('a[title="About this ad"]')!;
     expect(info.href).toBe('https://adspherio.com/about-ads');
     expect((window as unknown as { adspherio: { version: string } }).adspherio.version).toBe(
-      '1.0.0',
+      '1.1.0',
     );
   });
 

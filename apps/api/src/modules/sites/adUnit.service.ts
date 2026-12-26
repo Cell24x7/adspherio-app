@@ -357,8 +357,10 @@ export async function listUnits(
   includeArchived = false,
 ): Promise<AdUnitInfo[]> {
   const site = await ownSite(publisherId, siteId);
+  // Auto spaces (plan 19) are the super admin's: the publisher sees them on the auto ads card.
   const units = await AdUnitModel.find({
     siteId: site._id,
+    auto: trusted({ $exists: false }),
     ...(includeArchived ? {} : { status: trusted({ $ne: AdUnitStatus.Archived }) }),
   })
     .sort({ createdAt: -1 })
@@ -427,6 +429,7 @@ async function ownUnit(publisherId: string, unitId: string) {
   const unit = await AdUnitModel.findOne({
     _id: unitId,
     publisherId: new Types.ObjectId(publisherId),
+    auto: trusted({ $exists: false }),
   }).lean<AdUnit & { createdAt: Date }>();
   if (!unit) throw notFound('Ad unit not found');
   const site = await ownSite(publisherId, unit.siteId.toString());

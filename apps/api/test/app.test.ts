@@ -173,7 +173,7 @@ describe('ad tag files (served by the ad server, no CDN upload)', () => {
   });
 
   it('serves the versioned tag for a year and conv.js for 5 minutes', async () => {
-    const versioned = await request(productionApp).get('/tag.1.0.0.js');
+    const versioned = await request(productionApp).get('/tag.1.1.0.js');
     expect(versioned.status).toBe(200);
     expect(versioned.headers['cache-control']).toBe('public, max-age=31536000, immutable');
     const conv = await request(productionApp).get('/conv.js');

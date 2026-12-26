@@ -21,6 +21,7 @@ import {
   sanitiseNativeCss,
   type AdFormat,
   type AppPlatform,
+  type AutoAdPosition,
   type BusinessSettings,
   type DayPart,
   type FraudSettings,
@@ -98,6 +99,23 @@ export interface SnapSite {
    * Empty for almost every site; then serving draws no extra random number.
    */
   shares: SnapShare[];
+  /**
+   * Auto ads (plan 19): the spaces the site script places by itself, oldest first. Empty for apps
+   * and for websites whose auto ads the super admin turned off.
+   */
+  autoSlots: SnapAutoSlot[];
+}
+
+/** One auto ad space (plan 19), as `GET /ad/v1/auto` sends it to the site script. */
+export interface SnapAutoSlot {
+  /** The unit's public id. */
+  u: string;
+  /** The position. */
+  p: AutoAdPosition;
+  /** `in_content`: after this paragraph. */
+  n?: number;
+  /** `before_selector` / `after_selector`: the CSS selector. */
+  sel?: string;
 }
 
 /** One campaign's fixed share of a site, or of one unit of it (plan 18). */
@@ -292,6 +310,22 @@ const SELF_TRAFFIC_DAYS = 30;
 const interestList = (list: readonly string[] | null | undefined): InterestSlug[] =>
   (list ?? []).filter(isInterestSlug);
 
+/** An auto space as the site script gets it (plan 19): only what the position needs. */
+function autoSlotOf(
+  publicId: string,
+  auto: { position: string; paragraph?: number | null; selector?: string | null },
+): SnapAutoSlot {
+  const position = auto.position as AutoAdPosition;
+  return {
+    u: publicId,
+    p: position,
+    ...(position === 'in_content' ? { n: auto.paragraph ?? 2 } : {}),
+    ...((position === 'before_selector' || position === 'after_selector') && auto.selector
+      ? { sel: auto.selector }
+      : {}),
+  };
+}
+
 type StoredFile = { url?: string | null; mime: string; bytes: number } | null | undefined;
 
 /**
@@ -441,7 +475,9 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
   const units = await AdUnitModel.find({
     siteId: trusted({ $in: sites.map((site) => site._id) }),
     status: 'active',
-  }).lean();
+  })
+    .sort({ _id: 1 })
+    .lean();
   const [ads, experiments, placementRules] = await Promise.all([
     AdModel.find({
       campaignId: trusted({ $in: campaigns.map((campaign) => campaign._id) }),
@@ -467,6 +503,7 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
 
   const siteMap = new Map<string, SnapSite>();
   const siteById = new Map<string, SnapSite>();
+  const autoOff = new Set<string>();
   for (const site of sites) {
     const isApp = site.kind === SiteKind.App && Boolean(site.app);
     const snap: SnapSite = {
@@ -487,7 +524,9 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
       categoryInterests: interestsOfCategories([site.primaryCategory, site.secondaryCategory]),
       app: isApp && site.app ? snapApp(site.app, site._id.toString()) : null,
       shares: [],
+      autoSlots: [],
     };
+    if (isApp || site.autoAds?.disabled) autoOff.add(snap.id);
     siteMap.set(site.publicId, snap);
     siteById.set(snap.id, snap);
   }
@@ -539,6 +578,8 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
     };
     unitMap.set(unit.publicId, snapUnit);
     unitById.set(snapUnit.id, snapUnit);
+    if (site && unit.auto && unit.format === 'banner' && !autoOff.has(site.id))
+      site.autoSlots.push(autoSlotOf(unit.publicId, unit.auto));
   }
 
   const adsByCampaign = new Map<string, SnapAd[]>();

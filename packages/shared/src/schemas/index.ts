@@ -27,3 +27,4 @@ export * from './social';
 export * from './emailSending';
 export * from './houseAds';
 export * from './placement';
+export * from './autoAds';

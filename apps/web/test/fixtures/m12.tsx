@@ -255,6 +255,15 @@ export function stubApi(
       // Placement rules (plan 18): none, unless a test answers these itself.
       const sitePlacements = /^\/admin\/sites\/([^/]+)\/placements$/.exec(call.path);
       if (sitePlacements) return json({ siteId: sitePlacements[1], shares: [], freePercent: 100 });
+      // Auto ads (plan 19): no spaces, unless a test answers these itself.
+      const autoAds = /^\/(?:admin|publisher)\/sites\/([^/]+)\/auto-ads$/.exec(call.path);
+      if (autoAds && call.method === 'GET')
+        return json({
+          siteId: autoAds[1],
+          enabled: true,
+          slots: [],
+          siteScript: `<script async src="https://ads.adspherio.com/tag.js" data-site="SITE${autoAds[1] ?? ''}"></script>`,
+        });
       const campaignPlacement = /^\/admin\/campaigns\/([^/]+)\/placement$/.exec(call.path);
       if (campaignPlacement && call.method === 'GET')
         return json({

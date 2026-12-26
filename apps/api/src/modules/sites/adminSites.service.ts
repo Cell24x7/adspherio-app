@@ -12,9 +12,11 @@ import {
 import { Types, trusted, type QueryFilter } from 'mongoose';
 
 import { badRequest, notFound } from '@/lib/errors';
+import { logger } from '@/lib/logger';
 import type { RequestContext } from '@/lib/requestContext';
 import { PublisherProfileModel } from '@/modules/accounts/publisherProfile.model';
 import { audit } from '@/modules/audit/audit.service';
+import { ensureDefaultAutoSlots } from '@/modules/autoAds/autoAds.service';
 import { CategoryModel } from '@/modules/categories/category.model';
 import { notify } from '@/modules/notifications/notification.service';
 import { UserModel } from '@/modules/users/user.model';
@@ -178,6 +180,9 @@ export async function approveSite(
     before: { status: site.status },
     after: { status: SiteStatus.Approved },
   });
+  await ensureDefaultAutoSlots(site._id).catch((error: unknown) =>
+    logger.warn({ err: error }, 'auto ad spaces not made'),
+  );
   await notify(site.publisherId, 'publishing.site_approved', ids(site));
 }
 

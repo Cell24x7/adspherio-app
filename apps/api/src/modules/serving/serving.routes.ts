@@ -3,6 +3,7 @@
  * - POST /ad/v1/request: choose an ad (SRV-01)
  * - POST /ad/v1/events: tag events (TRK-01), answered 204 at once
  * - GET  /ad/v1/click: signed click redirect (SRV-06)
+ * - GET  /ad/v1/auto?s=: the spaces the site script places by itself (auto ads, plan 19)
  * - GET  /ad/v1/house/:size.svg: house and test creatives (SRV-07)
  * - GET  /ad/v1/vast, /ad/v1/vt, /ad/v1/test-ad/…: in-stream video (VST-01, vast.routes.ts)
  * CORS is `*` without credentials (app.ts), except `/vast` (Origin echoed with credentials, V15).
@@ -94,6 +95,30 @@ adServerRouter.post('/request', (async (req: Request, res: Response) => {
     // The tag must never break the page: answer "no ad".
     logger.error({ err: error }, 'ad request failed');
     res.json(NO_AD);
+  }
+}) as RequestHandler);
+
+const autoQuerySchema = z.object({ s: z.string().regex(/^[A-Za-z0-9_-]{8,24}$/) });
+
+/**
+ * Auto ads (plan 19): the ad spaces the super admin set for a website. Empty for unknown sites,
+ * apps and websites with auto ads off. Cached a minute, so a change shows within about a minute.
+ */
+adServerRouter.get('/auto', (async (req: Request, res: Response) => {
+  const parsed = autoQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(400).json({ slots: [] });
+    return;
+  }
+  try {
+    const site = (await getSnapshot()).sites.get(parsed.data.s);
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.json({ slots: site?.autoSlots ?? [] });
+  } catch (error) {
+    logger.error({ err: error }, 'auto ads request failed');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ slots: [] });
   }
 }) as RequestHandler);
 

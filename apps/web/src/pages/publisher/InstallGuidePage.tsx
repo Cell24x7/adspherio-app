@@ -9,7 +9,6 @@ import { PageHeader } from '@/layouts/PanelLayout';
 
 const SITE_SCRIPT =
   '<script async src="https://ads.adspherio.com/tag.js" data-site="YOUR_SITE_ID"></script>';
-const UNIT_DIV = '<div class="adspherio-unit" data-unit="YOUR_UNIT_ID"></div>';
 
 const CSP = `script-src  ... https://ads.adspherio.com;
 connect-src ... https://ads.adspherio.com;
@@ -17,9 +16,7 @@ frame-src   ... https://ads.adspherio.com;
 img-src     ... https://ads.adspherio.com https://cdn.adspherio.com;
 media-src   ... https://cdn.adspherio.com;`;
 
-const SPA = `// After your app adds a unit to the page (React, Vue, Angular, Next.js…)
-window.adspherio = window.adspherio || [];
-window.adspherio.push({ unit: 'YOUR_UNIT_ID' });`;
+const OPT_OUT = '<meta name="adspherio-auto" content="off">';
 
 function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
   return (
@@ -38,11 +35,11 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 const PROBLEMS: { q: string; a: ReactNode }[] = [
   {
     q: 'The ad space is empty',
-    a: 'Ads only show once your website is approved and the unit is active. There may also be no ad for this visitor right now; the unit then follows its “when there is no ad” setting. Open the test link (?adspherio_test=1) to check the code itself.',
+    a: 'Real ads only show once your website is approved. There may also be no ad for this visitor right now; the space then closes up. Open the test link (?adspherio_test=1) to check the code itself.',
   },
   {
     q: '“Tag not detected yet” on the website page',
-    a: 'We have not counted a real ad view yet. Check the site script is on every page with ad units, that the page is on the approved domain (www. and the bare domain both count), and that a caching plugin is not serving an old copy of the page.',
+    a: 'We have not counted a real ad view yet. Check the site script is on every page, that the page is on the approved domain (www. and the bare domain both count), and that a caching plugin is not serving an old copy of the page.',
   },
   {
     q: 'Ads show on my test site but not on the real one',
@@ -57,8 +54,12 @@ const PROBLEMS: { q: string; a: ReactNode }[] = [
     a: 'Visitors with ad blockers do not see ads. This is normal and nothing on your side needs to change.',
   },
   {
-    q: 'The layout jumps when the ad loads',
-    a: 'Give the unit’s container a fixed height that matches the ad size (for example min-height: 250px for 300×250), or choose “Keep the space empty” for when there is no ad.',
+    q: 'I do not want ads on one page',
+    a: (
+      <>
+        Add <code>{OPT_OUT}</code> inside the <code>&lt;head&gt;</code> of that page.
+      </>
+    ),
   },
 ];
 
@@ -68,32 +69,32 @@ export function InstallGuidePage() {
     <>
       <PageHeader
         title="Install guide"
-        description="Add the ad code to your website. It takes about five minutes."
+        description="Add one line to your website, once. It takes about five minutes."
       />
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
           <Card>
             <CardHeader>
-              <CardTitle>The two parts of the code</CardTitle>
+              <CardTitle>One line of code</CardTitle>
               <CardDescription>
-                Copy the real code (with your IDs) from{' '}
+                Copy your real site script (with your ID) from{' '}
                 <Link to="/publisher/sites" className="text-brand-blue underline">
                   Websites
                 </Link>{' '}
-                → your website → Ad units → Get code.
+                → your website → Ads.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               <p className="text-sm">
-                <strong>Site script:</strong> once per page, inside <code>&lt;head&gt;</code>. It
-                loads in the background and never slows your page.
+                <strong>Site script:</strong> once, inside the <code>&lt;head&gt;</code> of every
+                page. It loads in the background and never slows your page.
               </p>
               <CodeBlock label="Site script" code={SITE_SCRIPT} />
               <p className="text-sm">
-                <strong>Ad unit:</strong> where the ad should show. Use one per ad space; the same
-                unit can be on many pages.
+                <strong>That is all.</strong> The script places the ads itself: inside your
+                articles, at the end of the content and in a slim bar at the bottom of the screen.
+                Adspherio chooses and improves the spaces; you never paste code per ad.
               </p>
-              <CodeBlock label="Ad unit" code={UNIT_DIV} />
             </CardContent>
           </Card>
           <Tabs defaultValue="html" className="space-y-3">
@@ -112,12 +113,7 @@ export function InstallGuidePage() {
                         If your pages share a header file or template, add it there once.
                       </p>
                     </Step>
-                    <Step n={2} title="Paste the ad unit where the ad should show">
-                      <p className="text-muted-foreground">
-                        For example in your sidebar, or between paragraphs of an article.
-                      </p>
-                    </Step>
-                    <Step n={3} title="Publish, then open the test link">
+                    <Step n={2} title="Publish, then open the test link">
                       <p className="text-muted-foreground">
                         Add <code>?adspherio_test=1</code> to your page address. You will see a test
                         ad, which is not counted or paid.
@@ -139,20 +135,13 @@ export function InstallGuidePage() {
                         Customize.
                       </p>
                     </Step>
-                    <Step n={2} title="Add the ad unit">
-                      <p className="text-muted-foreground">
-                        In a sidebar: Appearance → Widgets → add a <strong>Custom HTML</strong>{' '}
-                        block and paste the ad unit. Inside a post: add a{' '}
-                        <strong>Custom HTML</strong> block in the editor where the ad should show.
-                      </p>
-                    </Step>
-                    <Step n={3} title="Clear your cache">
+                    <Step n={2} title="Clear your cache">
                       <p className="text-muted-foreground">
                         If you use a caching plugin (WP Rocket, W3 Total Cache, LiteSpeed…), clear
                         its cache. Do not let it “delay” or “combine” our script.
                       </p>
                     </Step>
-                    <Step n={4} title="Open the test link">
+                    <Step n={3} title="Open the test link">
                       <p className="text-muted-foreground">
                         Visit any page with <code>?adspherio_test=1</code> at the end.
                       </p>
@@ -165,18 +154,13 @@ export function InstallGuidePage() {
               <Card>
                 <CardContent className="space-y-3 pt-6 text-sm">
                   <p>
-                    Put the site script once in your main HTML file (for example{' '}
-                    <code>index.html</code>). The tag watches the page and fills ad units your app
-                    adds later, including after route changes.
+                    Put the site script once in your main HTML file or root layout (for example{' '}
+                    <code>index.html</code>, or the <code>&lt;head&gt;</code> of a Next.js layout).
+                    The script places the ads after the page has loaded, and again after route
+                    changes.
                   </p>
-                  <p>
-                    Render the ad unit div as normal markup in your component. If you create units
-                    in a way the tag cannot see, tell it directly:
-                  </p>
-                  <CodeBlock label="JavaScript" code={SPA} />
                   <p className="text-muted-foreground">
-                    Keep the div in the page while it is on screen; removing and re-adding it counts
-                    as a new ad view.
+                    To keep ads off one page, add <code>{OPT_OUT}</code> to it.
                   </p>
                 </CardContent>
               </Card>

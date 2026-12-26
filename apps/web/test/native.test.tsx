@@ -8,7 +8,7 @@ import {
   type AdNativeInfo,
   type AdUnitInfo,
 } from '@adspherio/shared';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -381,8 +381,7 @@ describe('publisher: native ad unit (NAT-02)', () => {
     });
     const user = userEvent.setup();
     renderAt('/publisher/sites/s1');
-    await user.click(await screen.findByRole('tab', { name: 'Ad units' }));
-    const table = await screen.findByRole('table');
-    expect(await within(table).findByText('Native · In the feed · 2 ads')).toBeTruthy();
+    await user.click(await screen.findByRole('tab', { name: 'Ads' }));
+    expect(await screen.findByText('Native · In the feed · 2 ads')).toBeTruthy();
   });
 });

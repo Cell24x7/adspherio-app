@@ -1,5 +1,6 @@
 import {
   APP_RULES,
+  AUTO_AD_POSITIONS,
   AdFormat,
   AdUnitStatus,
   INSTREAM_RULES,
@@ -98,6 +99,20 @@ const adUnitSchema = new Schema(
             min: APP_RULES.interstitialMinIntervalSeconds,
             max: APP_RULES.interstitialMaxIntervalSeconds,
           },
+        },
+        { _id: false },
+      ),
+    },
+    /**
+     * Auto ads (plan 19): a space the site script places by itself; publishers never paste its
+     * code. Missing on units the publisher made and placed.
+     */
+    auto: {
+      type: new Schema(
+        {
+          position: { type: String, enum: AUTO_AD_POSITIONS, required: true },
+          paragraph: { type: Number, min: 1, max: 50 },
+          selector: { type: String, maxlength: 200 },
         },
         { _id: false },
       ),

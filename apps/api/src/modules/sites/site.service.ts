@@ -26,6 +26,7 @@ import type { RequestContext } from '@/lib/requestContext';
 import { SafeFetchError, safeFetch, type SafeResponse } from '@/lib/safeFetch';
 import { PublisherProfileModel } from '@/modules/accounts/publisherProfile.model';
 import { audit } from '@/modules/audit/audit.service';
+import { ensureDefaultAutoSlots } from '@/modules/autoAds/autoAds.service';
 import { CategoryModel } from '@/modules/categories/category.model';
 import { notify, notifyAdmins } from '@/modules/notifications/notification.service';
 
@@ -505,6 +506,10 @@ export async function verifySite(
       logger.warn({ err: error }, 'ads.txt check failed'),
     );
     if (firstTime) {
+      // Auto ads (plan 19): the site script starts placing ads; the super admin can change them.
+      await ensureDefaultAutoSlots(site._id).catch((error: unknown) =>
+        logger.warn({ err: error }, 'auto ad spaces not made'),
+      );
       await notifyAdmins('admin.site_review_needed', notifyIds(site));
       await notify(site.publisherId, 'publishing.site_verified', notifyIds(site));
     }
