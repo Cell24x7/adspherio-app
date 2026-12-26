@@ -39,6 +39,7 @@ import { PaymentOrderModel } from '@/modules/payments/paymentOrder.model';
 import { WebhookEventModel } from '@/modules/payments/webhookEvent.model';
 import { PayoutModel } from '@/modules/payouts/payout.model';
 import { PayoutBatchModel } from '@/modules/payouts/payoutBatch.model';
+import { CampaignPlacementModel } from '@/modules/placements/placement.model';
 import { RefundModel } from '@/modules/refunds/refund.model';
 import { SettingModel } from '@/modules/settings/setting.model';
 import { SettingHistoryModel } from '@/modules/settings/settingHistory.model';
@@ -86,6 +87,7 @@ export const ALL_MODELS: readonly Model<never>[] = [
   AdUnitModel,
   CampaignModel,
   AdModel,
+  CampaignPlacementModel,
   ExperimentModel,
   GeoCountryModel,
   GeoStateModel,

@@ -5,7 +5,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { env } from '@/config/env';
 import { closeRedis, getRedis } from '@/lib/redis';
-import { counterKeys } from '@/modules/serving/counters';
+import { CampaignPlacementModel } from '@/modules/placements/placement.model';
+import { countSiteImpression, counterKeys, siteImpressionCounts } from '@/modules/serving/counters';
+import { decide } from '@/modules/serving/decide';
 import {
   budgetBlock,
   domainMatches,
@@ -419,6 +421,102 @@ describe.skipIf(!redisUp)('POST /ad/v1/request (SRV-01)', () => {
     await ask(base);
     await ask(base);
     expect((await ask(base)).body.reason).toBe('ip_rate_limit');
+  });
+});
+
+describe.skipIf(!redisUp)('placement rules with the live counters (plan 18)', () => {
+  let requests = 0;
+  const serve = (
+    setup: { site: { publicId: string }; unit: { publicId: string } },
+    random: () => number = Math.random,
+  ) =>
+    decide(
+      { s: setup.site.publicId, u: setup.unit.publicId, url: PAGE_URL },
+      {
+        ip: `49.36.${(Math.floor(requests / 250) % 250).toString()}.${((requests++ % 250) + 1).toString()}`,
+        userAgent: DESKTOP_UA,
+      },
+      new Date(),
+      random,
+    );
+  const campaignOf = (res: Awaited<ReturnType<typeof decide>>) => {
+    if (!res.fill || !res.token) return null;
+    const check = verifyAdToken(res.token, 60_000);
+    return check.ok ? check.payload.c : null;
+  };
+
+  it('counts impressions per campaign and site for two days', async () => {
+    const now = new Date();
+    await countSiteImpression('c1', 's1', now);
+    await countSiteImpression('c1', 's1', now);
+    await countSiteImpression('c1', 's2', now);
+    expect(await siteImpressionCounts(['c1', 'c2'], 's1', now)).toEqual(
+      new Map([
+        ['c1', 2],
+        ['c2', 0],
+      ]),
+    );
+    const ttl = await getRedis().ttl(counterKeys.siteImpressions('s1', now));
+    expect(ttl).toBeGreaterThan(86_400);
+    expect(ttl).toBeLessThanOrEqual(2 * 86_400);
+  });
+
+  it('serves by the site rule, stops at the daily cap and gives a fixed share first', async () => {
+    const pub = await createPublisherSite();
+    const { campaign: high } = await createLiveCampaign({ bidPaise: 5_000 });
+    const { campaign: low } = await createLiveCampaign({ bidPaise: 1_000 });
+    const highId = high._id.toString();
+    const lowId = low._id.toString();
+    await refreshSnapshot();
+    expect(campaignOf(await serve(pub))).toBe(highId);
+
+    // Site rule: the high bid may not show here.
+    await CampaignPlacementModel.create({
+      campaignId: high._id,
+      sites: { mode: 'except', siteIds: [pub.site._id] },
+    });
+    await refreshSnapshot();
+    expect(campaignOf(await serve(pub))).toBe(lowId);
+
+    // Daily cap: 3 a day here, 3 counted today.
+    await CampaignPlacementModel.updateOne(
+      { campaignId: high._id },
+      {
+        $set: {
+          sites: { mode: 'all', siteIds: [] },
+          caps: [{ siteId: pub.site._id, dailyImpressions: 3 }],
+        },
+      },
+    );
+    await refreshSnapshot();
+    expect(campaignOf(await serve(pub))).toBe(highId);
+    await getRedis().hset(
+      counterKeys.siteImpressions(pub.site._id.toString(), new Date()),
+      highId,
+      3,
+    );
+    expect(campaignOf(await serve(pub))).toBe(lowId);
+    await CampaignPlacementModel.deleteOne({ campaignId: high._id });
+
+    // Fixed share: the low bid first on about 40% of the requests.
+    await CampaignPlacementModel.create({
+      campaignId: low._id,
+      shares: [{ siteId: pub.site._id, unitId: null, percent: 40 }],
+    });
+    await refreshSnapshot();
+    // Seeded (mulberry32), so the share is checked on the same numbers every run.
+    let state = 42;
+    const random = () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+    };
+    let lowFirst = 0;
+    for (let i = 0; i < 200; i += 1)
+      if (campaignOf(await serve(pub, random)) === lowId) lowFirst += 1;
+    expect(lowFirst).toBeGreaterThan(55);
+    expect(lowFirst).toBeLessThan(105);
   });
 });
 

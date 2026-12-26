@@ -146,6 +146,40 @@ export function campaignBlock(
   return null;
 }
 
+/**
+ * The super admin's site rule (plan 18): `only` the listed sites, or all `except` them. It only
+ * narrows the advertiser's own placement (checked with brand safety); it never widens it.
+ */
+export function siteRuleAllows(campaign: SnapCampaign, site: SnapSite): boolean {
+  const rules = campaign.rules;
+  if (!rules || rules.mode === 'all') return true;
+  return rules.mode === 'only' ? rules.siteIds.has(site.id) : !rules.siteIds.has(site.id);
+}
+
+/** The campaign's daily impression cap on this site (plan 18), or null when it has none. */
+export const siteDailyCap = (campaign: SnapCampaign, site: SnapSite): number | null =>
+  campaign.rules?.caps.get(site.id) ?? null;
+
+/**
+ * The campaign that takes this request first by a fixed share (plan 18), or null for the
+ * auction. `draw` is 0–100: the unit's own shares are laid out first, then the site-wide ones.
+ */
+export function shareWinner(
+  shares: readonly { campaignId: string; unitId: string | null; percent: number }[],
+  unitId: string,
+  draw: number,
+): string | null {
+  let upTo = 0;
+  for (const pass of [unitId, null]) {
+    for (const share of shares) {
+      if (share.unitId !== pass) continue;
+      upTo += share.percent;
+      if (draw < upTo) return share.campaignId;
+    }
+  }
+  return null;
+}
+
 export type BudgetRule = 'daily_budget' | 'total_budget' | 'wallet' | 'pacing';
 
 /** Budgets, wallet and the even-pacing allowance (G6). Null = may serve. */

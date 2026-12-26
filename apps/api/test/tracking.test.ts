@@ -218,6 +218,23 @@ describe.skipIf(!redisUp)('charges (TRK-02, G10)', () => {
     expect(costs.sort()).toEqual([400 * MICROS_PER_PAISE, 600 * MICROS_PER_PAISE]);
   });
 
+  it('counts each valid impression once per campaign and site for the daily caps (plan 18)', async () => {
+    const { token, campaign, site } = await setUp();
+    const key = counterKeys.siteImpressions(site._id.toString(), new Date());
+    const field = campaign._id.toString();
+    const t = token();
+    await processEvents(job([{ token: t, type: 'rendered' }]), getRedis());
+    await processEvents(job([{ token: t, type: 'rendered' }]), getRedis());
+    expect(await getRedis().hget(key, field)).toBe('1');
+    // Invalid traffic is not counted.
+    await processEvents(
+      job([{ token: token(), type: 'rendered' }], { userAgent: 'Googlebot/2.1' }),
+      getRedis(),
+    );
+    expect(await getRedis().hget(key, field)).toBe('1');
+    expect(await getRedis().ttl(key)).toBeLessThanOrEqual(2 * 86_400);
+  });
+
   it('house and test tokens are never stored or billed; forged tokens are dropped', async () => {
     const { token } = await setUp();
     const result = await processEvents(

@@ -252,6 +252,24 @@ export function stubApi(
       if (call.path === '/advertiser/campaigns/limits') return json(options.limits ?? limits());
       if (call.path === '/public/config') return json(options.publicConfig ?? publicConfig());
       if (call.path === '/advertiser/conversions/goals') return json([]);
+      // Placement rules (plan 18): none, unless a test answers these itself.
+      const sitePlacements = /^\/admin\/sites\/([^/]+)\/placements$/.exec(call.path);
+      if (sitePlacements) return json({ siteId: sitePlacements[1], shares: [], freePercent: 100 });
+      const campaignPlacement = /^\/admin\/campaigns\/([^/]+)\/placement$/.exec(call.path);
+      if (campaignPlacement && call.method === 'GET')
+        return json({
+          campaignId: campaignPlacement[1],
+          campaignName: 'Campaign',
+          advertiserId: 'a1',
+          advertiserName: 'Advertiser',
+          campaignStatus: 'active',
+          sites: { mode: 'all', siteIds: [], siteRefs: [] },
+          shares: [],
+          caps: [],
+          note: null,
+          hasRules: false,
+          updatedAt: null,
+        });
       if (call.path === '/advertiser/campaigns/estimate')
         return json({
           enoughData: false,

@@ -30,6 +30,7 @@ import {
 } from '@/modules/email/emailSending.service';
 import { openHouseAds } from '@/modules/auth/auth.controller';
 import { addHouseCredit, getHouseAdsInfo } from '@/modules/house/house.service';
+import { addPlacementListRoutes } from '@/modules/placements/placement.routes';
 import { adjustWallet } from '@/modules/wallet/wallet.service';
 
 import * as users from './adminUsers.service';
@@ -268,6 +269,9 @@ adminRouter.post(
     ok(res, await anonymiseUser(params.id, body.reason, requestContext(req)));
   }),
 );
+
+// --- Placement rules (plan 18): campaigns with rules; the rest is under /campaigns and /sites ---
+addPlacementListRoutes(adminRouter);
 
 // --- ADM-08: audit log ---
 adminRouter.get(

@@ -43,6 +43,7 @@ import { env } from '@/config/env';
 import { badRequest, conflict, notFound } from '@/lib/errors';
 import type { RequestContext } from '@/lib/requestContext';
 import { AdModel } from '@/modules/ads/ad.model';
+import { CampaignPlacementModel } from '@/modules/placements/placement.model';
 import { queueAiReviews } from '@/modules/ai/reviewQueue';
 import { audit } from '@/modules/audit/audit.service';
 import { CategoryModel } from '@/modules/categories/category.model';
@@ -1039,6 +1040,8 @@ export async function deleteDraft(
     throw conflict('Only drafts can be deleted. Stop the campaign instead.');
   await AdModel.deleteMany({ campaignId: campaign._id });
   await CampaignModel.deleteOne({ _id: campaign._id, status: CampaignStatus.Draft });
+  // Its placement rules (plan 18) would otherwise keep holding shares of sites.
+  await CampaignPlacementModel.deleteOne({ campaignId: campaign._id });
   await audit(ctx, {
     action: 'campaign.delete_draft',
     targetType: 'campaign',

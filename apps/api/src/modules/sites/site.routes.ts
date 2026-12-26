@@ -20,6 +20,7 @@ import { created, ok } from '@/lib/http';
 import { requestContext } from '@/lib/requestContext';
 import { authOf, authorize } from '@/middleware/auth';
 import { valid, validate } from '@/middleware/validate';
+import { addSitePlacementRoutes } from '@/modules/placements/placement.routes';
 
 import * as admin from './adminSites.service';
 import * as units from './adUnit.service';
@@ -237,3 +238,5 @@ adminSitesRouter.put(
     done(req, res, next);
   }),
 );
+// The fixed shares on a site (plan 18).
+addSitePlacementRoutes(adminSitesRouter);
