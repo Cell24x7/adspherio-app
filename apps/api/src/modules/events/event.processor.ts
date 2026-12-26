@@ -30,7 +30,7 @@ import { lookupIp } from '@/lib/geoip';
 import { logger } from '@/lib/logger';
 import { getRedis } from '@/lib/redis';
 import { onBudgetFinished, onDailyBudgetReached } from '@/modules/campaigns/campaign.jobs';
-import { charge, countPerf } from '@/modules/serving/counters';
+import { charge, countPerf, countSiteImpression } from '@/modules/serving/counters';
 import { domainMatches, trafficBlock } from '@/modules/serving/eligibility';
 import { getSnapshot, type ServingSnapshot } from '@/modules/serving/snapshot';
 import { pincodePlace } from '@/modules/geo/nearestPincode';
@@ -441,6 +441,9 @@ export async function processEvents(
     if (!invalidReason) {
       if (type === EventType.Rendered) {
         await countPerf(payload.c, 'impressions', redis);
+        // Daily cap per site (plan 18), counted for every campaign so the admin sees today's
+        // number as soon as a cap is set.
+        await countSiteImpression(payload.c, payload.s, new Date(now), redis);
         if (campaign?.frequencyCap)
           await recordCapImpression(payload.c, payload.q, campaign.frequencyCap, redis);
         await touchTagHealth(ctx, payload);

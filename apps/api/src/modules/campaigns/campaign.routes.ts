@@ -31,6 +31,7 @@ import {
   addAdminCampaignExperimentRoutes,
   addCampaignExperimentRoutes,
 } from '@/modules/experiments/experiment.routes';
+import { addCampaignPlacementRoutes } from '@/modules/placements/placement.routes';
 
 import * as adminCampaigns from './adminCampaigns.service';
 import * as campaigns from './campaign.service';
@@ -304,6 +305,8 @@ adminCampaignsRouter.get(
 );
 // A/B tests of a campaign, read only (plan 13 D12).
 addAdminCampaignExperimentRoutes(adminCampaignsRouter);
+// Placement rules (plan 18): read by every admin, changed by the super admin.
+addCampaignPlacementRoutes(adminCampaignsRouter);
 adminCampaignsRouter.post(
   '/:id/pause',
   validate(reasonSchemas),

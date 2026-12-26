@@ -9,13 +9,27 @@
  * advertiser** in an answer, so caps, budgets and A/B splits stay right. Fewer eligible ads give
  * fewer picks; none gives an empty list.
  *
+ * The super admin's placement rules (plan 18) apply at each step: the site rule with targeting,
+ * the daily cap per site with budgets, and a fixed share puts its campaign at the top of the
+ * ranking for its part of the requests. A share is "up to": a campaign that cannot show on this
+ * request (any rule above, frequency cap, A/B variant) leaves it to the auction.
+ *
  * With `count` 1 it calls `random()` exactly as `decide()` did before native ads (once per ranked
- * campaign, then once for the ad), so banner and video serving did not change.
+ * campaign, then once for the ad), so banner and video serving did not change. Only on a site
+ * with fixed shares is one more number drawn, before the ranking.
  */
 import { capAllows } from '@/modules/targeting/frequencyCap';
 
-import { budgetStates, ensureWalletCounter, perfOf } from './counters';
-import { budgetBlock, campaignBlock, eligibleAds, type Visitor } from './eligibility';
+import { budgetStates, ensureWalletCounter, perfOf, siteImpressionCounts } from './counters';
+import {
+  budgetBlock,
+  campaignBlock,
+  eligibleAds,
+  shareWinner,
+  siteDailyCap,
+  siteRuleAllows,
+  type Visitor,
+} from './eligibility';
 import { ecpmPaise } from './ranking';
 import { variantFor } from './split';
 import type { ServingSnapshot, SnapAd, SnapCampaign, SnapSite, SnapUnit } from './snapshot';
@@ -63,6 +77,7 @@ export async function pickAds(ctx: PickContext, count: number): Promise<PickResu
   const candidates: { campaign: SnapCampaign; ads: SnapAd[] }[] = [];
   for (const campaign of snapshot.campaigns) {
     if (campaignBlock(campaign, unit, visitor, now, ctx.interestRule)) continue;
+    if (!siteRuleAllows(campaign, site)) continue;
     const ads = eligibleAds(campaign, site, unit, snapshot, slotWidth);
     if (ads.length > 0) candidates.push({ campaign, ads });
   }
@@ -85,10 +100,25 @@ export async function pickAds(ctx: PickContext, count: number): Promise<PickResu
     await Promise.all(missing.map((advertiserId) => ensureWalletCounter(advertiserId)));
     states = await budgetStates(items, now);
   }
-  const open = candidates.filter(({ campaign }) => {
+  let open = candidates.filter(({ campaign }) => {
     const state = states.get(campaign.id);
     return state !== undefined && budgetBlock(campaign, state, now) === null;
   });
+  // The daily cap per site (plan 18): one more round trip, only when a campaign has one here.
+  const capped = open.filter(({ campaign }) => siteDailyCap(campaign, site) !== null);
+  if (capped.length > 0) {
+    const counts = await siteImpressionCounts(
+      capped.map(({ campaign }) => campaign.id),
+      site.id,
+      now,
+    );
+    open = open.filter(({ campaign }) => {
+      const cap = siteDailyCap(campaign, site);
+      return cap === null || (counts.get(campaign.id) ?? 0) < cap;
+    });
+  }
+  // Fixed shares (plan 18): one draw, only on a site that has shares.
+  const shareDraw = site.shares.length > 0 ? random() * 100 : null;
 
   // 3. Ranking by eCPM, then the frequency cap and the ad from the top down.
   const perf = await perfOf(open.map(({ campaign }) => campaign.id));
@@ -108,6 +138,10 @@ export async function pickAds(ctx: PickContext, count: number): Promise<PickResu
     })),
     random,
   );
+  const sharedId = shareDraw === null ? null : shareWinner(site.shares, unit.id, shareDraw);
+  const sharedAt = sharedId ? ranked.findIndex((item) => item.campaign.id === sharedId) : -1;
+  // Not open (targeting, budget, cap): the request stays with the auction.
+  if (sharedAt > 0) ranked.unshift(...ranked.splice(sharedAt, 1));
 
   const picks: PickedAd[] = [];
   const advertisers = new Set<string>();

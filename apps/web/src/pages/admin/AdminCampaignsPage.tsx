@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DataTable, type Column } from '@/components/ui/data-table';
@@ -24,6 +24,8 @@ import { BudgetBar } from '@/pages/campaigns/CampaignsPage';
 import { AdminCampaignExperiments } from '@/pages/campaigns/Experiments';
 import { CampaignSummary } from '@/pages/campaigns/CampaignWizard';
 import { ChannelBadge } from '@/pages/campaigns/SocialCampaign';
+
+import { PlacementEditor } from './PlacementEditor';
 
 type Advertiser = { id: string; name: string; email: string; businessName: string | null };
 type AdminCampaignItem = CampaignInfo & { advertiser: Advertiser };
@@ -253,6 +255,19 @@ export function AdminCampaignDetailPage() {
               </ul>
             </CardContent>
           </Card>
+          {!campaign.social && (campaign.channel ?? 'adspherio') === 'adspherio' ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>Placement</CardTitle>
+                <CardDescription>
+                  Where this campaign may show and how much, on top of the automatic auction.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <PlacementEditor campaignId={campaign.id} />
+              </CardContent>
+            </Card>
+          ) : null}
           <AdminCampaignExperiments campaignId={campaign.id} />
         </div>
         <Card>

@@ -28,6 +28,7 @@ import {
   type InterestSlug,
   type NativeLabel,
   type NativeLayout,
+  type PlacementSiteMode,
 } from '@adspherio/shared';
 import { trusted } from 'mongoose';
 
@@ -39,6 +40,7 @@ import { CampaignModel } from '@/modules/campaigns/campaign.model';
 import { CategoryModel } from '@/modules/categories/category.model';
 import { ExperimentModel } from '@/modules/experiments/experiment.model';
 import { BlocklistModel } from '@/modules/fraud/blocklist.model';
+import { CampaignPlacementModel } from '@/modules/placements/placement.model';
 import { getSettings } from '@/modules/settings/settings.service';
 import { AdUnitModel } from '@/modules/sites/adUnit.model';
 import { SiteModel } from '@/modules/sites/site.model';
@@ -90,6 +92,28 @@ export interface SnapSite {
   categoryInterests: InterestSlug[];
   /** Apps only (null for websites). */
   app: SnapApp | null;
+  /**
+   * Fixed shares of this site's ad requests (plan 18), of campaigns in the snapshot: the shares
+   * of one unit first, then the site-wide ones (`unitId` null), each in campaign id order.
+   * Empty for almost every site; then serving draws no extra random number.
+   */
+  shares: SnapShare[];
+}
+
+/** One campaign's fixed share of a site, or of one unit of it (plan 18). */
+export interface SnapShare {
+  campaignId: string;
+  unitId: string | null;
+  percent: number;
+}
+
+/** The super admin's rules of a campaign (plan 18); null on a campaign without rules. */
+export interface SnapPlacementRules {
+  mode: PlacementSiteMode;
+  /** The sites of `only` or `except` (database ids). */
+  siteIds: Set<string>;
+  /** Site id → the most impressions a day (IST) on that site. */
+  caps: Map<string, number>;
 }
 
 /** Native unit settings (plan 14 N7); `css` is the sanitised CSS (N8). */
@@ -234,6 +258,8 @@ export interface SnapCampaign {
   ads: SnapAd[];
   /** The running A/B test, if any; null when none runs (or it is paused). */
   experiment: SnapExperiment | null;
+  /** The super admin's placement rules (plan 18); null = automatic. */
+  rules: SnapPlacementRules | null;
 }
 
 export interface ServingSnapshot {
@@ -343,6 +369,23 @@ function snapApp(
   };
 }
 
+/** A stored rule set as serving reads it; null when it changes nothing. */
+function snapRules(
+  rule:
+    | {
+        sites?: { mode?: PlacementSiteMode | null; siteIds?: unknown[] | null } | null;
+        caps?: { siteId: unknown; dailyImpressions: number }[] | null;
+      }
+    | undefined,
+): SnapPlacementRules | null {
+  if (!rule) return null;
+  const mode = rule.sites?.mode ?? 'all';
+  const siteIds = new Set(mode === 'all' ? [] : (rule.sites?.siteIds ?? []).map(String));
+  const caps = new Map((rule.caps ?? []).map((cap) => [String(cap.siteId), cap.dailyImpressions]));
+  if (mode === 'all' && caps.size === 0) return null;
+  return { mode, siteIds, caps };
+}
+
 const toBanner = (banner: {
   sizeKey: string;
   size: { width: number; height: number };
@@ -399,7 +442,7 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
     siteId: trusted({ $in: sites.map((site) => site._id) }),
     status: 'active',
   }).lean();
-  const [ads, experiments] = await Promise.all([
+  const [ads, experiments, placementRules] = await Promise.all([
     AdModel.find({
       campaignId: trusted({ $in: campaigns.map((campaign) => campaign._id) }),
       status: AdStatus.Approved,
@@ -411,7 +454,13 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
     })
       .select('campaignId epoch variants')
       .lean(),
+    CampaignPlacementModel.find({
+      campaignId: trusted({ $in: campaigns.map((campaign) => campaign._id) }),
+    })
+      .select('campaignId sites shares caps')
+      .lean(),
   ]);
+  const rulesByCampaign = new Map(placementRules.map((rule) => [rule.campaignId.toString(), rule]));
   const experimentByCampaign = new Map(
     experiments.map((experiment) => [experiment.campaignId.toString(), experiment]),
   );
@@ -437,6 +486,7 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
       interests: interestList(site.interests),
       categoryInterests: interestsOfCategories([site.primaryCategory, site.secondaryCategory]),
       app: isApp && site.app ? snapApp(site.app, site._id.toString()) : null,
+      shares: [],
     };
     siteMap.set(site.publicId, snap);
     siteById.set(snap.id, snap);
@@ -615,7 +665,31 @@ export async function buildSnapshot(now = new Date()): Promise<ServingSnapshot> 
             adIds: campaignAds.map((ad) => ad.id),
           }
         : null,
+      rules: snapRules(rulesByCampaign.get(id)),
     });
+  }
+
+  // Fixed shares (plan 18), only of campaigns that can serve: a share of a paused campaign is
+  // left to the auction without a draw.
+  for (const campaign of snapCampaigns) {
+    for (const share of rulesByCampaign.get(campaign.id)?.shares ?? []) {
+      const site = siteById.get(share.siteId.toString());
+      if (!site) continue;
+      site.shares.push({
+        campaignId: campaign.id,
+        unitId: share.unitId ? share.unitId.toString() : null,
+        percent: share.percent,
+      });
+    }
+  }
+  for (const site of siteById.values()) {
+    if (site.shares.length > 1)
+      site.shares.sort(
+        (a, b) =>
+          Number(a.unitId === null) - Number(b.unitId === null) ||
+          (a.unitId ?? '').localeCompare(b.unitId ?? '') ||
+          a.campaignId.localeCompare(b.campaignId),
+      );
   }
 
   const ipRules: string[] = [];

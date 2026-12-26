@@ -51,6 +51,8 @@ import {
   useCategories,
 } from '@/lib/sites';
 
+import { SitePlacementsCard } from './PlacementEditor';
+
 interface AdminSiteItem extends SiteInfo {
   publisher: { id: string; name: string; email: string; displayName: string | null };
 }
@@ -667,6 +669,7 @@ export function AdminSiteDetailPage() {
             />
           </CardContent>
         </Card>
+        <SitePlacementsCard siteId={site.id} />
       </div>
 
       <ConfirmDialog

@@ -4,6 +4,8 @@
  * - `srv:total:<campaign>`: total spend (starts from the campaign's billed spend)
  * - `srv:wallet:<advertiser>`: wallet left after unbilled charges (starts from MongoDB)
  * - `srv:perf:<campaign>`: impressions, clicks and views for the expected rates (SRV-02)
+ * - `srv:siteimp:<site>:<IST date>`: hash, one field per campaign: its impressions on the site
+ *   today, for the super admin's daily caps (plan 18)
  * `charge` is one Lua script, so concurrent processors can never spend more than a limit.
  */
 import { MICROS_PER_PAISE, istDayKey, startOfIstDay } from '@adspherio/shared';
@@ -24,6 +26,7 @@ export const counterKeys = {
   total: (campaignId: string) => `srv:total:${campaignId}`,
   wallet: (advertiserId: string) => `srv:wallet:${advertiserId}`,
   perf: (campaignId: string) => `srv:perf:${campaignId}`,
+  siteImpressions: (siteId: string, now: Date) => `srv:siteimp:${siteId}:${day(now)}`,
   ipRequests: (ipHash: string, now: Date) =>
     `srv:ipreq:${ipHash}:${Math.floor(now.getTime() / 60_000).toString()}`,
   requests: (now: Date) => `srv:requests:${day(now)}`,
@@ -217,6 +220,54 @@ export async function countPerf(
   redis: Redis = getRedis(),
 ): Promise<void> {
   await redis.hincrby(counterKeys.perf(campaignId), field, 1);
+}
+
+/** Kept two days: only today's count is read, yesterday's lets a late batch finish. */
+const SITE_IMPRESSIONS_TTL_SECONDS = 2 * 86_400;
+
+/** Counts one impression of a campaign on a site today (IST), for the daily caps (plan 18). */
+export async function countSiteImpression(
+  campaignId: string,
+  siteId: string,
+  now: Date,
+  redis: Redis = getRedis(),
+): Promise<void> {
+  const key = counterKeys.siteImpressions(siteId, now);
+  await redis.multi().hincrby(key, campaignId, 1).expire(key, SITE_IMPRESSIONS_TTL_SECONDS).exec();
+}
+
+/** Today's impressions (IST) of each campaign on one site, in one round trip. */
+export async function siteImpressionCounts(
+  campaignIds: string[],
+  siteId: string,
+  now: Date,
+  redis: Redis = getRedis(),
+): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  if (campaignIds.length === 0) return map;
+  const values = await redis.hmget(counterKeys.siteImpressions(siteId, now), ...campaignIds);
+  campaignIds.forEach((id, index) => map.set(id, Number(values[index] ?? 0)));
+  return map;
+}
+
+/** Today's impressions (IST) of one campaign on each of the sites, in one round trip. */
+export async function campaignSiteImpressions(
+  campaignId: string,
+  siteIds: string[],
+  now: Date,
+  redis: Redis = getRedis(),
+): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  if (siteIds.length === 0) return map;
+  const pipeline = redis.pipeline();
+  for (const id of siteIds) pipeline.hget(counterKeys.siteImpressions(id, now), campaignId);
+  const results = (await pipeline.exec()) ?? [];
+  siteIds.forEach((id, index) => {
+    const [error, value] = results[index] ?? [null, null];
+    if (error) throw error;
+    map.set(id, Number(value ?? 0));
+  });
+  return map;
 }
 
 export async function perfOf(
